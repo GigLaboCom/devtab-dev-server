@@ -13,10 +13,11 @@
 // Derived from OpenIDEA (https://github.com/l0ng-ai/openidea), crates/ide-vfs/src/watch.rs at commit
 // bf36cc08019a1be78c151245c67dcd872a9c37b5. Copyright 2026 OpenIDEA contributors. Licensed under the Apache
 // License, Version 2.0: licenses/openidea-server/LICENSE and NOTICE in this repository.
-// Changed for the DevTab.Dev companion: no IDE events, a batch type of its own, no paths in the log.
+// Changed for the DevTab.Dev companion: no IDE events, a batch type of its own, lost events and a full queue
+// reported as a rescan, the pauses as parameters, no paths in the log.
 
 use crate::rules::{ExcludeMatcher, GitignoreStack};
-use crate::{Batch, FsBatch, WatchError};
+use crate::{Batch, FsBatch, Timing, WatchError};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{ErrorKind, Event, EventKind, PollWatcher, RecommendedWatcher, RecursiveMode, WatcherKind};
 use parking_lot::{Condvar, Mutex, RwLock};
@@ -27,11 +28,6 @@ use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-const DEBOUNCE: Duration = Duration::from_millis(100);
-/// Upper bound on how long a continuous stream of events is held back.
-const MAX_DELAY: Duration = Duration::from_millis(1000);
-/// How often the polling fallback rescans the watched directories.
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Directories watched synchronously in [`Watcher::start`] before handing the
 /// remainder of a large tree to the watcher thread.
 const SYNC_WATCH_BUDGET: usize = 256;
@@ -75,7 +71,7 @@ struct Inner {
 
 impl Watcher {
     pub fn start(root: &Path, excludes: &[String], on_change: OnChange) -> Result<Self, WatchError> {
-        Self::start_with(root, excludes, on_change, WatchMode::default())
+        Self::start_with(root, excludes, on_change, WatchMode::default(), Timing::default())
     }
 
     pub fn start_with(
@@ -83,18 +79,19 @@ impl Watcher {
         excludes: &[String],
         on_change: OnChange,
         mode: WatchMode,
+        timing: Timing,
     ) -> Result<Self, WatchError> {
         let root = dunce::canonicalize(root)?;
         let filter = EventFilter::new(root.clone(), excludes);
         let shared = filter.excludes.clone();
         let rules = filter.gitignore.clone();
         let emit = emit_to(on_change);
-        let (inner, polling) = match Self::start_native(&root, filter.clone(), emit.clone(), mode) {
+        let (inner, polling) = match Self::start_native(&root, filter.clone(), emit.clone(), mode, timing) {
             Ok(inner) => (inner, None),
             // Rather than failing to open the project, keep it in sync a little later.
             Err(e) => {
                 tracing::warn!("{e}; polling for changes instead");
-                (Self::start_polling(&root, filter, emit, mode)?, Some(e.message().to_owned()))
+                (Self::start_polling(&root, filter, emit, mode, timing)?, Some(e.message().to_owned()))
             }
         };
         Ok(Self { inner, excludes: shared, rules, polling })
@@ -130,16 +127,28 @@ impl Watcher {
         self.inner.state.watched.lock().len()
     }
 
-    fn start_native(root: &Path, filter: EventFilter, emit: Emit, mode: WatchMode) -> Result<Inner, WatchError> {
-        Self::start_queued::<RecommendedWatcher>(root, filter, emit, mode, notify::Config::default())
+    fn start_native(
+        root: &Path,
+        filter: EventFilter,
+        emit: Emit,
+        mode: WatchMode,
+        timing: Timing,
+    ) -> Result<Inner, WatchError> {
+        Self::start_queued::<RecommendedWatcher>(root, filter, emit, mode, notify::Config::default(), timing)
     }
 
     /// Polls per directory unless flat: a recursive poll would rescan
     /// `node_modules` and `target` every round.
-    fn start_polling(root: &Path, filter: EventFilter, emit: Emit, mode: WatchMode) -> Result<Inner, WatchError> {
-        let config = notify::Config::default().with_poll_interval(POLL_INTERVAL);
+    fn start_polling(
+        root: &Path,
+        filter: EventFilter,
+        emit: Emit,
+        mode: WatchMode,
+        timing: Timing,
+    ) -> Result<Inner, WatchError> {
+        let config = notify::Config::default().with_poll_interval(timing.poll);
         let mode = if mode == WatchMode::Flat { mode } else { WatchMode::PerDirectory };
-        Self::start_queued::<PollWatcher>(root, filter, emit, mode, config)
+        Self::start_queued::<PollWatcher>(root, filter, emit, mode, config, timing)
     }
 
     fn start_queued<W: notify::Watcher + Send + 'static>(
@@ -148,14 +157,17 @@ impl Watcher {
         emit: Emit,
         mode: WatchMode,
         config: notify::Config,
+        timing: Timing,
     ) -> Result<Inner, WatchError> {
         let polled = W::kind() == WatcherKind::PollWatcher;
         let state = Arc::new(DirState {
             filter,
             mode,
+            timing,
             watcher: Mutex::new(None),
             watched: Mutex::default(),
             queue: Mutex::default(),
+            rescan: AtomicBool::new(false),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
             exhausted: Mutex::new(None),
@@ -210,21 +222,45 @@ fn is_change_event(event: &Event) -> bool {
     !matches!(event.kind, EventKind::Access(_))
 }
 
-/// What leaves the crate: the worktree's files, and only a batch that names one. VCS metadata
-/// (`batch.vcs`), the folders of filtered changes and the folders whose rules changed stay inside
-/// (`update_watches` has used them already).
+/// What leaves the crate: the worktree's files, and only a batch that names one or asks for a
+/// rescan. VCS metadata (`batch.vcs`), the folders of filtered changes and the folders whose rules
+/// changed stay inside (`update_watches` has used them already).
 fn emit_to(on_change: OnChange) -> Emit {
     Arc::new(move |batch: &FsBatch| {
-        if !(batch.created.is_empty() && batch.modified.is_empty() && batch.removed.is_empty()) {
+        if batch.rescan || !(batch.created.is_empty() && batch.modified.is_empty() && batch.removed.is_empty()) {
             on_change(&Batch {
                 created: batch.created.clone(),
                 modified: batch.modified.clone(),
                 removed: batch.removed.clone(),
-                rescan: false,
-                continued: false,
+                rescan: batch.rescan,
+                continued: batch.continued,
             });
         }
     })
+}
+
+/// When the events held make a batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    /// Not yet: the loop waits so long, or until another event comes.
+    In(Duration),
+    /// Now. `continued`: the longest wait cut the batch while events still came, not a quiet time.
+    Now { continued: bool },
+}
+
+/// Whether the events held, the first at `first` and the last at `last`, make a batch at `now`:
+/// after `timing.quiet` without a new event, or `timing.max_delay` after the first however they go
+/// on. The loop asks it with the system's clock, the tests with instants of their own.
+pub fn wait(first: Instant, last: Instant, now: Instant, timing: &Timing) -> Due {
+    let quiet = last + timing.quiet;
+    let latest = first + timing.max_delay;
+    if now >= quiet {
+        Due::Now { continued: false }
+    } else if now >= latest {
+        Due::Now { continued: true }
+    } else {
+        Due::In(quiet.min(latest).saturating_duration_since(now))
+    }
 }
 
 /// The kind of a watcher's error and the system's words, without the paths notify adds to its text.
@@ -243,13 +279,26 @@ fn event_handler(state: Weak<DirState>, polled: bool) -> impl FnMut(notify::Resu
     move |event| {
         let Some(state) = state.upgrade() else { return };
         match event {
+            // The system lost events (inotify's queue overflowed, FSEvents dropped some).
+            Ok(event) if event.need_rescan() => state.ask_rescan(),
             Ok(event) if !is_change_event(&event) => {}
             Ok(event) if polled && is_dir_touch(&event) => {}
             Ok(event) => {
-                state.queue.lock().push((event, Instant::now()));
+                let mut queue = state.queue.lock();
+                // Full: emptied, and the next batch asks for a rescan — memory stays bounded and
+                // nothing is lost unsaid.
+                if queue.len() >= state.timing.queue_max {
+                    queue.clear();
+                    state.rescan.store(true, Ordering::SeqCst);
+                }
+                queue.push((event, Instant::now()));
                 state.wake.notify_one();
             }
-            Err(e) => tracing::warn!("file watcher: {}", kind_of(&e)),
+            // A poll reads every folder again each round: its error (a folder it cannot read) loses
+            // nothing the next round would see, and would ask for a rescan every round.
+            Err(_) if polled => {}
+            // What the system's watcher reported meanwhile is unknown.
+            Err(_) => state.ask_rescan(),
         }
     }
 }
@@ -292,8 +341,11 @@ struct DirState {
     filter: EventFilter,
     mode: WatchMode,
     watcher: Mutex<Option<Box<dyn notify::Watcher + Send>>>,
+    timing: Timing,
     watched: Mutex<HashSet<PathBuf>>,
     queue: Mutex<Vec<(notify::Event, Instant)>>,
+    /// Set (under the queue's lock) when events may have been lost: taken by the next batch.
+    rescan: AtomicBool,
     wake: Condvar,
     stop: AtomicBool,
     /// Set when a `watch()` call reports the OS watch limit (inotify
@@ -307,6 +359,13 @@ impl DirState {
         self.stop.load(Ordering::SeqCst)
     }
 
+    /// The next batch asks for a rescan, with no path if no event comes meanwhile.
+    fn ask_rescan(&self) {
+        let _queue = self.queue.lock();
+        self.rescan.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
     /// Debounce loop: finishes any deferred startup watches, then waits for a
     /// quiet period and processes each batch. `polled` is whether the watcher
     /// already polls.
@@ -316,33 +375,41 @@ impl DirState {
             polled = polled || self.poll_if_exhausted(|| ());
         }
         loop {
-            let events = {
+            let (events, rescan, continued) = {
                 let mut q = self.queue.lock();
-                while q.is_empty() && !self.stopped() {
+                while q.is_empty() && !self.rescan.load(Ordering::SeqCst) && !self.stopped() {
                     self.wake.wait(&mut q);
                 }
                 if self.stopped() {
                     return;
                 }
-                let first = q[0].1;
-                loop {
-                    let last = q.last().map_or(first, |e| e.1);
-                    let now = Instant::now();
-                    if self.stopped() {
-                        return;
+                // A rescan with no event held goes at once.
+                let mut continued = false;
+                if let Some(&(_, first)) = q.first() {
+                    loop {
+                        let last = q.last().map_or(first, |e| e.1);
+                        if self.stopped() {
+                            return;
+                        }
+                        match wait(first, last, Instant::now(), &self.timing) {
+                            Due::Now { continued: cut } => {
+                                continued = cut;
+                                break;
+                            }
+                            Due::In(pause) => {
+                                self.wake.wait_for(&mut q, pause);
+                            }
+                        }
                     }
-                    if now >= last + DEBOUNCE || now >= first + MAX_DELAY {
-                        break;
-                    }
-                    let wait = (last + DEBOUNCE).min(first + MAX_DELAY) - now;
-                    self.wake.wait_for(&mut q, wait);
                 }
-                std::mem::take(&mut *q)
+                (std::mem::take(&mut *q), self.rescan.swap(false, Ordering::SeqCst), continued)
             };
             // A scan may publish a path before its create event is delivered:
             // keep create + remove pairs so the consumer still sees the removal.
             let events: Vec<Event> = events.into_iter().map(|(e, _)| e).collect();
             let (mut batch, rule_dirs) = self.filter.batch_detailed(&events);
+            batch.rescan = rescan;
+            batch.continued = continued;
             if self.mode == WatchMode::PerDirectory {
                 self.update_watches(&mut batch, &rule_dirs);
                 // Again once polling: a refused directory was not read, and
@@ -428,7 +495,7 @@ impl DirState {
     /// hit, so the caller stops asking.
     fn poll_if_exhausted(self: &Arc<Self>, rewatch: impl FnOnce()) -> bool {
         let Some(reason) = self.exhausted.lock().clone() else { return false };
-        let config = notify::Config::default().with_poll_interval(POLL_INTERVAL);
+        let config = notify::Config::default().with_poll_interval(self.timing.poll);
         let poller = match PollWatcher::new(event_handler(Arc::downgrade(self), true), config) {
             Ok(poller) => poller,
             Err(e) => {
@@ -873,6 +940,7 @@ mod tests {
                 emit,
                 mode,
                 notify::Config::default(),
+                Timing::default(),
             )
             .unwrap();
             let batch = rx.recv_timeout(PATIENCE).unwrap();
@@ -895,7 +963,8 @@ mod tests {
             let batches: Arc<Mutex<Vec<Batch>>> = Arc::default();
             let watcher = {
                 let batches = batches.clone();
-                Watcher::start_with(&root, &[], Box::new(move |b| batches.lock().push(b.clone())), mode).unwrap()
+                let on_change = Box::new(move |b: &Batch| batches.lock().push(b.clone()));
+                Watcher::start_with(&root, &[], on_change, mode, Timing::default()).unwrap()
             };
             assert!(watcher.polling().is_none());
             assert_eq!(watcher.watch_count(), if mode == WatchMode::PerDirectory { 3 } else { 1 });
@@ -1286,7 +1355,8 @@ mod tests {
         let sentinel: Arc<Mutex<Vec<Batch>>> = Arc::default();
         let _watcher = {
             let sentinel = sentinel.clone();
-            Watcher::start_with(root, &[], Box::new(move |b| sentinel.lock().push(b.clone())), mode).unwrap()
+            let on_change = Box::new(move |b: &Batch| sentinel.lock().push(b.clone()));
+            Watcher::start_with(root, &[], on_change, mode, Timing::default()).unwrap()
         };
         assert!(write_until_seen(&sentinel, file), "{:?}", sentinel.lock());
         assert_eq!(dropped.lock().len(), count, "no callback after drop in {mode:?}");
@@ -1308,6 +1378,7 @@ mod tests {
                 &["**/node_modules".into(), "target".into()],
                 Box::new(move |b| batches.lock().push(b.clone())),
                 WatchMode::PerDirectory,
+                Timing::default(),
             )
             .unwrap()
         };
@@ -1383,6 +1454,7 @@ mod tests {
                 &["**/node_modules".into()],
                 Box::new(move |b| batches.lock().push(b.clone())),
                 WatchMode::PerDirectory,
+                Timing::default(),
             )
             .unwrap()
         };
@@ -1411,7 +1483,8 @@ mod tests {
         let watcher = {
             let batches = batches.clone();
             let emit: Emit = Arc::new(move |b: &FsBatch| batches.lock().push(b.clone()));
-            Watcher::start_native(&root, EventFilter::new(root.clone(), &[]), emit, WatchMode::PerDirectory).unwrap()
+            let filter = EventFilter::new(root.clone(), &[]);
+            Watcher::start_native(&root, filter, emit, WatchMode::PerDirectory, Timing::default()).unwrap()
         };
         // Registering the worktree in the main gitdir surfaces as VCS metadata
         // (the deepest directory itself may be created before its parent gains
@@ -1438,7 +1511,8 @@ mod tests {
         let batches: Arc<Mutex<Vec<Batch>>> = Arc::default();
         let watcher = {
             let batches = batches.clone();
-            Watcher::start_with(&root, &[], Box::new(move |b| batches.lock().push(b.clone())), WatchMode::Flat).unwrap()
+            let on_change = Box::new(move |b: &Batch| batches.lock().push(b.clone()));
+            Watcher::start_with(&root, &[], on_change, WatchMode::Flat, Timing::default()).unwrap()
         };
         assert_eq!(watcher.watch_count(), 1);
         std::fs::write(root.join("sub/deep.txt"), "x").unwrap();
@@ -1492,6 +1566,7 @@ mod tests {
             emit,
             WatchMode::PerDirectory,
             notify::Config::default(),
+            Timing::default(),
         )
     }
 
@@ -1570,7 +1645,7 @@ mod tests {
         let filter = EventFilter::new(root.to_path_buf(), excludes);
         let (excludes, rules) = (filter.excludes.clone(), filter.gitignore.clone());
         let emit: Emit = Arc::new(move |b: &FsBatch| batches.lock().push(b.clone()));
-        let inner = Watcher::start_polling(root, filter, emit, WatchMode::default()).unwrap();
+        let inner = Watcher::start_polling(root, filter, emit, WatchMode::default(), Timing::default()).unwrap();
         Watcher { inner, excludes, rules, polling: Some("cannot start file watcher".into()) }
     }
 
@@ -1656,6 +1731,7 @@ mod tests {
             emit,
             WatchMode::PerDirectory,
             notify::Config::default(),
+            Timing::default(),
         )
         .unwrap();
         let watcher = Watcher { inner, excludes, rules, polling: None };
@@ -1715,5 +1791,135 @@ mod tests {
         let reason = inner.state.exhausted.lock().clone().unwrap();
         assert!(reason.contains("fs.inotify.max_user_watches"), "{reason}");
         assert!(!reason.contains("project-folder") && !reason.contains("d00"), "{reason}");
+    }
+
+    #[test]
+    fn a_batch_is_ready_after_the_quiet_time_or_the_longest_wait() {
+        let timing = Timing::default();
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        // Until the quiet time has passed since the last event: wait what is left of it.
+        assert_eq!(wait(t0, t0, t0, &timing), Due::In(ms(100)));
+        assert_eq!(wait(t0, t0, t0 + ms(40), &timing), Due::In(ms(60)));
+        assert_eq!(wait(t0, t0 + ms(30), t0 + ms(40), &timing), Due::In(ms(90)));
+        // After it: ready.
+        assert_eq!(wait(t0, t0, t0 + ms(100), &timing), Due::Now { continued: false });
+        assert_eq!(wait(t0, t0 + ms(30), t0 + ms(500), &timing), Due::Now { continued: false });
+        // A stream with no quiet time (an event every 50 ms): ready exactly at the longest wait.
+        assert_eq!(wait(t0, t0 + ms(950), t0 + ms(960), &timing), Due::In(ms(40)));
+        assert_eq!(wait(t0, t0 + ms(950), t0 + ms(999), &timing), Due::In(ms(1)));
+        assert!(matches!(wait(t0, t0 + ms(1000), t0 + ms(1000), &timing), Due::Now { .. }));
+        // The pauses are the caller's.
+        let slow = Timing { quiet: ms(300), max_delay: ms(5000), ..Timing::default() };
+        assert_eq!(wait(t0, t0 + ms(100), t0 + ms(200), &slow), Due::In(ms(200)));
+        assert_eq!(wait(t0, t0 + ms(100), t0 + ms(400), &slow), Due::Now { continued: false });
+    }
+
+    #[test]
+    fn a_batch_cut_by_the_longest_wait_says_it_is_continued() {
+        let timing = Timing::default();
+        let ms = Duration::from_millis;
+        let t0 = Instant::now();
+        // Events still came 10 ms ago when the longest wait ran out.
+        assert_eq!(wait(t0, t0 + ms(990), t0 + ms(1000), &timing), Due::Now { continued: true });
+        assert_eq!(wait(t0, t0 + ms(1990), t0 + ms(2000), &timing), Due::Now { continued: true });
+        // The stream had gone quiet by then: not continued, however late it is asked.
+        assert_eq!(wait(t0, t0 + ms(500), t0 + ms(1000), &timing), Due::Now { continued: false });
+        assert_eq!(wait(t0, t0 + ms(900), t0 + ms(1000), &timing), Due::Now { continued: false });
+    }
+
+    /// A system's watcher whose `watch` hands over what the test scripted, before the loop runs.
+    struct Scripted<const SCRIPT: u8>(Box<dyn notify::EventHandler>);
+
+    const LOST: u8 = 0;
+    const FAILED: u8 = 1;
+    const FLOOD: u8 = 2;
+    const POLL_FAILED: u8 = 3;
+
+    impl<const SCRIPT: u8> notify::Watcher for Scripted<SCRIPT> {
+        fn new<F: notify::EventHandler>(handler: F, _: notify::Config) -> notify::Result<Self> {
+            Ok(Self(Box::new(handler)))
+        }
+
+        fn watch(&mut self, root: &Path, _: RecursiveMode) -> notify::Result<()> {
+            let failure = || notify::Error::io(std::io::Error::other("lost")).add_path(root.to_path_buf());
+            match SCRIPT {
+                // What FSEvents reports when the kernel dropped events (inotify: without the info).
+                LOST => {
+                    let lost = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+                    self.0.handle_event(Ok(lost.set_info("rescan: kernel dropped")));
+                }
+                FAILED => self.0.handle_event(Err(failure())),
+                FLOOD => {
+                    for i in 0..20 {
+                        let created = Event::new(EventKind::Create(CreateKind::File));
+                        self.0.handle_event(Ok(created.add_path(root.join(format!("f{i:02}.txt")))));
+                    }
+                }
+                _ => {
+                    self.0.handle_event(Err(failure()));
+                    let created = Event::new(EventKind::Create(CreateKind::File));
+                    self.0.handle_event(Ok(created.add_path(root.join("sentinel.txt"))));
+                }
+            }
+            Ok(())
+        }
+
+        fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+            Ok(())
+        }
+
+        fn kind() -> WatcherKind {
+            if SCRIPT == POLL_FAILED { WatcherKind::PollWatcher } else { WatcherKind::NullWatcher }
+        }
+    }
+
+    /// Every batch a scripted watcher's start brings, through the public callback: the loop has
+    /// run them all once the watcher is dropped (its thread is joined).
+    fn scripted<const SCRIPT: u8>(root: &Path, timing: Timing) -> Vec<Batch> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let emit = emit_to(Box::new(move |b: &Batch| tx.send(b.clone()).unwrap()));
+        let filter = EventFilter::new(root.to_path_buf(), &[]);
+        let config = notify::Config::default();
+        let inner = Watcher::start_queued::<Scripted<SCRIPT>>(root, filter, emit, WatchMode::Recursive, config, timing)
+            .unwrap();
+        let first = rx.recv_timeout(PATIENCE).unwrap();
+        drop(inner);
+        std::iter::once(first).chain(rx.try_iter()).collect()
+    }
+
+    #[test]
+    fn a_rescan_event_makes_a_batch_without_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        assert_eq!(scripted::<LOST>(&root, Timing::default()), vec![Batch { rescan: true, ..Batch::default() }]);
+    }
+
+    #[test]
+    fn an_error_of_the_watcher_asks_for_a_rescan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        assert_eq!(scripted::<FAILED>(&root, Timing::default()), vec![Batch { rescan: true, ..Batch::default() }]);
+        // A poll's error does not: the next round reads every folder again.
+        std::fs::write(root.join("sentinel.txt"), "x").unwrap();
+        assert_eq!(
+            scripted::<POLL_FAILED>(&root, Timing::default()),
+            vec![Batch { created: vec![root.join("sentinel.txt")], ..Batch::default() }]
+        );
+    }
+
+    #[test]
+    fn a_full_queue_is_emptied_and_asks_for_a_rescan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for i in 0..20 {
+            std::fs::write(root.join(format!("f{i:02}.txt")), "x").unwrap();
+        }
+        // 20 events before the loop woke, 8 held at most: emptied at the 9th and the 17th.
+        let batches = scripted::<FLOOD>(&root, Timing { queue_max: 8, ..Timing::default() });
+        assert_eq!(batches.len(), 1, "{batches:?}");
+        assert!(batches[0].rescan, "{batches:?}");
+        let kept: Vec<_> = (16..20).map(|i| root.join(format!("f{i:02}.txt"))).collect();
+        assert_eq!(batches[0].created, kept);
     }
 }
