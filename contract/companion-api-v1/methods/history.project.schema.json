@@ -13,6 +13,14 @@
           "null"
         ]
       },
+      "groups": {
+        "default": null,
+        "description": "Fold the companion's points taken by one action together: a group with two served points or more is one entry\nof `HistoryProject.groups` and none of `points` (`history.group` lists them); a group with one stays a point.\nOffered by a companion that offers `history.group`.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "limit": {
         "default": null,
         "description": "At most 500; 500 when absent.",
@@ -61,6 +69,59 @@
   },
   "result": {
     "$defs": {
+      "GroupSummary": {
+        "additionalProperties": false,
+        "description": "The companion's points taken by one action together (D77), as one entry of the project's history.",
+        "properties": {
+          "action": {
+            "description": "The method that took the copies: `file.delete`, `git.rollback`, `git.checkout`.",
+            "type": "string"
+          },
+          "files": {
+            "description": "The group's points served now (at least 2).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "group": {
+            "description": "The group's name, as its points' `group`.",
+            "type": "string"
+          },
+          "label": {
+            "description": "The label of its points: `Before delete`, `Before rollback`, `Before checkout`.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The first three paths of its points, in the order of `history.group`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timeMs": {
+            "description": "The time of every point of the group; with `group`, the group's key.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "withText": {
+            "description": "Of them, the points that keep a version (`content: true`).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group",
+          "timeMs",
+          "label",
+          "action",
+          "files",
+          "withText",
+          "paths"
+        ],
+        "type": "object"
+      },
       "Mark": {
         "additionalProperties": false,
         "description": "A named moment of a project's history (\"label\" to the person): one a person put, or the companion's own git\noperation. It holds no file; it goes with the points of its day (retention) and with a purge.",
@@ -245,6 +306,16 @@
         },
         "type": "array"
       },
+      "groups": {
+        "description": "With `groups: true`: the folded groups of this page's window (the same window as `marks`), newest first.",
+        "items": {
+          "$ref": "#/$defs/GroupSummary"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "marks": {
         "description": "With `marks: true`: the marks of this page's window, newest first; absent otherwise.",
         "items": {
@@ -278,5 +349,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "The history points of the whole project, newest first, page by page; the files that are gone; with `marks`, the marks of the page."
+  "summary": "The history points of the whole project, newest first, page by page; the files that are gone; with `marks`, the marks of the page; with `groups`, the companion's copies of one action as one entry."
 }

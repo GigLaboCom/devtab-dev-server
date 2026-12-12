@@ -410,7 +410,7 @@ pub const METHODS: &[MethodInfo] = &[
         name: "history.project",
         scope: Scope::AnyProject,
         summary: "The history points of the whole project, newest first, page by page; the files that are gone; with \
-                  `marks`, the marks of the page.",
+                  `marks`, the marks of the page; with `groups`, the companion's copies of one action as one entry.",
         params: || schema_for!(HistoryProjectParams),
         result: || schema_for!(HistoryProject),
         stream: None,
@@ -1692,6 +1692,14 @@ fn history_section(s: &mut String) {
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
          in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
          `history.file` of such a file adds its commits, from which it can be restored.\n\n\
+         **Groups.** `history.project` with `groups: true` folds each group of the companion's copies that has two \
+         points or more on the page — the same `group` and `timeMs`, among the points S6 serves — into one entry of \
+         `groups`: `group`, `timeMs`, `label`, `action` (the method that took the copies), `files` (its points \
+         served), `withText` (of them, those with `content`) and the first three `paths` by path; none of its points \
+         is in `points`, and `cursor`, `limit` and `next` count only the points left. A group with one point served \
+         stays that point, with its `group`. `groups` holds the groups of the page's window, as `marks` does, newest \
+         first (by name within a millisecond); without `groups: true` the answer is as before. A file's history does \
+         not fold.\n\n\
          **Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
          failed) and when a removed project is added again, it reconciles: files changed since it last watched \
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \

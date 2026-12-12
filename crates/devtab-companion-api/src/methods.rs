@@ -1729,6 +1729,31 @@ pub struct HistoryProjectParams {
     /// away. Offered by a companion that announces `limits.maxRenameHops`. Absent or false: as before.
     #[serde(default)]
     pub renames: Option<bool>,
+    /// Fold the companion's points taken by one action together: a group with two served points or more is one entry
+    /// of `HistoryProject.groups` and none of `points` (`history.group` lists them); a group with one stays a point.
+    /// Offered by a companion that offers `history.group`.
+    #[serde(default)]
+    pub groups: Option<bool>,
+}
+
+/// The companion's points taken by one action together (D77), as one entry of the project's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupSummary {
+    /// The group's name, as its points' `group`.
+    pub group: String,
+    /// The time of every point of the group; with `group`, the group's key.
+    pub time_ms: u64,
+    /// The label of its points: `Before delete`, `Before rollback`, `Before checkout`.
+    pub label: String,
+    /// The method that took the copies: `file.delete`, `git.rollback`, `git.checkout`.
+    pub action: String,
+    /// The group's points served now (at least 2).
+    pub files: u32,
+    /// Of them, the points that keep a version (`content: true`).
+    pub with_text: u32,
+    /// The first three paths of its points, in the order of `history.group`.
+    pub paths: Vec<RelPath>,
 }
 
 /// One point of `history.project`.
@@ -1774,6 +1799,9 @@ pub struct HistoryProject {
     /// With `marks: true`: the marks of this page's window, newest first; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marks: Option<Vec<Mark>>,
+    /// With `groups: true`: the folded groups of this page's window (the same window as `marks`), newest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<GroupSummary>>,
 }
 
 /// `history.content` parameters.
