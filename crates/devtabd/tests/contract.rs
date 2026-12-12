@@ -939,8 +939,8 @@ fn contract_vectors_of_every_method() {
             json!({"project": PROJECT, "path": "crlf.txt", "point": before, "currentHash": current}),
         ),
         ("history.requestPurge", json!({"project": PROJECT})),
-        // A file that is gone (renamed away): a point with content ("Before rename") and one without ("Before
-        // create"); the project's feed lists it in `deleted` whatever `since` keeps.
+        // A file that is gone (renamed away), asked as before (without `renames`): a point with content ("Before
+        // rename") and one without ("Before create"); the project's feed lists it in `deleted` whatever `since` keeps.
         ("history.file", p("notes/new.txt")),
         (
             "history.project",
@@ -959,6 +959,62 @@ fn contract_vectors_of_every_method() {
         std::fs::read(root.join("crlf.txt")).unwrap(),
         b"first\r\nsecond\r\nthird\r\n"
     );
+    // The history across the rename the page made (notes/new.txt → notes/renamed.txt), on a connection of its own so
+    // that the ids above stay as they were: the new path names where it came from, and with `renames: true` goes on
+    // with the old path's points; the old path's earlier points went with it, and it is not among the deleted files.
+    {
+        // The server notes the new path when its watcher sees it ("External change"): waited for, so that the
+        // vectors are the same on every run.
+        let window = devtab_server_client::Window::for_project(PROJECT).unwrap();
+        let renamed = devtab_server_client::AbsPath::new(root.join("notes/renamed.txt")).unwrap();
+        common::wait_until("the server's point of notes/renamed.txt", || {
+            run.sup
+                .server
+                .invoke(
+                    &window,
+                    &devtab_server_client::Command::HistoryList {
+                        path: renamed.clone(),
+                    },
+                )
+                .ok()
+                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+                .unwrap_or(false)
+        });
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(10, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        let mut across = Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        };
+        for (method, params) in [
+            ("history.file", p("notes/renamed.txt")),
+            (
+                "history.file",
+                json!({"project": PROJECT, "path": "notes/renamed.txt", "renames": true}),
+            ),
+            (
+                "history.file",
+                json!({"project": PROJECT, "path": "notes/new.txt", "renames": true}),
+            ),
+            (
+                "history.project",
+                json!({"project": PROJECT, "since": 4_102_444_800_000_u64, "renames": true}),
+            ),
+        ] {
+            let (request, response, _) = across.call(method, params);
+            check_type(method, &response);
+            vectors
+                .entry(method.to_owned())
+                .or_default()
+                .push(json!({"request": request, "response": normalise(response)}));
+        }
+    }
     // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
     let status =
         |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();

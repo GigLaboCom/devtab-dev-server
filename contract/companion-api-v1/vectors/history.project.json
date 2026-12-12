@@ -111,5 +111,26 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "history.project",
+      "params": {
+        "project": "p_abcdefgh23",
+        "renames": true,
+        "since": 4102444800000
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "deleted": [],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
   }
 ]

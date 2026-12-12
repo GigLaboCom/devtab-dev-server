@@ -198,5 +198,132 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 1,
+      "method": "history.file",
+      "params": {
+        "path": "notes/renamed.txt",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "gaps": [],
+        "points": [
+          {
+            "content": true,
+            "label": "External change",
+            "point": "s:<ID>@0:6e6f7465732f72656e616d65642e747874",
+            "size": 17,
+            "source": "server",
+            "timeMs": 0
+          }
+        ],
+        "renamedFrom": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        }
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "history.file",
+      "params": {
+        "path": "notes/renamed.txt",
+        "project": "p_abcdefgh23",
+        "renames": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "gaps": [],
+        "points": [
+          {
+            "content": true,
+            "label": "External change",
+            "point": "s:<ID>@0:6e6f7465732f72656e616d65642e747874",
+            "size": 17,
+            "source": "server",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "label": "Before rename",
+            "oldPath": "notes/new.txt",
+            "point": "c:5c8ead41b7018d96e1a50cc1739ba4f4b2c7cda3a1d98d6c599aa37a3148d224@0:6e6f7465732f6e65772e747874",
+            "size": 17,
+            "source": "companion",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "label": "Saved",
+            "oldPath": "notes/new.txt",
+            "point": "s:<ID>@0:6e6f7465732f6e65772e747874",
+            "size": 17,
+            "source": "server",
+            "timeMs": 0
+          },
+          {
+            "content": false,
+            "label": "Before create",
+            "oldPath": "notes/new.txt",
+            "point": "c:none@0:6e6f7465732f6e65772e747874",
+            "size": 0,
+            "source": "companion",
+            "timeMs": 0
+          }
+        ],
+        "renamedFrom": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        },
+        "renames": [
+          {
+            "from": "notes/new.txt",
+            "timeMs": 0,
+            "to": "notes/renamed.txt"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "history.file",
+      "params": {
+        "path": "notes/new.txt",
+        "project": "p_abcdefgh23",
+        "renames": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "gaps": [],
+        "points": [],
+        "renamedAway": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        },
+        "renames": []
+      },
+      "type": "result"
+    }
   }
 ]
