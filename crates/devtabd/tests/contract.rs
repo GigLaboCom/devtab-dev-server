@@ -101,6 +101,12 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                     ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
                         json!("s_<ID>")
                     }
+                    // The marks of the history: ids given by the run.
+                    ("id" | "mark", Value::String(s))
+                        if devtabd::snapshots::marks::valid_id(&s) =>
+                    {
+                        json!("m_<ID>")
+                    }
                     ("version" | "baseVersion" | "currentVersion", Value::String(_)) => {
                         json!("<VERSION>")
                     }
@@ -684,6 +690,59 @@ fn contract_vectors_of_every_method() {
                 .or_default()
                 .push(json!({"request": request, "response": normalise(response)}));
         }
+    }
+    // The marks of the history, on a connection of their own for the same reason: a mark the companion keeps, in the
+    // feed of the project's history when asked for.
+    let mut marks = {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(9, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        }
+    };
+    let now = run.sup.clock.now_ms();
+    run.sup
+        .snapshots
+        .put_mark(
+            PROJECT,
+            &|id| devtabd::snapshots::marks::StoredMark {
+                id,
+                time_ms: now,
+                kind: "user".into(),
+                name: "before refactoring".into(),
+                operation: None,
+                sha: None,
+                branch: None,
+                from: None,
+                remote: None,
+                commits: None,
+            },
+            1000,
+        )
+        .unwrap();
+    for (method, params) in [
+        (
+            "history.project",
+            json!({"project": PROJECT, "limit": 10, "marks": true}),
+        ),
+        (
+            "history.project",
+            json!({"project": PROJECT, "since": 4_102_444_800_000_u64, "marks": true}),
+        ),
+    ] {
+        let (request, response, _) = marks.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
     }
     let point = server_point.expect("a server history point for docs/readme.md");
     let (request, response, _) = run.call(

@@ -3746,6 +3746,205 @@ mod history {
             assert_eq!(labels, ["Grandchild", "Child", "Parent"]);
         }
     }
+
+    /// A mark of the project's history, put in the store now (`h.clock`), of `kind` (`user`, or `system` after a
+    /// commit); its id.
+    fn put_mark(h: &Harness, name: &str, kind: &str) -> String {
+        let time_ms = h.clock.now_ms();
+        h.sup
+            .snapshots
+            .put_mark(
+                PROJECT,
+                &|id| devtabd::snapshots::marks::StoredMark {
+                    id,
+                    time_ms,
+                    kind: kind.into(),
+                    name: name.into(),
+                    operation: (kind == "system").then(|| "commit".to_owned()),
+                    sha: None,
+                    branch: None,
+                    from: None,
+                    remote: None,
+                    commits: None,
+                },
+                1000,
+            )
+            .unwrap()
+            .id
+    }
+
+    /// A copy of `src/app.txt` kept at `time_ms`.
+    fn copy_at(h: &Harness, text: &str, time_ms: u64) {
+        h.sup
+            .snapshots
+            .record(
+                PROJECT,
+                "src/app.txt",
+                "Before save",
+                "file.save",
+                &devtabd::snapshots::store::Before::Bytes(text.as_bytes()),
+                time_ms,
+            )
+            .unwrap();
+    }
+
+    /// The names of `marks` in an answer of `history.project`.
+    fn mark_names(page: &Value) -> Vec<String> {
+        page["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn marks_come_with_the_page_of_the_project_s_history_they_fall_in() {
+        let h = Harness::new("h-marks-page");
+        let base = h.clock.now_ms();
+        for (t, text) in [(800, "a\n"), (900, "b\n"), (1000, "c\n")] {
+            copy_at(&h, text, base + t);
+        }
+        // Marks at 100, 850, 900, 950 and 1000 after the start; the one at 900 is the companion's.
+        let mut last = 0;
+        for (t, kind) in [
+            (100, "user"),
+            (850, "user"),
+            (900, "system"),
+            (950, "user"),
+            (1000, "user"),
+        ] {
+            h.clock.advance(t - last);
+            last = t;
+            put_mark(&h, &format!("at {t}"), kind);
+        }
+        // A line of a newer version is never answered.
+        let file = devtab_companion_api::layout::Layout::for_home(&h.home())
+            .snapshots()
+            .join(PROJECT)
+            .join("marks.jsonl");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let newer = format!(
+            "{{\"id\":\"m_aaaaaaaaaa\",\"timeMs\":{},\"kind\":\"pin\",\"name\":\"x\"}}\n",
+            base + 960
+        );
+        std::fs::write(&file, text + &newer).unwrap();
+        // One point a page: each mark on exactly one page, the last page takes every older one.
+        let page = |cursor: &Value| {
+            h.result(
+                "history.project",
+                json!({"project": PROJECT, "limit": 1, "cursor": cursor, "marks": true}),
+            )
+        };
+        let first = page(&Value::Null);
+        assert_eq!(mark_names(&first), ["at 1000"]);
+        let second = page(&first["next"]);
+        assert_eq!(mark_names(&second), ["at 950", "at 900"]);
+        assert_eq!(second["marks"][1]["kind"], "system");
+        assert_eq!(second["marks"][1]["operation"], "commit");
+        assert_eq!(second["marks"][0]["kind"], "user");
+        assert!(second["marks"][0].get("operation").is_none());
+        let third = page(&second["next"]);
+        assert!(third["next"].is_null());
+        assert_eq!(mark_names(&third), ["at 850", "at 100"]);
+        // `since` keeps the marks at or after it; the marks do not count against `limit`.
+        let since = h.result(
+            "history.project",
+            json!({"project": PROJECT, "since": base + 900, "marks": true}),
+        );
+        assert_eq!(mark_names(&since), ["at 1000", "at 950", "at 900"]);
+        assert_eq!(since["points"].as_array().unwrap().len(), 2);
+        // A history without points: every mark on the one page.
+        let h = Harness::new("h-marks-only");
+        put_mark(&h, "only", "user");
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["only"]);
+        assert!(page["points"].as_array().unwrap().is_empty());
+        assert!(h.server.calls().iter().all(|c| c == "history_list_dir"));
+    }
+
+    #[test]
+    fn marks_come_only_when_asked_for() {
+        let h = Harness::new("h-marks-asked");
+        copy_at(&h, "a\n", h.clock.now_ms());
+        put_mark(&h, "kept", "user");
+        for params in [
+            json!({"project": PROJECT}),
+            json!({"project": PROJECT, "marks": false}),
+        ] {
+            let page = h.result("history.project", params);
+            assert!(page.get("marks").is_none(), "{page}");
+            assert_eq!(page["points"].as_array().unwrap().len(), 1);
+        }
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["kept"]);
+        assert_eq!(
+            h.code(
+                "history.project",
+                json!({"project": PROJECT, "marks": "yes"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn a_purge_removes_the_marks_and_a_removal_keeps_them() {
+        let h = Harness::mine("h-marks-purge");
+        put_mark(&h, "before refactoring", "user");
+        let removed = h.admin_no_tty(
+            AdminRequest::Remove {
+                project: PROJECT.into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&removed), "ok", "{removed:?}");
+        let kept: Vec<String> = h
+            .sup
+            .snapshots
+            .marks(PROJECT)
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(kept, ["before refactoring"]);
+        // Added again: the same id, and its marks with it.
+        let added = h.admin_no_tty(
+            AdminRequest::Add {
+                path: h.root.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&h.root),
+        );
+        assert_eq!(h.admin_code(&added), "ok", "{added:?}");
+        assert_eq!(h.id_of(&h.root).as_deref(), Some(PROJECT));
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["before refactoring"]);
+        // A purge removes them with the copies.
+        let purged = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&purged), "ok", "{purged:?}");
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert!(mark_names(&page).is_empty());
+    }
 }
 
 /// The pause of writing (§3, §9.1): one row per write method — `paused` while paused, nothing reaches the server or

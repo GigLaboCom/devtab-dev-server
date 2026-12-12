@@ -21,18 +21,22 @@ use super::{Call, internal, invalid_field, params, to_value};
 use crate::changes::{Caller, ChangeError, Ctx};
 use crate::policy::paths::{self, RelPath, Resolved, not_found};
 use crate::snapshots::known::Known;
+use crate::snapshots::marks::mark_of;
 use crate::snapshots::store;
+use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::events::HistoryChanged;
 use devtab_companion_api::methods::{
     Empty, Gap, HistoryContent, HistoryFile, HistoryPoint, HistoryProject, HistoryProjectParams,
-    PathParams, PointParams, PointSource, ProjectParams, ProjectPoint, RestoreParams, Restored,
+    Mark, PathParams, PointParams, PointSource, ProjectParams, ProjectPoint, RestoreParams,
+    Restored,
 };
 use devtab_server_client::commands::{AbsPath, Rev};
 use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
 use devtab_server_client::{Command, pin::hex};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 /// A decoded history point.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -630,12 +634,44 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     } else {
         None
     };
+    let marks = (p.marks == Some(true)).then(|| {
+        let (lo, hi) = window(p.cursor.as_deref(), next.as_deref());
+        let mut marks: Vec<Mark> = call
+            .sup
+            .snapshots
+            .marks(&project.id)
+            .iter()
+            .filter(|m| {
+                m.time_ms >= lo
+                    && hi.is_none_or(|hi| m.time_ms < hi)
+                    && p.since.is_none_or(|s| m.time_ms >= s)
+            })
+            .filter_map(mark_of)
+            .collect();
+        marks.sort_by(|a, b| b.time_ms.cmp(&a.time_ms).then_with(|| a.id.cmp(&b.id)));
+        marks
+    });
     to_value(&HistoryProject {
         points: all,
         next,
         deleted: deleted.into_iter().collect(),
-        marks: None,
+        marks,
     })
+}
+
+/// The window of times a page of `history.project` takes its marks from: at or above the time of `next` (every
+/// older one on the last page, `next` null) and below the time of `cursor` (no bound on the first page). So each
+/// mark comes on exactly one page, and the last page takes every older one.
+fn window(cursor: Option<&str>, next: Option<&str>) -> (u64, Option<u64>) {
+    let time = |c: Option<&str>| c.and_then(after_cursor).map(|(t, _)| t);
+    (time(next).unwrap_or(0), time(cursor))
+}
+
+/// `history.changed`, without data, to the pages subscribed to the project: its marks changed.
+pub fn tell_history_changed(sup: &Arc<Supervisor>, project: &str) {
+    if let Ok(data) = serde_json::to_value(HistoryChanged::default()) {
+        sup.hub.publish(project, "history.changed", data);
+    }
 }
 
 pub fn content(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
@@ -857,6 +893,53 @@ mod tests {
             copy_text(b"caf\xe9 \x80\x81\n"),
             ("café €\u{81}\n".into(), false)
         );
+    }
+
+    #[test]
+    fn a_page_s_window_takes_every_mark_once() {
+        assert_eq!(window(None, None), (0, None));
+        assert_eq!(window(None, Some("1000:c:x")), (1000, None));
+        assert_eq!(window(Some("1000:c:x"), Some("900:c:y")), (900, Some(1000)));
+        assert_eq!(window(Some("900:c:y"), None), (0, Some(900)));
+        // Points 1000, 900 and 800, two a page; marks 1000, 950, 900, 850 and 100.
+        let points = [1000u64, 900, 800];
+        let marks = [1000u64, 950, 900, 850, 100];
+        let mut pages: Vec<Vec<u64>> = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut start = 0;
+        loop {
+            let end = (start + 2).min(points.len());
+            let next = (end < points.len()).then(|| format!("{}:c:p", points[end - 1]));
+            let (lo, hi) = window(cursor.as_deref(), next.as_deref());
+            pages.push(
+                marks
+                    .iter()
+                    .copied()
+                    .filter(|t| *t >= lo && hi.is_none_or(|hi| *t < hi))
+                    .collect(),
+            );
+            if next.is_none() {
+                break;
+            }
+            cursor = next;
+            start = end;
+        }
+        assert_eq!(pages, [vec![1000, 950, 900], vec![850, 100]]);
+        // One a page: three pages, each mark on exactly one.
+        let one_a_page = [
+            window(None, Some("1000:c:a")),
+            window(Some("1000:c:a"), Some("900:c:b")),
+            window(Some("900:c:b"), None),
+        ];
+        for t in marks {
+            let on = one_a_page
+                .iter()
+                .filter(|(lo, hi)| t >= *lo && hi.is_none_or(|hi| t < hi))
+                .count();
+            assert_eq!(on, 1, "{t}");
+        }
+        // A cursor that is not one is no bound.
+        assert_eq!(window(Some("x"), None), (0, None));
     }
 
     #[test]
