@@ -4176,6 +4176,162 @@ mod history {
         assert!(h.sup.snapshots.marks(PROJECT).is_empty());
     }
 
+    /// The marks of `history.file {marks: true}`: (name, `at`).
+    fn file_marks(h: &Harness, path: &str) -> Vec<(String, Value)> {
+        h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": path, "marks": true}),
+        )["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["mark"]["name"].as_str().unwrap().to_owned(),
+                    m["at"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_s_history_carries_its_labels_with_the_file_at_each() {
+        use devtabd::snapshots::store::Before;
+        let h = Harness::new("h-labels-file");
+        let base = h.clock.now_ms();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("docs/readme.md") => {
+                Some(json!([
+                    {"id": "a".repeat(64), "path": path.as_path(), "timestampMs": base + 60, "label": "Saved", "size": 4},
+                ]))
+            }
+            _ => None,
+        });
+        let copy = |path: &str, label: &str, method: &str, before: &Before, t: u64| {
+            h.sup
+                .snapshots
+                .record(PROJECT, path, label, method, before, base + t)
+                .unwrap()
+        };
+        let at = |t: u64, name: &str, kind: &str| {
+            h.clock.advance(base + t - h.clock.now_ms());
+            put_mark(&h, name, kind);
+        };
+        at(0, "too early", "user");
+        copy(
+            "src/app.txt",
+            "Before save",
+            "file.save",
+            &Before::Bytes(b"one\n"),
+            10,
+        );
+        at(20, "between", "user");
+        let second = copy(
+            "src/app.txt",
+            "Before save",
+            "file.save",
+            &Before::Bytes(b"two\n"),
+            30,
+        );
+        at(40, "after", "user");
+        at(45, "Commit 3f9a1c2 to main", "system");
+        at(70, "saved", "user");
+        copy(
+            "docs/readme.md",
+            "Changed while away",
+            "reconcile",
+            &Before::NotKept { size: 9 },
+            80,
+        );
+        at(90, "binary", "user");
+        copy(
+            "src/new.txt",
+            "Deleted while away",
+            "reconcile",
+            &Before::Nothing,
+            100,
+        );
+        std::fs::remove_file(h.root.join("src/new.txt")).unwrap();
+        at(110, "gone", "user");
+        let feed_point = |path: &str, source: &str, t: u64| {
+            h.result("history.file", params(path))["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["source"] == source && p["timeMs"] == base + t)
+                .unwrap()["point"]
+                .clone()
+        };
+        // A copy before a write holds the file as it was until then; after the last point, the file as it is.
+        let c30 = feed_point("src/app.txt", "companion", 30);
+        assert!(
+            c30.as_str()
+                .unwrap()
+                .contains(second.sha256.as_deref().unwrap())
+        );
+        let now = json!({"state": "now"});
+        assert_eq!(
+            file_marks(&h, "src/app.txt"),
+            [
+                ("gone".to_owned(), now.clone()),
+                ("binary".to_owned(), now.clone()),
+                ("saved".to_owned(), now.clone()),
+                ("after".to_owned(), now.clone()),
+                (
+                    "between".to_owned(),
+                    json!({"state": "version", "point": c30})
+                ),
+            ]
+        );
+        // The server's point holds the file after the save; a copy without a text says nothing kept.
+        let s60 = feed_point("docs/readme.md", "server", 60);
+        assert_eq!(
+            file_marks(&h, "docs/readme.md"),
+            [
+                ("gone".to_owned(), json!({"state": "unknown"})),
+                ("binary".to_owned(), json!({"state": "unknown"})),
+                (
+                    "saved".to_owned(),
+                    json!({"state": "version", "point": s60})
+                ),
+            ]
+        );
+        // A file that is gone: none before its last point; `absent` after it went.
+        assert_eq!(
+            file_marks(&h, "src/new.txt"),
+            [("gone".to_owned(), json!({"state": "absent"}))]
+        );
+        // Each `at` parses into the contract's type.
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "marks": true}),
+        );
+        serde_json::from_value::<devtab_companion_api::methods::HistoryFile>(file).unwrap();
+    }
+
+    #[test]
+    fn a_file_s_history_without_the_flag_has_no_marks() {
+        let h = Harness::new("h-labels-file-flag");
+        copy_at(&h, "a\n", h.clock.now_ms());
+        put_mark(&h, "kept", "user");
+        for p in [
+            params("src/app.txt"),
+            json!({"project": PROJECT, "path": "src/app.txt", "marks": false}),
+        ] {
+            let file = h.result("history.file", p);
+            assert!(file.get("marks").is_none(), "{file}");
+            assert_eq!(file["points"].as_array().unwrap().len(), 1);
+        }
+        assert_eq!(file_marks(&h, "src/app.txt").len(), 1);
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "src/app.txt", "marks": 1})
+            ),
+            "invalid-params"
+        );
+    }
+
     #[test]
     fn a_label_tells_the_subscribed_pages_and_names_nothing() {
         let h = Harness::mine("h-labels-event");

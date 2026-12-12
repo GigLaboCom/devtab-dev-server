@@ -1613,6 +1613,44 @@ pub struct HistoryFile {
     pub points: Vec<HistoryPoint>,
     /// Stretches of time in which the companion did not watch the project (the history may miss changes there).
     pub gaps: Vec<Gap>,
+    /// With `marks: true`: the user marks the file's history reaches (a served point at or before each), newest
+    /// first, each with the file's state then; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<FileMark>>,
+}
+
+/// `history.file` parameters. A field added later is optional, as `marks` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryFileParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// Also the user marks the file's history reaches, each with the file's state at it (`HistoryFile.marks`).
+    /// Offered by a companion that announces `limits.maxMarks`.
+    #[serde(default)]
+    pub marks: Option<bool>,
+}
+
+/// A mark in a file's history: the mark and the file's state at its time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileMark {
+    pub mark: Mark,
+    pub at: MarkState,
+}
+
+/// The file at a mark's time, as its history knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MarkState {
+    /// This point of the file's feed holds it.
+    Version { point: String },
+    /// No change of the file is known after the mark: as it is now.
+    Now,
+    /// The file did not exist then.
+    Absent,
+    /// The history keeps no version of it at that time.
+    Unknown,
 }
 
 /// `history.project` parameters.

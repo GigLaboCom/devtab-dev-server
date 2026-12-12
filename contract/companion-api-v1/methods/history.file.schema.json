@@ -3,8 +3,16 @@
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Parameters naming a path in a project.",
+    "description": "`history.file` parameters. A field added later is optional, as `marks` is.",
     "properties": {
+      "marks": {
+        "default": null,
+        "description": "Also the user marks the file's history reaches, each with the file's state at it (`HistoryFile.marks`).\nOffered by a companion that announces `limits.maxMarks`.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "path": {
         "type": "string"
       },
@@ -16,11 +24,28 @@
       "project",
       "path"
     ],
-    "title": "PathParams",
+    "title": "HistoryFileParams",
     "type": "object"
   },
   "result": {
     "$defs": {
+      "FileMark": {
+        "additionalProperties": false,
+        "description": "A mark in a file's history: the mark and the file's state at its time.",
+        "properties": {
+          "at": {
+            "$ref": "#/$defs/MarkState"
+          },
+          "mark": {
+            "$ref": "#/$defs/Mark"
+          }
+        },
+        "required": [
+          "mark",
+          "at"
+        ],
+        "type": "object"
+      },
       "Gap": {
         "additionalProperties": false,
         "description": "A stretch of time without history.",
@@ -89,6 +114,168 @@
         ],
         "type": "object"
       },
+      "Mark": {
+        "additionalProperties": false,
+        "description": "A named moment of a project's history (\"label\" to the person): one a person put, or the companion's own git\noperation. It holds no file; it goes with the points of its day (retention) and with a purge.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commits": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`m_` and 10 base32 characters.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/MarkKind"
+          },
+          "name": {
+            "description": "The person's name of a user mark; the companion's English description of a system one.",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MarkOperation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "timeMs",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "MarkKind": {
+        "description": "Who put a mark in a project's history.",
+        "oneOf": [
+          {
+            "const": "user",
+            "description": "A person: a label put on the page (`history.putMark`) or with `devtab history label`.",
+            "type": "string"
+          },
+          {
+            "const": "system",
+            "description": "The companion, after its own git operation that the page asked for.",
+            "type": "string"
+          }
+        ]
+      },
+      "MarkOperation": {
+        "description": "The companion's own git operation a system mark stands for.",
+        "enum": [
+          "commit",
+          "undo-commit",
+          "push",
+          "pull",
+          "checkout"
+        ],
+        "type": "string"
+      },
+      "MarkState": {
+        "description": "The file at a mark's time, as its history knows it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "This point of the file's feed holds it.",
+            "properties": {
+              "point": {
+                "type": "string"
+              },
+              "state": {
+                "const": "version",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "point"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No change of the file is known after the mark: as it is now.",
+            "properties": {
+              "state": {
+                "const": "now",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The file did not exist then.",
+            "properties": {
+              "state": {
+                "const": "absent",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The history keeps no version of it at that time.",
+            "properties": {
+              "state": {
+                "const": "unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PointSource": {
         "oneOf": [
           {
@@ -120,6 +307,16 @@
         },
         "type": "array"
       },
+      "marks": {
+        "description": "With `marks: true`: the user marks the file's history reaches (a served point at or before each), newest\nfirst, each with the file's state then; absent otherwise.",
+        "items": {
+          "$ref": "#/$defs/FileMark"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "points": {
         "description": "Newest first.",
         "items": {
@@ -136,5 +333,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps."
+  "summary": "The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps; with `marks`, the labels it reaches and the file at each."
 }

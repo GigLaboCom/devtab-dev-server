@@ -18,18 +18,18 @@ use crate::methods::{
     GitGraphCompare, GitGraphCompareParams, GitGraphContaining, GitGraphContainingParams,
     GitGraphFind, GitGraphFindParams, GitGraphOpen, GitGraphOpenParams, GitGraphRows,
     GitGraphRowsParams, GitHunks, GitIdentity, GitLog, GitLogParams, GitRefs, GitShow,
-    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryMarkParams, HistoryProject,
-    HistoryProjectParams, HistoryPutMarkParams, HistoryRenameMarkParams, LocationSummary,
-    LogWriteParams, LogWriteResult, Mark, NoParams, OpenFileSummary, Outgoing, PageActivityParams,
-    PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
-    Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams, RequestAddParams,
-    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
-    SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound, SymbolsOutline,
-    SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart,
-    TerminalEndParams, TerminalInputParams, TerminalNotified, TerminalNotifyParams,
-    TerminalOpenParams, TerminalOpened, TerminalPositionSet, TerminalResizeParams, TerminalResized,
-    TerminalSessionEnded, TerminalSetPositionParams, TerminalState, TreeList, UndoParams,
-    UndoneCommit, Written,
+    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryFileParams, HistoryMarkParams,
+    HistoryProject, HistoryProjectParams, HistoryPutMarkParams, HistoryRenameMarkParams,
+    LocationSummary, LogWriteParams, LogWriteResult, Mark, NoParams, OpenFileSummary, Outgoing,
+    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
+    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
+    RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
+    SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
+    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
+    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
+    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
+    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
+    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
 };
 use crate::methods::{
     TerminalAddressOpened, TerminalFindPathParams, TerminalImage, TerminalOpenAddressParams,
@@ -401,8 +401,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "history.file",
         scope: Scope::AnyProject,
         summary: "The history points of one file (regular, inside the project, or gone): the server's, the \
-                  companion's copies, commits; and the gaps.",
-        params: || schema_for!(PathParams),
+                  companion's copies, commits; and the gaps; with `marks`, the labels it reaches and the file at each.",
+        params: || schema_for!(HistoryFileParams),
         result: || schema_for!(HistoryFile),
         stream: None,
     },
@@ -1699,7 +1699,19 @@ fn history_section(s: &mut String) {
          a tab) or invisible character (`invalid-params` with `field: name`); two labels may have the same name. A \
          mark's id is `m_` and 10 base32 characters (`invalid-params` with `field: mark` otherwise); one that is not \
          there is `not-found`. The server is not asked: the labels are the companion's alone. The journal records the \
-         kind of the mark, never its name.\n\n",
+         kind of the mark, never its name.\n\n\
+         **A file at a label.** `history.file` with `marks: true` adds `marks`: the user marks the file's history \
+         reaches — those with a point of the answer (of any source, commits too) at or before them — newest first, \
+         each with `at`, the file at the mark's time: `version` with the `point` of the feed that holds it, `now` \
+         (no change of the file is known after the mark), `absent` (the file did not exist then) or `unknown` (the \
+         history keeps no version of that time). The companion works it out from what each point means, commits \
+         left out: the server's points and the copies of the baseline, the reconciliation and the top-up hold the \
+         file after a change (`Deleted`, `Deleted while away`: no file); every other copy (`Before …`) holds it as it \
+         was before a write (`Before create`: no file). A point of the mark's millisecond counts as before the mark \
+         when it holds the file after a change, and as after it when it is a copy before a write. The last point \
+         before the mark gives the state when it holds the file after a change; otherwise the first point after the \
+         mark when it is a copy before a write; otherwise `now` when no point comes after the mark and the file is \
+         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n",
     );
 }
 

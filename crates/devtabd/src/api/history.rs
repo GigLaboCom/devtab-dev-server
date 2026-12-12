@@ -21,15 +21,15 @@ use super::{Call, internal, invalid_field, params, to_value};
 use crate::changes::{Caller, ChangeError, Ctx};
 use crate::policy::paths::{self, RelPath, Resolved, not_found};
 use crate::snapshots::known::Known;
-use crate::snapshots::marks::mark_of;
+use crate::snapshots::marks::{self as store_marks, mark_of};
 use crate::snapshots::store;
 use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::HistoryChanged;
 use devtab_companion_api::methods::{
-    Empty, Gap, HistoryContent, HistoryFile, HistoryPoint, HistoryProject, HistoryProjectParams,
-    Mark, PathParams, PointParams, PointSource, ProjectParams, ProjectPoint, RestoreParams,
-    Restored,
+    Empty, FileMark, Gap, HistoryContent, HistoryFile, HistoryFileParams, HistoryPoint,
+    HistoryProject, HistoryProjectParams, Mark, MarkKind, MarkState, PointParams, PointSource,
+    ProjectParams, ProjectPoint, RestoreParams, Restored,
 };
 use devtab_server_client::commands::{AbsPath, Rev};
 use devtab_server_client::types::{Commit, DirectoryHistory, HistoryEntry};
@@ -372,7 +372,7 @@ fn copy_point(p: &store::Point) -> HistoryPoint {
 }
 
 pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
-    let p: PathParams = params(raw)?;
+    let p: HistoryFileParams = params(raw)?;
     let project = call.project()?;
     let rel = paths::parse(&p.path, &call.sup.limits)?;
     let now = path_now(&project.root, &rel)?;
@@ -390,6 +390,8 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             gone_server_points(&known, &resolved.canonical_rel, of_path)
         }
     };
+    // What each point but a commit says about the file, for its state at a mark (for one point, the last copy's).
+    let mut meaning: HashMap<String, (bool, Holds)> = HashMap::new();
     let mut points: Vec<HistoryPoint> = served
         .into_iter()
         .map(|e| {
@@ -399,6 +401,7 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 time_ms: ms(e.timestamp_ms),
                 rel: resolved.canonical_rel.clone(),
             };
+            meaning.insert(point.encode(), (true, Holds::of_server(e)));
             HistoryPoint {
                 point: point.encode(),
                 label: e.label.clone(),
@@ -416,7 +419,11 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             .points(&call.sup, &project.id)
             .iter()
             .filter(|c| c.path == resolved.canonical_rel && c.kind != "folder")
-            .map(copy_point),
+            .map(|c| {
+                let h = copy_point(c);
+                meaning.insert(h.point.clone(), (after_a_change(c), Holds::of_copy(c)));
+                h
+            }),
     );
     let commits: Vec<Commit> = call.invoke_as(&Command::VcsLog {
         repo: project.abs_root.clone(),
@@ -458,10 +465,144 @@ pub fn file(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             })
     });
     points.dedup_by(|a, b| a.point == b.point);
+    let marks = (p.marks == Some(true)).then(|| {
+        let marks = call.sup.snapshots.marks(&project.id);
+        feed_marks(&marks, &points, &meaning, matches!(now, PathNow::File(_)))
+    });
     to_value(&HistoryFile {
         points,
         gaps: gaps(call, &project.id),
+        marks,
     })
+}
+
+/// What a point of a file's feed holds of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// A version of it, as text (`content`).
+    Text,
+    /// No file: deleted, or not created yet.
+    Absent,
+    /// A version without its text (binary, above the text limit), or nothing known.
+    NoText,
+}
+
+impl Holds {
+    fn of_server(e: &HistoryEntry) -> Self {
+        if e.label == "Deleted" {
+            Holds::Absent
+        } else if keeps_text(&Held::Server(e)) {
+            Holds::Text
+        } else {
+            Holds::NoText
+        }
+    }
+
+    fn of_copy(c: &store::Point) -> Self {
+        if c.label == "Deleted while away" || c.label == "Before create" {
+            Holds::Absent
+        } else if keeps_text(&Held::Copy(c)) {
+            Holds::Text
+        } else {
+            Holds::NoText
+        }
+    }
+}
+
+/// Whether one of the companion's copies holds the file after a change (the baseline, the reconciliation, the
+/// top-up) rather than before a write from the page (`Before …`).
+fn after_a_change(c: &store::Point) -> bool {
+    ["baseline", "reconcile", "top-up"].contains(&c.method.as_str())
+}
+
+/// A point of a file's feed, for the file's state at a mark: when, whether it holds the file after a change (the
+/// server's points, the copies of the baseline, the reconciliation and the top-up) or before a write (every other
+/// copy), and what it holds.
+#[derive(Debug, Clone, Copy)]
+pub struct FilePoint<'a> {
+    pub time_ms: u64,
+    pub after: bool,
+    pub holds: Holds,
+    pub point: &'a str,
+}
+
+/// The file at a mark's time (§4.5), from the feed's points but commits (`points`, in any order). A point of the
+/// mark's millisecond is before the mark when it holds the file after a change, after it when it is a copy before a
+/// write. The last point before the mark gives the state when it holds the file after a change; otherwise the first
+/// point after it when it is a copy before a write (what was there until then); otherwise `now` when no point comes
+/// after the mark and the file is there; otherwise `unknown`.
+pub fn state_at(points: &[FilePoint], mark_ms: u64, file_now: bool) -> MarkState {
+    let before_mark = |p: &FilePoint| p.time_ms < mark_ms || (p.time_ms == mark_ms && p.after);
+    let last_before = points
+        .iter()
+        .filter(|p| before_mark(p))
+        .max_by_key(|p| p.time_ms);
+    let first_after = points
+        .iter()
+        .filter(|p| !before_mark(p))
+        .min_by_key(|p| p.time_ms);
+    let state = |p: &FilePoint| match p.holds {
+        Holds::Text => MarkState::Version {
+            point: p.point.to_owned(),
+        },
+        Holds::Absent => MarkState::Absent,
+        Holds::NoText => MarkState::Unknown,
+    };
+    match (last_before, first_after) {
+        (Some(p), _) if p.after => state(p),
+        (_, Some(n)) if !n.after => state(n),
+        (_, None) if file_now => MarkState::Now,
+        _ => MarkState::Unknown,
+    }
+}
+
+/// The marks of `history.file`: the feed's points but commits, with what each says about the file (`meaning`).
+fn feed_marks(
+    marks: &[store_marks::StoredMark],
+    points: &[HistoryPoint],
+    meaning: &HashMap<String, (bool, Holds)>,
+    file_now: bool,
+) -> Vec<FileMark> {
+    let kept: Vec<FilePoint> = points
+        .iter()
+        .filter_map(|h| {
+            let (after, holds) = *meaning.get(&h.point)?;
+            Some(FilePoint {
+                time_ms: h.time_ms,
+                after,
+                holds,
+                point: &h.point,
+            })
+        })
+        .collect();
+    file_marks(marks, points, &kept, file_now)
+}
+
+/// The user marks a file's history reaches — a point of its feed (commits too) at or before each — newest first,
+/// each with the file at its time.
+fn file_marks(
+    marks: &[store_marks::StoredMark],
+    feed: &[HistoryPoint],
+    kept: &[FilePoint],
+    file_now: bool,
+) -> Vec<FileMark> {
+    let mut out: Vec<FileMark> = marks
+        .iter()
+        .filter_map(mark_of)
+        .filter(|m| m.kind == MarkKind::User)
+        .filter(|m| feed.iter().any(|p| p.time_ms <= m.time_ms))
+        .map(|mark| FileMark {
+            at: state_at(kept, mark.time_ms, file_now),
+            mark,
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.mark
+            .time_ms
+            .cmp(&a.mark.time_ms)
+            .then_with(|| a.mark.id.cmp(&b.mark.id))
+    });
+    out
 }
 
 /// The place of each commit (by its lowercase id) in an order where a child always comes before its parents, and the
@@ -893,6 +1034,171 @@ mod tests {
             copy_text(b"caf\xe9 \x80\x81\n"),
             ("café €\u{81}\n".into(), false)
         );
+    }
+
+    #[test]
+    fn the_state_at_a_mark_follows_the_points_before_and_after_it() {
+        // M = 100; S: the server's point (the file after a change), C: one of the companion's copies.
+        let saved = |t: u64| FilePoint {
+            time_ms: t,
+            after: true,
+            holds: Holds::Text,
+            point: "S",
+        };
+        let before_save = |t: u64| FilePoint {
+            time_ms: t,
+            after: false,
+            holds: Holds::Text,
+            point: "C",
+        };
+        let named = |p: FilePoint<'static>, point: &'static str| FilePoint { point, ..p };
+        let version = |point: &str| MarkState::Version {
+            point: point.to_owned(),
+        };
+        let rows: Vec<(&str, Vec<FilePoint>, bool, MarkState)> = vec![
+            ("S Saved@90", vec![saved(90)], true, version("S")),
+            (
+                "C Before save@90; S Saved@91",
+                vec![before_save(90), named(saved(91), "S91")],
+                true,
+                version("S91"),
+            ),
+            (
+                "C Before save@90; C Before save@150 (the server did not write)",
+                vec![before_save(90), named(before_save(150), "C150")],
+                true,
+                version("C150"),
+            ),
+            (
+                "C Before save@90, nothing after, the file is there",
+                vec![before_save(90)],
+                true,
+                MarkState::Now,
+            ),
+            (
+                "C Before save@90, nothing after, the file is gone without a point",
+                vec![before_save(90)],
+                false,
+                MarkState::Unknown,
+            ),
+            (
+                "C Before save@100: a copy before a write in the mark's millisecond is after it",
+                vec![named(before_save(100), "C100")],
+                true,
+                version("C100"),
+            ),
+            (
+                "S Saved@100; C Before save@130: the file after a change in the mark's millisecond is before it",
+                vec![named(saved(100), "S100"), before_save(130)],
+                true,
+                version("S100"),
+            ),
+            (
+                "C Before create@120",
+                vec![FilePoint {
+                    holds: Holds::Absent,
+                    ..before_save(120)
+                }],
+                true,
+                MarkState::Absent,
+            ),
+            (
+                "S Deleted@80",
+                vec![FilePoint {
+                    holds: Holds::Absent,
+                    ..saved(80)
+                }],
+                false,
+                MarkState::Absent,
+            ),
+            (
+                "C Changed while away@95, binary",
+                vec![FilePoint {
+                    holds: Holds::NoText,
+                    ..saved(95)
+                }],
+                true,
+                MarkState::Unknown,
+            ),
+            (
+                "C Before save@90; C Changed while away@130",
+                vec![before_save(90), saved(130)],
+                true,
+                MarkState::Unknown,
+            ),
+            (
+                "nothing before the mark; C Before save@130",
+                vec![named(before_save(130), "C130")],
+                true,
+                version("C130"),
+            ),
+        ];
+        for (row, points, file_now, expected) in rows {
+            assert_eq!(state_at(&points, 100, file_now), expected, "{row}");
+            // The order the points come in does not matter.
+            let reversed: Vec<FilePoint> = points.iter().rev().copied().collect();
+            assert_eq!(state_at(&reversed, 100, file_now), expected, "{row}");
+        }
+    }
+
+    #[test]
+    fn a_mark_shows_in_a_file_s_history_once_the_file_has_a_point_before_it() {
+        let mark = |id: &str, time_ms: u64, kind: &str| store_marks::StoredMark {
+            id: id.into(),
+            time_ms,
+            kind: kind.into(),
+            name: id.into(),
+            operation: (kind == "system").then(|| "commit".to_owned()),
+            sha: None,
+            branch: None,
+            from: None,
+            remote: None,
+            commits: None,
+        };
+        let point = |time_ms: u64, source: PointSource| HistoryPoint {
+            point: format!("{time_ms}"),
+            label: String::new(),
+            source,
+            size: 0,
+            time_ms,
+            content: true,
+            group: None,
+        };
+        // A commit at 50 counts for showing a mark, not for the file's state; a copy before a write at 200.
+        let feed = vec![
+            point(200, PointSource::Companion),
+            point(50, PointSource::Commit),
+        ];
+        let kept = [FilePoint {
+            time_ms: 200,
+            after: false,
+            holds: Holds::Text,
+            point: "200",
+        }];
+        let marks = [
+            mark("m_aaaaaaaaaa", 40, "user"),
+            mark("m_bbbbbbbbbb", 50, "user"),
+            mark("m_cccccccccc", 300, "user"),
+            mark("m_dddddddddd", 120, "system"),
+        ];
+        let shown: Vec<(String, MarkState)> = file_marks(&marks, &feed, &kept, true)
+            .into_iter()
+            .map(|m| (m.mark.id, m.at))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("m_cccccccccc".to_owned(), MarkState::Now),
+                (
+                    "m_bbbbbbbbbb".to_owned(),
+                    MarkState::Version {
+                        point: "200".into()
+                    }
+                ),
+            ]
+        );
+        // No point at all: no mark.
+        assert!(file_marks(&marks, &[], &[], true).is_empty());
     }
 
     #[test]

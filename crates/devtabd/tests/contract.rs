@@ -828,6 +828,16 @@ fn contract_vectors_of_every_method() {
         "history.deleteMark",
         json!({"project": PROJECT, "mark": "label"}),
     );
+    // A file's history with the labels it reaches: the server's point of the change holds the file at the label put
+    // after it; a file whose only points are commits is as it is now.
+    for path in ["docs/readme.md", "src/app.txt"] {
+        label(
+            &mut marks,
+            &mut vectors,
+            "history.file",
+            json!({"project": PROJECT, "path": path, "marks": true}),
+        );
+    }
     let point = server_point.expect("a server history point for docs/readme.md");
     let (request, response, _) = run.call(
         "history.content",

@@ -66,7 +66,7 @@
   },
   {
     "request": {
-      "id": 11,
+      "id": 13,
       "method": "history.putMark",
       "params": {
         "name": "in a read-only project",
@@ -79,7 +79,7 @@
         "code": "not-mine",
         "message": "the project is read-only (view); this needs a writable one"
       },
-      "id": 11,
+      "id": 13,
       "type": "error"
     }
   }
