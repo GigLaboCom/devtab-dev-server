@@ -11,7 +11,7 @@ use devtab_companion_api::methods::ServerRunState;
 use devtab_server_client::handshake::{HandshakeError, handshake};
 use devtab_server_client::pin::Pin;
 use devtab_server_client::rpc::Protocol;
-use devtab_server_client::setup::NewLineEnds;
+use devtab_server_client::setup::{NewLineEnds, ServerKeep};
 use devtab_server_client::{Client, Command, ServerError, StreamItem, Window};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -120,9 +120,15 @@ pub type OnEnd = Box<dyn FnOnce(Failure) + Send>;
 pub type Starter = Box<dyn Fn(OnEnd) -> std::io::Result<Transport> + Send + Sync>;
 
 /// The server inside this process, in the state folder `server_home` (its settings written first, new files with
-/// `line_ends`: `[server] line_separator` when `devtabd` started). Once per process: a second start is refused.
-/// `clock` times the panic a debug build's test asks for (`DEVTAB_TEST_PANIC_MS`).
-pub fn in_process(server_home: PathBuf, line_ends: NewLineEnds, clock: Arc<dyn Clock>) -> Starter {
+/// `line_ends`: `[server] line_separator` when `devtabd` started; the history's term and size of all projects,
+/// `keep`, until the supervisor writes a project's own before it opens the project). Once per process: a second start
+/// is refused. `clock` times the panic a debug build's test asks for (`DEVTAB_TEST_PANIC_MS`).
+pub fn in_process(
+    server_home: PathBuf,
+    line_ends: NewLineEnds,
+    keep: ServerKeep,
+    clock: Arc<dyn Clock>,
+) -> Starter {
     static STARTED: AtomicBool = AtomicBool::new(false);
     Box::new(move |on_end: OnEnd| {
         if STARTED.swap(true, Ordering::SeqCst) {
@@ -130,7 +136,7 @@ pub fn in_process(server_home: PathBuf, line_ends: NewLineEnds, clock: Arc<dyn C
                 "the server was started in this process already",
             ));
         }
-        devtab_server_client::setup::prepare_home(&server_home, line_ends)?;
+        devtab_server_client::setup::prepare_home(&server_home, line_ends, keep)?;
         let on_end: Box<dyn FnOnce(devtab_server::Ended) + Send> = Box::new(move |ended| {
             on_end(match ended {
                 devtab_server::Ended::Returned(code) => Failure::Ended(code),

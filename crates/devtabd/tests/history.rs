@@ -589,3 +589,99 @@ fn every_point_says_whether_its_text_is_kept_as_the_pinned_server_answers() {
     assert!(root.join("latin1.txt").is_file());
     live.stop();
 }
+
+/// The term the companion keeps for a project reaches the pinned server's own history: the server prunes it by
+/// that term when the companion opens the project again (the server's history on days long past, written into its
+/// index the way the server writes it; the server's time is not touched).
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::format_push_string,
+    clippy::similar_names
+)] // days of the server's float times
+fn the_pinned_server_prunes_its_history_by_the_companion_s_term() {
+    const DAY: f64 = 86_400_000.0;
+    let binary = common::test_server();
+    let dir = TempDir::new("history-keep-server");
+    let root = common::fixture(&dir.path().join("fx"));
+    let live = Live::start(&binary, dir.path(), &root);
+    live.wait_idle();
+    let layout = Layout::for_home(dir.path());
+    let folders = devtabd::snapshots::purge::server_history_dirs(&layout.server_home(), &root);
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    let folder = &folders[0];
+    let window = devtab_server_client::Window::for_project(PROJECT).unwrap();
+    live.sup
+        .server
+        .invoke(&window, &devtab_server_client::Command::CloseProject)
+        .unwrap();
+    // Seven versions of a file, one on each of seven days long past.
+    let now_day = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as f64
+        / DAY)
+        .floor();
+    let file = root.join("docs/readme.md");
+    let mut index = std::fs::read_to_string(folder.join("index.jsonl")).unwrap_or_default();
+    for back in 1..=7u32 {
+        let text = format!("version {back} days back\n");
+        let id = format!("{back:064x}");
+        let blob = folder.join("blobs").join(&id[..2]).join(&id);
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, &text).unwrap();
+        let line = json!({
+            "id": id,
+            "path": file.to_string_lossy(),
+            "timestampMs": (now_day - 10.0 - f64::from(back)) * DAY + 3_600_000.0,
+            "label": "Saved",
+            "size": text.len(),
+            "kind": "snapshot",
+        });
+        index.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(folder.join("index.jsonl"), &index).unwrap();
+    let days_of = |text: &str| -> std::collections::BTreeSet<i64> {
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                let v: Value = serde_json::from_str(l).unwrap();
+                (v["timestampMs"].as_f64().unwrap() / DAY).floor() as i64
+            })
+            .collect()
+    };
+    let before = days_of(&index);
+    assert!(before.len() >= 7, "{before:?}");
+    let expected: std::collections::BTreeSet<i64> = before.iter().rev().take(3).copied().collect();
+    // Three working days for this project, then the companion opens it again.
+    devtabd::state::lock(&live.sup.config)
+        .history
+        .projects
+        .insert(
+            PROJECT.into(),
+            devtabd::config::HistoryKeep {
+                days: Some(3),
+                max_mib: None,
+            },
+        );
+    let entry = devtabd::state::lock(&live.sup.config)
+        .project(PROJECT)
+        .cloned()
+        .unwrap();
+    assert_eq!(live.sup.open_project(&entry), ProjectRunState::Open);
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        let now = std::fs::read_to_string(folder.join("index.jsonl")).unwrap_or_default();
+        if days_of(&now) == expected {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server kept the days {:?}, not {expected:?}",
+            days_of(&now)
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    live.stop();
+}

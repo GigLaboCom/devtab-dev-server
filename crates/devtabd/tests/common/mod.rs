@@ -17,7 +17,7 @@ use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, Via};
-use devtab_server_client::setup::{NewLineEnds, ServerEnv, prepare_home};
+use devtab_server_client::setup::{NewLineEnds, ServerEnv, ServerKeep, prepare_home};
 use devtab_server_client::stdio::child_command;
 use devtab_server_client::{Command, ServerError, StreamItem, Window};
 use devtabd::api::conn::Conn;
@@ -194,7 +194,7 @@ pub fn stdio_server_with(
 ) -> Starter {
     let program = program.to_path_buf();
     Box::new(move |on_end| {
-        prepare_home(&env.server_home, line_ends)?;
+        prepare_home(&env.server_home, line_ends, ServerKeep::default())?;
         let stderr = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

@@ -57,6 +57,14 @@ impl Effective {
             max_bytes: u64::from(self.max_mib) * MIB,
         }
     }
+
+    /// The same values in the server's settings: its MiB are the same number.
+    pub fn server(self) -> devtab_server_client::setup::ServerKeep {
+        devtab_server_client::setup::ServerKeep {
+            days: self.days,
+            max_mb: self.max_mib,
+        }
+    }
 }
 
 /// The values in effect for a project (`Some(id)`) or for what has none of its own (`None`: open files, the

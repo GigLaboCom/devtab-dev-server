@@ -107,6 +107,7 @@ pub fn new_line_ends_on(
 fn in_process_server(
     layout: &Layout,
     line_separator: devtab_companion_api::admin::LineSeparator,
+    history: &config::HistorySection,
     clock: Arc<dyn Clock>,
 ) -> server::Starter {
     let ends = new_line_ends(line_separator);
@@ -115,7 +116,9 @@ fn in_process_server(
         ends.as_str().to_ascii_uppercase(),
         line_separator.as_str()
     );
-    server::in_process(layout.server_home(), ends, clock)
+    // Until the supervisor writes a project's own values before it opens the project: those of all projects.
+    let keep = snapshots::retention::effective(history, None).server();
+    server::in_process(layout.server_home(), ends, keep, clock)
 }
 
 /// Keeps the environment `devtabd` was started with (`env::inherited`) and replaces the process's own with the
@@ -149,7 +152,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     let events_slot = slot.clone();
     let line_separator = config.server.line_separator;
     let manager = ServerManager::new(
-        in_process_server(layout, line_separator, clock.clone()),
+        in_process_server(layout, line_separator, &config.history, clock.clone()),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
                 api::events::on_server_event(&sup, window.as_deref(), &event);

@@ -15,7 +15,7 @@
 )] // test code
 
 use devtab_server_client::rpc::{read_message, write_message};
-use devtab_server_client::setup::{NewLineEnds, ServerEnv, prepare_home};
+use devtab_server_client::setup::{NewLineEnds, ServerEnv, ServerKeep, prepare_home};
 use devtab_server_client::stdio::child_command;
 use serde_json::{Value, json};
 use std::io::BufReader;
@@ -170,7 +170,12 @@ fn probe(dir: &Path, binary: &Path, companion_settings: bool, project_layer: Opt
         std::fs::write(proj.join(".openidea/settings.toml"), layer).unwrap();
     }
     if companion_settings {
-        prepare_home(&dir.join("server-home"), NewLineEnds::Lf).unwrap();
+        prepare_home(
+            &dir.join("server-home"),
+            NewLineEnds::Lf,
+            ServerKeep::default(),
+        )
+        .unwrap();
     }
     let mut raw = Raw::start(dir, binary);
     raw.invoke("open_project", json!({"path": proj}));

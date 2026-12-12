@@ -85,6 +85,9 @@ pub struct Supervisor {
     history_worker: AtomicBool,
     /// Held by each job of the history and by a purge: a purge never runs in the middle of a job.
     pub history_turn: Mutex<()>,
+    /// Held from writing a project's history term into the server's settings until the server answered its opening
+    /// (it reads the file while it opens the project): two openings never mix their values.
+    server_open: Mutex<()>,
     /// When retention last ran.
     retention_ms: AtomicU64,
     /// The Trash deletions go to (`sys::trash`: the Recycle Bin in a release build on Windows, none elsewhere; a
@@ -295,6 +298,7 @@ impl Supervisor {
             history_jobs: crate::snapshots::worker::Jobs::default(),
             history_worker: AtomicBool::new(false),
             history_turn: Mutex::new(()),
+            server_open: Mutex::new(()),
             retention_ms: AtomicU64::new(0),
             trash: Mutex::new(crate::sys::trash()),
             browser_slots: Slots::new(usize::try_from(limits.max_browser_connections).unwrap_or(4)),
@@ -953,18 +957,46 @@ impl Supervisor {
             lock(&self.project_problems)
                 .iter()
                 .map(|(id, why)| {
-                    format!(
-                        "project {id} is not opened: {why}. Remove that from the file; the companion opens the \
-                         project again within a minute"
-                    )
+                    if why.starts_with(SETTINGS_NOT_WRITTEN) {
+                        format!(
+                            "project {id} is not opened: {why}. The companion tries again within a minute"
+                        )
+                    } else {
+                        format!(
+                            "project {id} is not opened: {why}. Remove that from the file; the companion opens \
+                             the project again within a minute"
+                        )
+                    }
                 }),
         );
         all
     }
 
-    /// Checks the project's settings layer (S8); records or clears its problem. True when it may be opened.
-    fn layer_allows(&self, entry: &ProjectEntry) -> bool {
-        match crate::policy::project_settings::check(&entry.root) {
+    /// Writes the server's settings with the project's history term and size in effect (`[history]`) and the line
+    /// ends of new files the server was started with: the server reads them when it opens the project.
+    fn write_server_settings(&self, project: &str) -> std::io::Result<()> {
+        let (keep, configured) = {
+            let config = lock(&self.config);
+            (
+                crate::snapshots::retention::effective(&config.history, Some(project)).server(),
+                config.server.line_separator,
+            )
+        };
+        let separator = self.server_line_separator().unwrap_or(configured);
+        devtab_server_client::setup::write_settings(
+            &self.layout.server_home(),
+            crate::new_line_ends_on(separator, self.line_ends_windows()),
+            keep,
+        )
+    }
+
+    /// Checks the project's settings layer (S8) against the history's values in effect for it; records or clears its
+    /// problem. True when it may be opened.
+    pub(crate) fn layer_allows(&self, entry: &ProjectEntry) -> bool {
+        let keep =
+            crate::snapshots::retention::effective(&lock(&self.config).history, Some(&entry.id))
+                .keep();
+        match crate::policy::project_settings::check(&entry.root, &keep) {
             Ok(()) => {
                 lock(&self.project_problems).remove(&entry.id);
                 true
@@ -1061,14 +1093,30 @@ impl Supervisor {
                 ProjectRunState::Error
             }
             (Ok(actual), Some(window), Some(root)) if actual == entry.root => {
-                match self
-                    .server
-                    .invoke(&window, &Command::OpenProject { path: root })
-                {
-                    Ok(_) => ProjectRunState::Open,
-                    Err(e) => {
-                        tracing::warn!("open {} failed: {}", entry.id, short_error(&e));
-                        ProjectRunState::Error
+                let _open = lock(&self.server_open);
+                if let Err(e) = self.write_server_settings(&entry.id) {
+                    tracing::warn!(
+                        "{} not opened: the server's settings could not be written",
+                        entry.id
+                    );
+                    lock(&self.project_problems).insert(
+                        entry.id.clone(),
+                        format!(
+                            "{SETTINGS_NOT_WRITTEN} ({e}): it is not opened, so that the server does not prune its \
+                             history by another project's term"
+                        ),
+                    );
+                    ProjectRunState::Error
+                } else {
+                    match self
+                        .server
+                        .invoke(&window, &Command::OpenProject { path: root })
+                    {
+                        Ok(_) => ProjectRunState::Open,
+                        Err(e) => {
+                            tracing::warn!("open {} failed: {}", entry.id, short_error(&e));
+                            ProjectRunState::Error
+                        }
                     }
                 }
             }
@@ -1170,6 +1218,9 @@ impl Supervisor {
         self.next_request.fetch_add(1, Ordering::SeqCst)
     }
 }
+
+/// How the reason of a project not opened because the server's settings could not be written begins.
+const SETTINGS_NOT_WRITTEN: &str = "the server's settings could not be written before opening it";
 
 pub fn state_name(state: ProjectRunState) -> &'static str {
     match state {
