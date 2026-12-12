@@ -431,6 +431,58 @@ impl Store {
         Ok(removed)
     }
 
+    /// Renames a user mark: the mark before and after (time and id stay); `Ok(None)` when there is no such mark;
+    /// `Err(System)` for a system one.
+    pub fn rename_mark(
+        &self,
+        project: &str,
+        id: &str,
+        name: &str,
+    ) -> Result<Option<(StoredMark, StoredMark)>, MarkError> {
+        self.change_mark(project, id, |lines, i| {
+            let before = lines[i].mark.clone().ok_or(MarkError::System)?;
+            if before.kind != "user" {
+                return Err(MarkError::System);
+            }
+            let mut after = before.clone();
+            name.clone_into(&mut after.name);
+            lines[i] = MarkLine::of(&after)?;
+            Ok((before, after))
+        })
+    }
+
+    /// Deletes a mark of either kind: the mark deleted; `Ok(None)` when there is no such mark.
+    pub fn delete_mark(&self, project: &str, id: &str) -> Result<Option<StoredMark>, MarkError> {
+        self.change_mark(project, id, |lines, i| {
+            let gone = lines.remove(i);
+            gone.mark.ok_or(MarkError::System)
+        })
+    }
+
+    /// Changes the line of the mark `id` (one of this version's) under the store's lock and writes the file anew:
+    /// the other lines as they were, a line cut short dropped. `Ok(None)` when there is no such mark.
+    fn change_mark<T>(
+        &self,
+        project: &str,
+        id: &str,
+        change: impl FnOnce(&mut Vec<MarkLine>, usize) -> Result<T, MarkError>,
+    ) -> Result<Option<T>, MarkError> {
+        let dir = self.project_dir(project)?;
+        let _guard = lock(&self.write);
+        let path = dir.join(marks::FILE);
+        let (mut lines, _) = marks::lines(&read_or_empty(&path)?);
+        let Some(i) = lines
+            .iter()
+            .position(|l| l.mark.as_ref().is_some_and(|m| m.id == id))
+        else {
+            return Ok(None);
+        };
+        let changed = change(&mut lines, i)?;
+        write_marks(&path, &lines)?;
+        *lock(&self.used) = None;
+        Ok(Some(changed))
+    }
+
     /// Removes the project's folder: its points, contents and known state. Only the folder named by the project's
     /// id directly in the store is removed, and only when it is a folder (not a symlink).
     pub fn remove_project(&self, project: &str) -> io::Result<()> {

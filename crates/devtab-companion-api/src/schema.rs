@@ -18,17 +18,18 @@ use crate::methods::{
     GitGraphCompare, GitGraphCompareParams, GitGraphContaining, GitGraphContainingParams,
     GitGraphFind, GitGraphFindParams, GitGraphOpen, GitGraphOpenParams, GitGraphRows,
     GitGraphRowsParams, GitHunks, GitIdentity, GitLog, GitLogParams, GitRefs, GitShow,
-    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
-    LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
-    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
-    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
-    RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
-    SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
-    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
-    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
-    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
-    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
+    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryMarkParams, HistoryProject,
+    HistoryProjectParams, HistoryPutMarkParams, HistoryRenameMarkParams, LocationSummary,
+    LogWriteParams, LogWriteResult, Mark, NoParams, OpenFileSummary, Outgoing, PageActivityParams,
+    PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult, ProjectSummary,
+    Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams, RequestAddParams,
+    RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack, SaveParams, Saved,
+    SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound, SymbolsOutline,
+    SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart,
+    TerminalEndParams, TerminalInputParams, TerminalNotified, TerminalNotifyParams,
+    TerminalOpenParams, TerminalOpened, TerminalPositionSet, TerminalResizeParams, TerminalResized,
+    TerminalSessionEnded, TerminalSetPositionParams, TerminalState, TreeList, UndoParams,
+    UndoneCommit, Written,
 };
 use crate::methods::{
     TerminalAddressOpened, TerminalFindPathParams, TerminalImage, TerminalOpenAddressParams,
@@ -429,6 +430,31 @@ pub const METHODS: &[MethodInfo] = &[
                   restore\" of what is there.",
         params: || schema_for!(RestoreParams),
         result: || schema_for!(Restored),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.putMark",
+        scope: Scope::MineProject,
+        summary: "Puts a label — a named moment — in the project's history now; only the companion keeps it, the \
+                  server is not asked.",
+        params: || schema_for!(HistoryPutMarkParams),
+        result: || schema_for!(Mark),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.renameMark",
+        scope: Scope::MineProject,
+        summary: "Renames a label a person put; its time and id stay.",
+        params: || schema_for!(HistoryRenameMarkParams),
+        result: || schema_for!(Mark),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.deleteMark",
+        scope: Scope::MineProject,
+        summary: "Deletes a mark of the project's history, of either kind; no version of a file goes with it.",
+        params: || schema_for!(HistoryMarkParams),
+        result: || schema_for!(Empty),
         stream: None,
     },
     MethodInfo {
@@ -952,9 +978,15 @@ pub const GIT_WRITE_METHODS: &[&str] = &[
     "git.deleteBranch",
 ];
 
-/// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
-/// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
-pub const HISTORY_WRITE_METHODS: &[&str] = &["history.restore"];
+/// The methods that write the history: a file from its history, and the labels the companion keeps of it. Each needs
+/// a writable ("mine") project. Deleting the history is not a write of the page: `history.requestPurge` asks the
+/// person, who decides outside the browser.
+pub const HISTORY_WRITE_METHODS: &[&str] = &[
+    "history.restore",
+    "history.putMark",
+    "history.renameMark",
+    "history.deleteMark",
+];
 
 /// The methods that write an open file. Each needs an open file in mode `edit`; the supervisor writes, never the
 /// server.
@@ -1657,7 +1689,17 @@ fn history_section(s: &mut String) {
          that announces `limits.maxMarks` understands `marks`; an older one answers `invalid-params` (the \
          parameters are strict). A project keeps at most `limits.maxMarks` marks of both kinds \
          (`too-many-marks`); a label's name is at most `limits.maxMarkNameChars` characters. When the marks change, \
-         the pages subscribed to the project get `history.changed`, without data.\n\n",
+         the pages subscribed to the project get `history.changed`, without data.\n\n\
+         **Labels** are the marks a person puts, in a `mine` project and not while writing is paused (`not-mine`, \
+         `paused`; counted against `limits.writesPerSecond`, `rate-limited`): `history.putMark {project, name}` puts \
+         one with the time of now and answers it; `history.renameMark {project, mark, name}` renames one (its time \
+         and id stay; a system mark is `invalid-params` with `field: mark`); `history.deleteMark {project, mark}` \
+         deletes a mark of either kind — no version of a file goes with it, and nothing undoes it. A name is kept \
+         without the spaces around it and is 1 to `limits.maxMarkNameChars` characters, with no control (a line end, \
+         a tab) or invisible character (`invalid-params` with `field: name`); two labels may have the same name. A \
+         mark's id is `m_` and 10 base32 characters (`invalid-params` with `field: mark` otherwise); one that is not \
+         there is `not-found`. The server is not asked: the labels are the companion's alone. The journal records the \
+         kind of the mark, never its name.\n\n",
     );
 }
 
@@ -1754,7 +1796,7 @@ fn pause_section(s: &mut String) {
          While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
          `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
          `git.push`, `git.fetch`, `git.pull`, `git.checkout`, `git.createBranch`, `git.renameBranch`, \
-         `git.deleteBranch`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
+         `git.deleteBranch`, `history.restore`, `history.putMark`, `history.renameMark`, `history.deleteMark`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
          `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
          work as before; so do the requests to the person, making a project read-only and removing one, which only \
          take rights away or ask. A write that had already started when the pause came finishes. \
@@ -2109,6 +2151,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // one table of every method
     fn only_the_file_git_and_history_writes_write_and_each_needs_a_writable_project() {
         // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo), stage 7 the restore
         // from history, open files their own two writes, stage 6a the push; trust is still not a method, and
@@ -2149,7 +2192,7 @@ mod tests {
             );
             let history_writes = m.name.starts_with("history.")
                 && [
-                    "restore", "put", "write", "save", "set", "delete", "purge", "label",
+                    "restore", "put", "write", "save", "set", "delete", "purge", "label", "mark",
                 ]
                 .iter()
                 .any(|w| m.name.to_ascii_lowercase().contains(w));
@@ -2194,7 +2237,15 @@ mod tests {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
         }
-        assert_eq!(HISTORY_WRITE_METHODS, ["history.restore"]);
+        assert_eq!(
+            HISTORY_WRITE_METHODS,
+            [
+                "history.restore",
+                "history.putMark",
+                "history.renameMark",
+                "history.deleteMark"
+            ]
+        );
         assert_eq!(FILE_WRITE_METHODS, ["openFile.save", "openFile.restore"]);
         assert!(METHODS.iter().any(|m| m.name == "history.restore"));
         assert_eq!(
@@ -2302,6 +2353,10 @@ mod tests {
                 if ["git.checkout", "git.createBranch", "git.deleteBranch"].contains(&m.name)
                     && name == "name"
                 {
+                    continue;
+                }
+                // The `name` of a label is the person's name of a moment of the history, kept by the companion.
+                if ["history.putMark", "history.renameMark"].contains(&m.name) && name == "name" {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or

@@ -71,6 +71,8 @@ pub enum MarkError {
     Full {
         limit: u64,
     },
+    /// Only a mark a person put is renamed; the companion's own (a system mark) is not.
+    System,
     Io(io::Error),
 }
 
@@ -330,6 +332,80 @@ mod tests {
         assert_eq!(
             store.put_mark(P, &user("one more", 9), 5).unwrap().time_ms,
             9
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_user_mark_is_renamed_and_deleted_and_a_system_one_only_deleted() {
+        let (dir, store) = store("rename");
+        let label = store.put_mark(P, &user("before", 5), 10).unwrap();
+        let system = store
+            .put_mark(
+                P,
+                &|id| StoredMark {
+                    kind: "system".into(),
+                    operation: Some("commit".into()),
+                    ..user("Commit 3f9a1c2 to main", 6)(id)
+                },
+                10,
+            )
+            .unwrap();
+        // Renaming changes only the name.
+        let (before, after) = store.rename_mark(P, &label.id, "after").unwrap().unwrap();
+        assert_eq!(before, label);
+        assert_eq!(
+            after,
+            StoredMark {
+                name: "after".into(),
+                ..label.clone()
+            }
+        );
+        assert_eq!(store.marks(P), [after.clone(), system.clone()]);
+        // A system mark is not renamed; nothing changes.
+        assert!(matches!(
+            store.rename_mark(P, &system.id, "x"),
+            Err(MarkError::System)
+        ));
+        assert_eq!(store.marks(P)[1], system);
+        // No such mark.
+        assert!(store.rename_mark(P, "m_zzzzzzzzzz", "x").unwrap().is_none());
+        assert!(store.delete_mark(P, "m_zzzzzzzzzz").unwrap().is_none());
+        // Both kinds are deleted.
+        assert_eq!(store.delete_mark(P, &system.id).unwrap(), Some(system));
+        assert_eq!(
+            store.delete_mark(P, &after.id).unwrap(),
+            Some(after.clone())
+        );
+        assert!(store.marks(P).is_empty());
+        assert!(store.delete_mark(P, &after.id).unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn renaming_keeps_the_lines_of_a_newer_version_byte_for_byte() {
+        let (dir, store) = store("rename-newer");
+        let label = store.put_mark(P, &user("before", 5), 10).unwrap();
+        let newer = r#"{"id":"m_aaaaaaaaaa","timeMs":5,"kind":"pin","name":"x","colour":"red"}"#;
+        let mut text = std::fs::read_to_string(file(&dir)).unwrap();
+        text.push_str(newer);
+        text.push('\n');
+        std::fs::write(file(&dir), &text).unwrap();
+        store.rename_mark(P, &label.id, "after").unwrap().unwrap();
+        let lines: Vec<String> = std::fs::read_to_string(file(&dir))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1], newer);
+        assert!(lines[0].contains("\"name\":\"after\""), "{}", lines[0]);
+        // A newer version's line is not one of this version's marks: not renamed, not deleted.
+        assert!(store.rename_mark(P, "m_aaaaaaaaaa", "y").unwrap().is_none());
+        assert!(store.delete_mark(P, "m_aaaaaaaaaa").unwrap().is_none());
+        assert_eq!(
+            std::fs::read_to_string(file(&dir)).unwrap().lines().nth(1),
+            Some(newer)
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

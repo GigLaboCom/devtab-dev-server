@@ -1763,6 +1763,36 @@ pub struct Mark {
     pub commits: Option<u32>,
 }
 
+/// `history.putMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryPutMarkParams {
+    pub project: ProjectId,
+    /// The label's name: kept without the spaces around it, then 1 to `limits.maxMarkNameChars` characters, with no
+    /// control (a line end, a tab) or invisible character; the same name twice is allowed.
+    pub name: String,
+}
+
+/// `history.renameMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRenameMarkParams {
+    pub project: ProjectId,
+    /// The mark's id (`m_` and 10 base32 characters): a label a person put.
+    pub mark: String,
+    /// The new name, by the rule of `history.putMark`.
+    pub name: String,
+}
+
+/// `history.deleteMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryMarkParams {
+    pub project: ProjectId,
+    /// The mark's id (`m_` and 10 base32 characters), of either kind.
+    pub mark: String,
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Classes, trusted folders, the environment
 

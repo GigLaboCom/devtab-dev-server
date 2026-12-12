@@ -4,8 +4,8 @@
 
 use crate::api::{
     Call, classes, completion, events, files, files_write, git_branch, git_graph, git_history,
-    git_push, git_read, git_remote, git_write, history, log, open_files, projects, scratch, search,
-    symbols, terminal, tree,
+    git_push, git_read, git_remote, git_write, history, history_marks, log, open_files, projects,
+    scratch, search, symbols, terminal, tree,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -66,7 +66,8 @@ const fn waiting(
 /// and undo a commit there with the companion's own git, and push from there (scope `MineProject`; the server gets
 /// only reads, and `git.rollback` the document writes of `file.save`), or restore a file from its history there (scope
 /// `MineProject`, through `policy::write`, the document writes of `file.save` and `file.create`); none creates,
-/// changes or removes a trusted folder. Purging a project's history is a request to the person
+/// changes or removes a trusted folder. A person's labels in a project's history are put, renamed and deleted in a
+/// writable project only, and ask the server nothing (`history_marks`). Purging a project's history is a request to the person
 /// (`history.requestPurge`). The page may pause writing (`companion.pause`), never resume it. No method may send
 /// `fs_delete`: it is not in the server enum.
 pub const METHODS: &[MethodRule] = &[
@@ -410,6 +411,25 @@ pub const METHODS: &[MethodRule] = &[
         ],
         history::restore,
     ),
+    // A person's labels in the history: the companion keeps them, the server is not asked; a writable project only.
+    row(
+        "history.putMark",
+        Scope::MineProject,
+        &[],
+        history_marks::put_mark,
+    ),
+    row(
+        "history.renameMark",
+        Scope::MineProject,
+        &[],
+        history_marks::rename_mark,
+    ),
+    row(
+        "history.deleteMark",
+        Scope::MineProject,
+        &[],
+        history_marks::delete_mark,
+    ),
     waiting(
         "history.requestPurge",
         Scope::AnyProject,
@@ -716,6 +736,9 @@ pub const PAUSED_WRITES: &[&str] = &[
     "git.renameBranch",
     "git.deleteBranch",
     "history.restore",
+    "history.putMark",
+    "history.renameMark",
+    "history.deleteMark",
     "openFile.save",
     "openFile.restore",
     "scratch.write",
@@ -915,6 +938,22 @@ mod tests {
         assert!(fetch.waits && !fetch.streams);
         let pull = rule("git.pull").unwrap();
         assert!(!pull.waits && !pull.streams);
+    }
+
+    #[test]
+    fn labels_ask_the_server_nothing_and_need_a_writable_project() {
+        for name in [
+            "history.putMark",
+            "history.renameMark",
+            "history.deleteMark",
+        ] {
+            let r = rule(name).unwrap();
+            assert!(r.commands.is_empty(), "{name}");
+            assert_eq!(r.scope, Scope::MineProject, "{name}");
+            assert!(!r.waits && !r.streams, "{name}");
+            assert!(paused_write(name), "{name}");
+            assert!(!unjournaled(name), "{name}");
+        }
     }
 
     #[test]

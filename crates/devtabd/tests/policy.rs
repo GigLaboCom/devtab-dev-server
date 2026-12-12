@@ -3945,6 +3945,292 @@ mod history {
         );
         assert!(mark_names(&page).is_empty());
     }
+
+    /// The file of the project's marks.
+    fn marks_file(h: &Harness) -> std::path::PathBuf {
+        devtab_companion_api::layout::Layout::for_home(&h.home())
+            .snapshots()
+            .join(PROJECT)
+            .join("marks.jsonl")
+    }
+
+    fn field_of(e: &devtab_companion_api::errors::ErrorBody) -> Value {
+        e.data.as_ref().map_or(Value::Null, |d| d["field"].clone())
+    }
+
+    #[test]
+    fn labels_are_put_renamed_and_deleted_in_a_writable_project_only() {
+        use devtab_companion_api::methods::{Mark, MarkKind};
+        let view = Harness::new("h-labels-view");
+        let id = put_mark(&view, "kept", "user");
+        let before = std::fs::read(marks_file(&view)).unwrap();
+        for (method, params) in [
+            ("history.putMark", json!({"project": PROJECT, "name": "x"})),
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": id, "name": "x"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id}),
+            ),
+        ] {
+            assert_eq!(view.code(method, params), "not-mine", "{method}");
+        }
+        assert_eq!(std::fs::read(marks_file(&view)).unwrap(), before);
+        assert!(view.server.calls().is_empty());
+
+        let h = Harness::mine("h-labels");
+        let put = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "  before refactoring \t"}),
+        );
+        let mark: Mark = serde_json::from_value(put.clone()).unwrap();
+        assert!(devtabd::snapshots::marks::valid_id(&mark.id), "{put}");
+        assert_eq!(mark.kind, MarkKind::User);
+        assert_eq!(mark.name, "before refactoring");
+        assert_eq!(mark.time_ms, h.clock.now_ms());
+        assert!(mark.operation.is_none());
+        h.clock.advance(1000);
+        let renamed: Mark = serde_json::from_value(h.result(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": mark.id, "name": "before the parser rewrite"}),
+        ))
+        .unwrap();
+        assert_eq!(
+            (renamed.id.as_str(), renamed.time_ms, renamed.name.as_str()),
+            (mark.id.as_str(), mark.time_ms, "before the parser rewrite")
+        );
+        // The same name twice is allowed.
+        let twice = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "before the parser rewrite"}),
+        );
+        assert_ne!(twice["id"], put["id"]);
+        assert_eq!(
+            h.result(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": mark.id})
+            ),
+            json!({})
+        );
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1);
+        // Refusals: the name, the id, a mark that is not there; nothing is written.
+        let before = std::fs::read(marks_file(&h)).unwrap();
+        for name in ["", "   ", "a\nb", "a\tb", "a\u{202E}b", &"x".repeat(101)] {
+            let e = h.error("history.putMark", json!({"project": PROJECT, "name": name}));
+            assert_eq!(
+                (e.code, field_of(&e)),
+                (ErrorCode::InvalidParams, json!("name")),
+                "{name:?}"
+            );
+            let e = h.error(
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": twice["id"], "name": name}),
+            );
+            assert_eq!(field_of(&e), json!("name"), "{name:?}");
+        }
+        for bad in ["", "m_", "m_ABCDEFGHIJ", "s_aaaaaaaaaa", "m_aaaaaaaaaaa"] {
+            let e = h.error(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": bad}),
+            );
+            assert_eq!(
+                (e.code, field_of(&e)),
+                (ErrorCode::InvalidParams, json!("mark")),
+                "{bad:?}"
+            );
+        }
+        for (method, params) in [
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": mark.id, "name": "x"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": mark.id}),
+            ),
+        ] {
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "x", "kind": "system"})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "x", "timeMs": 5})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(std::fs::read(marks_file(&h)).unwrap(), before);
+        // The server is never asked.
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn labels_wait_while_writing_is_paused_and_count_against_the_write_rate() {
+        let h = Harness::mine_with("h-labels-rate", |c| c.limits.writes_per_second = 10);
+        let put = |name: &str| h.code("history.putMark", json!({"project": PROJECT, "name": name}));
+        h.admin_no_tty(AdminRequest::Pause, None);
+        assert_eq!(put("paused"), "paused");
+        let id = put_mark(&h, "kept", "user");
+        assert_eq!(
+            h.code(
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": id, "name": "x"})
+            ),
+            "paused"
+        );
+        assert_eq!(
+            h.code(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id})
+            ),
+            "paused"
+        );
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1);
+        h.admin_no_tty(AdminRequest::Resume, None);
+        // The clock stands: ten writes in its second, the eleventh is refused.
+        for i in 0..10 {
+            assert_eq!(put(&format!("label {i}")), "ok", "{i}");
+        }
+        let e = h.error(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "one more"}),
+        );
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert!(e.data.unwrap()["retryAfterMs"].as_u64().is_some());
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 11);
+    }
+
+    #[test]
+    fn a_label_beyond_the_limit_is_refused_and_nothing_is_written() {
+        use std::fmt::Write as _;
+        let h = Harness::mine("h-labels-limit");
+        put_mark(&h, "first", "user");
+        // The rest of the 1000 written as the store writes them.
+        let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+        let mut text = std::fs::read_to_string(marks_file(&h)).unwrap();
+        for i in 1..1000usize {
+            let id: String = (0..10)
+                .map(|k| char::from(alphabet[(i >> (5 * (k % 2))) % 32]))
+                .collect();
+            let _ = writeln!(
+                text,
+                "{{\"id\":\"m_{id}\",\"timeMs\":{},\"kind\":\"user\",\"name\":\"label {i}\"}}",
+                h.clock.now_ms()
+            );
+        }
+        std::fs::write(marks_file(&h), &text).unwrap();
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1000);
+        let e = h.error(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "one more"}),
+        );
+        assert_eq!(e.code, ErrorCode::TooManyMarks);
+        assert_eq!(e.data, Some(json!({"limit": 1000})));
+        assert_eq!(std::fs::read_to_string(marks_file(&h)).unwrap(), text);
+        // Deleting one makes room.
+        let first = h.sup.snapshots.marks(PROJECT)[0].id.clone();
+        h.result(
+            "history.deleteMark",
+            json!({"project": PROJECT, "mark": first}),
+        );
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "one more"})
+            ),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn a_system_mark_is_not_renamed_but_is_deleted() {
+        let h = Harness::mine("h-labels-system");
+        let id = put_mark(&h, "Commit 3f9a1c2 to main", "system");
+        let e = h.error(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": id, "name": "mine now"}),
+        );
+        assert_eq!(
+            (e.code, field_of(&e)),
+            (ErrorCode::InvalidParams, json!("mark"))
+        );
+        assert_eq!(
+            h.sup.snapshots.marks(PROJECT)[0].name,
+            "Commit 3f9a1c2 to main"
+        );
+        assert_eq!(
+            h.result(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id})
+            ),
+            json!({})
+        );
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+    }
+
+    #[test]
+    fn a_label_tells_the_subscribed_pages_and_names_nothing() {
+        let h = Harness::mine("h-labels-event");
+        let page = h.page(
+            7,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        page.result("events.subscribe", json!({"project": PROJECT}));
+        let other = h.page(
+            8,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        let event = |page: &common::Page| match page.waiting() {
+            Some(ServerFrame::Event {
+                name,
+                project,
+                data,
+                ..
+            }) => Some((name, project, data)),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let mark = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "secret plan"}),
+        );
+        let told = Some((
+            "history.changed".to_owned(),
+            Some(PROJECT.to_owned()),
+            json!({}),
+        ));
+        assert_eq!(event(&page), told);
+        h.result(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": mark["id"], "name": "secret plan 2"}),
+        );
+        assert_eq!(event(&page), told);
+        h.result(
+            "history.deleteMark",
+            json!({"project": PROJECT, "mark": mark["id"]}),
+        );
+        assert_eq!(event(&page), told);
+        assert_eq!(event(&page), None);
+        // A page not subscribed to the project hears nothing.
+        assert_eq!(event(&other), None);
+        // The journal: a line for each, with the kind, never the name.
+        let lines: Vec<String> = h
+            .journal()
+            .into_iter()
+            .filter(|l| l.contains("Mark"))
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("secret")), "{lines:?}");
+        assert!(h.journal_has_detail(&json!({"kind": "user"})));
+    }
 }
 
 /// The pause of writing (§3, §9.1): one row per write method — `paused` while paused, nothing reaches the server or
@@ -4074,6 +4360,18 @@ mod pause {
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
             ),
+            (
+                "history.putMark",
+                json!({"project": PROJECT, "name": "paused"}),
+            ),
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": "m_aaaaaaaaaa", "name": "paused"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": "m_aaaaaaaaaa"}),
+            ),
         ]
     }
 
@@ -4137,6 +4435,7 @@ mod pause {
         assert!(!h.root.join("n.txt").exists() && !h.root.join("n").exists());
         assert_eq!(std::fs::read(&note).unwrap(), b"a\n");
         assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
         assert_eq!(page.result("scratch.list", json!({})), json!([]));
         // Each refusal has its line, without a path.
         let refused: Vec<String> = h

@@ -22,6 +22,7 @@ pub mod git_remote;
 pub mod git_write;
 pub mod hello;
 pub mod history;
+pub mod history_marks;
 pub mod index;
 pub mod log;
 pub mod open_files;

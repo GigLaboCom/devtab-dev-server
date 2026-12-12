@@ -1,0 +1,86 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "history.putMark",
+      "params": {
+        "name": "  tests pass ",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "id": "m_<ID>",
+        "kind": "user",
+        "name": "tests pass",
+        "timeMs": 0
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "history.putMark",
+      "params": {
+        "name": "",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "a label's name is 1 to 100 characters, with no control or invisible character"
+      },
+      "id": 4,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "history.putMark",
+      "params": {
+        "name": "two\nlines",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "a label's name is 1 to 100 characters, with no control or invisible character"
+      },
+      "id": 5,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "history.putMark",
+      "params": {
+        "name": "in a read-only project",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-mine",
+        "message": "the project is read-only (view); this needs a writable one"
+      },
+      "id": 11,
+      "type": "error"
+    }
+  }
+]

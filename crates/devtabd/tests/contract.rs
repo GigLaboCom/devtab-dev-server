@@ -225,6 +225,10 @@ fn check_type(method: &str, frame: &Value) {
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
+        "history.putMark" | "history.renameMark" => {
+            serde_json::from_value::<devtab_companion_api::methods::Mark>(result).is_ok()
+        }
+        "history.deleteMark" => serde_json::from_value::<Empty>(result).is_ok(),
         "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
         "log.write" => serde_json::from_value::<LogWriteResult>(result).is_ok(),
         "scratch.list" => serde_json::from_value::<Vec<ScratchSummary>>(result).is_ok(),
@@ -744,6 +748,86 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
     }
+    // A person's labels (writable through `~/fx`): put, refused names, renamed, a mark of the companion's own that is
+    // not renamed, deleted; one that is not there.
+    let system = run
+        .sup
+        .snapshots
+        .put_mark(
+            PROJECT,
+            &|id| devtabd::snapshots::marks::StoredMark {
+                id,
+                time_ms: now,
+                kind: "system".into(),
+                name: "Commit 3f9a1c2 to main".into(),
+                operation: Some("commit".into()),
+                sha: None,
+                branch: Some("main".into()),
+                from: None,
+                remote: None,
+                commits: None,
+            },
+            1000,
+        )
+        .unwrap()
+        .id;
+    let label = |marks: &mut Run,
+                 vectors: &mut BTreeMap<String, Vec<Value>>,
+                 method: &str,
+                 params: Value| {
+        let (request, response, _) = marks.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": normalise(request), "response": normalise(response.clone())}));
+        response
+    };
+    let put = label(
+        &mut marks,
+        &mut vectors,
+        "history.putMark",
+        json!({"project": PROJECT, "name": "  tests pass "}),
+    );
+    let id = put["result"]["id"].clone();
+    for name in ["", "two\nlines"] {
+        label(
+            &mut marks,
+            &mut vectors,
+            "history.putMark",
+            json!({"project": PROJECT, "name": name}),
+        );
+    }
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.renameMark",
+        json!({"project": PROJECT, "mark": id, "name": "tests pass again"}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.renameMark",
+        json!({"project": PROJECT, "mark": system, "name": "mine"}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": id}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": id}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": "label"}),
+    );
     let point = server_point.expect("a server history point for docs/readme.md");
     let (request, response, _) = run.call(
         "history.content",
@@ -1489,6 +1573,17 @@ fn contract_vectors_of_every_method() {
             .entry(method.to_owned())
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
+        // Read-only now: a label is not put (on the connection of the marks, whose ids stay as they were).
+        if method == "git.status" {
+            let (request, response, _) = marks.call(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "in a read-only project"}),
+            );
+            vectors
+                .entry("history.putMark".into())
+                .or_default()
+                .push(json!({"request": request, "response": normalise(response)}));
+        }
     }
     // Open files (the server is not asked anything): a person opens a file outside the project and a secret; the page
     // that reported its focus gets `open.requested`, claims, reads, saves, sees the copies, restores, forgets.
