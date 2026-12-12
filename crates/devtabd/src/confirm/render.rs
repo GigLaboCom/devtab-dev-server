@@ -120,6 +120,9 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
     if asked == Asked::Push {
         return Err(NotShown("a push is shown by push_prompt"));
     }
+    if asked == Asked::ShortenHistory {
+        return Err(NotShown("a shorter term is shown by shorten_prompt"));
+    }
     if asked == Asked::OpenLink {
         if last.is_empty() {
             return Err(NotShown("the file has no name"));
@@ -138,7 +141,7 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         });
     }
     let (title, action) = match asked {
-        Asked::OpenLink | Asked::Push => unreachable!("answered above"),
+        Asked::OpenLink | Asked::Push | Asked::ShortenHistory => unreachable!("answered above"),
         Asked::AddProject => ("Add a project?", "to add a project"),
         Asked::MakeWritable => ("Make a project writable?", "to make a project writable"),
         Asked::TrustFolder => ("Trust a folder?", "to trust a folder"),
@@ -222,7 +225,7 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
              not touched."
                 .to_owned()
         }
-        Asked::CaptureEnv | Asked::OpenLink | Asked::Push => String::new(),
+        Asked::CaptureEnv | Asked::OpenLink | Asked::Push | Asked::ShortenHistory => String::new(),
     });
     if let Some(parent) = &subject.offer_trust_parent {
         lines.push(format!(
@@ -237,6 +240,114 @@ pub fn prompt(origin: Origin, asked: Asked, subject: &Subject) -> Result<Prompt,
         title: title.into(),
         lines,
         answer: last,
+    })
+}
+
+/// What a shorter term of the local history removes now (`devtab history keep`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShortenFacts {
+    /// The project's folder, `~`-shortened; `None`: every project without a term of its own.
+    pub subject: Option<String>,
+    pub days: u32,
+    /// The size per store, as the person reads it (`512 MiB`).
+    pub size: String,
+    /// What goes from the companion's copies, per store.
+    pub rows: Vec<ShortenRow>,
+    /// The open projects opened again in the server, which prunes its history of them, `~`-shortened.
+    pub reopened: Vec<String>,
+    /// What the person types: the folder's last segment, or `all`.
+    pub answer: String,
+}
+
+/// One store of [`ShortenFacts`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShortenRow {
+    /// The project's folder, `~`-shortened; `None`: the open files.
+    pub display_path: Option<String>,
+    pub id: Option<String>,
+    pub points: u64,
+    /// The bytes that go, as the person reads them.
+    pub size: String,
+    /// The project was removed (its id is remembered).
+    pub removed: bool,
+}
+
+/// The content of the confirmation of a shorter term: what goes now from the companion's copies, store by store,
+/// and which projects the server prunes as the companion opens them again.
+pub fn shorten_prompt(origin: Origin, facts: &ShortenFacts) -> Result<Prompt, NotShown> {
+    let subject = match &facts.subject {
+        Some(path) => show_path(path)?,
+        None => "Every project without a term of its own".to_owned(),
+    };
+    let from = match origin {
+        Origin::Terminal => "The command line asks",
+        Origin::Browser | Origin::Link => {
+            return Err(NotShown("only the person keeps less history"));
+        }
+    };
+    let mut lines = vec![
+        format!("{from} to keep less local history."),
+        format!(
+            "{subject} will keep {} working days and {} per store. Removed now from the companion's copies:",
+            facts.days, facts.size
+        ),
+    ];
+    let shown: Vec<(String, String)> = facts
+        .rows
+        .iter()
+        .map(|r| {
+            Ok((
+                match &r.display_path {
+                    Some(p) => show_path(p)?,
+                    None => "open files".to_owned(),
+                },
+                r.id.as_ref().map_or_default(|id| format!("({id})")),
+            ))
+        })
+        .collect::<Result<_, NotShown>>()?;
+    let width = shown
+        .iter()
+        .map(|(p, _)| p.chars().count())
+        .max()
+        .unwrap_or(0);
+    for (row, (path, id)) in facts.rows.iter().zip(&shown) {
+        let size = if row.points == 0 {
+            String::new()
+        } else {
+            row.size.clone()
+        };
+        let removed = if row.removed { "   removed" } else { "" };
+        lines.push(
+            format!(
+                "  {path:<width$}  {id:<14} {:>6} versions   {size}{removed}",
+                row.points
+            )
+            .trim_end()
+            .to_owned(),
+        );
+    }
+    if facts.reopened.is_empty() {
+        lines.push("This cannot be undone.".to_owned());
+    } else {
+        let paths = facts
+            .reopened
+            .iter()
+            .map(|p| show_path(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        lines.push(format!(
+            "and, as the companion reopens them in its server, the server's versions older than {} working days of \
+             {}. This cannot be undone.",
+            facts.days,
+            paths.join(" and ")
+        ));
+    }
+    if facts.answer.is_empty() {
+        return Err(NotShown("the folder has no name"));
+    }
+    Ok(Prompt {
+        title: "Keep less local history?".into(),
+        lines,
+        answer: facts.answer.clone(),
     })
 }
 

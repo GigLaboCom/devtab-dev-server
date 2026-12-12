@@ -1,5 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
-//! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
+//! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include, keep,
+//! status),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
 //! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
@@ -8,7 +9,8 @@
 //! entries "Open With" and links (integrate: status, on, off), the scratches on disk (list, new, open), what the
 //! menu bar program shows, stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
-//! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
+//! so is a purge of a project's history, and a shorter term of it that removes versions, unless `--yes` says the
+//! person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
 
 use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
@@ -187,6 +189,32 @@ pub fn handle(
         AdminRequest::HistoryInclude { project, pattern } => (
             "history-include",
             changed(sup.history_exclude(project, pattern, true, &ctx)),
+        ),
+        AdminRequest::HistoryKeep {
+            project,
+            all,
+            days,
+            max_mib,
+            reset,
+            yes,
+            ..
+        } => (
+            "history-keep",
+            changed(sup.history_keep(
+                &crate::history_keep::KeepChange {
+                    project: project.clone(),
+                    all: *all,
+                    days: *days,
+                    max_mib: *max_mib,
+                    reset: *reset,
+                    yes: *yes,
+                },
+                &ctx,
+            )),
+        ),
+        AdminRequest::HistoryStatus { project } => (
+            "history-status",
+            changed(sup.history_status(project.as_deref())),
         ),
         AdminRequest::PushAllow { remote } => {
             let answer = push_allow(sup, caller, remote.as_deref());
@@ -2065,17 +2093,31 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
             limits.snapshot_budget_bytes / (1024 * 1024)
         ),
     ));
-    let gaps: usize = lock(&sup.config)
-        .projects
-        .iter()
-        .map(|p| sup.history.known(&p.id).gaps.len())
-        .sum();
+    let (gaps, all, own): (usize, _, usize) = {
+        let config = lock(&sup.config);
+        (
+            config
+                .projects
+                .iter()
+                .map(|p| sup.history.known(&p.id).gaps.len())
+                .sum(),
+            crate::snapshots::retention::effective(&config.history, None),
+            config
+                .projects
+                .iter()
+                .filter(|p| config.history.projects.contains_key(&p.id))
+                .count(),
+        )
+    };
     checks.push(check(
         "ok",
         "local history",
         format!(
-            "{gaps} gap(s) in the projects' history (the companion was not running); five working days and 512 MiB \
-             per project are kept; `devtab history purge` deletes a project's"
+            "{gaps} gap(s) in the projects' history (the companion was not running); {} working days and {} per \
+             project in each store are kept ({own} project(s) with their own: `devtab history status`); `devtab \
+             history purge` deletes a project's",
+            all.days,
+            devtab_log::size::exact(u64::from(all.max_mib) * 1024 * 1024)
         ),
     ));
     match sys::free_bytes(&sup.layout.root) {

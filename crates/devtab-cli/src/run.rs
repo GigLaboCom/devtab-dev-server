@@ -18,9 +18,9 @@ use crate::install::{
 #[cfg(not(windows))]
 use crate::install::{found_browsers, manifest, manifest_path};
 use devtab_companion_api::admin::{
-    Added, AdminRequest, AdminResponse, Check, EnvShown, LocationLine, PauseShown, PausedLine,
-    ProjectLine, Status, TerminalEnded, TerminalPosition, TerminalSessionLine, TerminalShown,
-    Trusted,
+    Added, AdminRequest, AdminResponse, Check, EnvShown, HistoryKeepFrom, LocationLine, PauseShown,
+    PausedLine, ProjectLine, Status, TerminalEnded, TerminalPosition, TerminalSessionLine,
+    TerminalShown, Trusted,
 };
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, HostConfig, Layout, connect_in};
@@ -1313,8 +1313,367 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
                 );
             }
         }
+        HistoryCommand::Keep(k) => history_keep(layout, k)?,
+        HistoryCommand::Status(st) => history_status(layout, st.project.as_deref())?,
     }
     Ok(())
+}
+
+/// Where a value of the history comes from, as `keep` says it.
+fn keep_from(from: HistoryKeepFrom) -> &'static str {
+    match from {
+        HistoryKeepFrom::Default => "default",
+        HistoryKeepFrom::AllProjects => "all projects",
+        HistoryKeepFrom::Project => "this project",
+    }
+}
+
+/// The same, short, for the table of `status`.
+fn keep_from_short(from: HistoryKeepFrom) -> &'static str {
+    match from {
+        HistoryKeepFrom::Default => "default",
+        HistoryKeepFrom::AllProjects => "all",
+        HistoryKeepFrom::Project => "own",
+    }
+}
+
+/// A size per store: `512 MiB`, `1 GiB`.
+fn per_store(mib: u32) -> String {
+    devtab_log::size::exact(u64::from(mib) * 1024 * 1024)
+}
+
+fn history_keep(layout: &Layout, k: &crate::cli::HistoryKeepArgs) -> Done {
+    use devtab_companion_api::admin::HistoryKept;
+    if k.project.is_some() && k.all {
+        return Err(fail(EXIT_USAGE, "--project and --all cannot go together"));
+    }
+    if k.reset && (k.days.is_some() || k.size.is_some()) {
+        return Err(fail(EXIT_USAGE, "--reset takes no --days or --size"));
+    }
+    if !k.reset && k.days.is_none() && k.size.is_none() {
+        return Err(fail(
+            EXIT_USAGE,
+            "say --days, --size or --reset; `devtab history status` shows the values",
+        ));
+    }
+    if let Some(n) = k.days.filter(|n| !(1..=365).contains(n)) {
+        return Err(fail(
+            EXIT_FAILED,
+            format!("--days {n}: a whole number of working days from 1 to 365"),
+        ));
+    }
+    let max_mib = match &k.size {
+        Some(text) => {
+            const MIB: u64 = 1024 * 1024;
+            let refused = || {
+                fail(
+                    EXIT_FAILED,
+                    format!(
+                        "--size {text}: a whole number of MiB from 64 MiB to 2 GiB (512 MiB, 1 GiB)"
+                    ),
+                )
+            };
+            let bytes = devtab_log::size::parse(text).map_err(|_| refused())?;
+            if !bytes.is_multiple_of(MIB) || !(64..=2048).contains(&(bytes / MIB)) {
+                return Err(refused());
+            }
+            Some(u32::try_from(bytes / MIB).map_err(|_| refused())?)
+        }
+        None => None,
+    };
+    let project = if k.all {
+        None
+    } else {
+        Some(history_key(k.project.as_deref().unwrap_or("."))?)
+    };
+    let kept: HistoryKept = parse(admin(
+        layout,
+        &AdminRequest::HistoryKeep {
+            project,
+            all: k.all,
+            days: k.days,
+            max_mib,
+            reset: k.reset,
+            yes: k.yes,
+            tty: elevate::has_terminal(),
+        },
+    )?)?;
+    for line in history_kept_lines(&kept) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// What `devtab history keep` prints.
+fn history_kept_lines(kept: &devtab_companion_api::admin::HistoryKept) -> Vec<String> {
+    let v = &kept.keep;
+    let subject = match (&kept.id, &kept.display_path) {
+        (Some(id), Some(path)) => format!("{path} ({id})"),
+        _ => "every project without a term of its own".to_owned(),
+    };
+    let mut out = Vec::new();
+    if kept.no_own {
+        out.push(format!(
+            "{} has no term or size of its own; it follows all projects.",
+            kept.display_path.as_deref().unwrap_or("The project")
+        ));
+        return out;
+    }
+    if !kept.changed {
+        out.push(format!(
+            "Nothing changed: {subject} already keeps {} working days and {} per store.",
+            v.days,
+            per_store(v.max_mib)
+        ));
+        return out;
+    }
+    out.push(match &kept.id {
+        Some(_) => format!(
+            "Local history of {subject}: {} working days ({}), {} per store ({}).",
+            v.days,
+            keep_from(v.days_from),
+            per_store(v.max_mib),
+            keep_from(v.max_mib_from)
+        ),
+        None => format!(
+            "Every project without a term of its own keeps {} working days ({}), {} per store ({}).",
+            v.days,
+            keep_from(v.days_from),
+            per_store(v.max_mib),
+            keep_from(v.max_mib_from)
+        ),
+    });
+    if kept.shorter {
+        out.push(format!(
+            "Removed {} versions ({}) of the companion's copies; reopened {} project(s) in the server, which prunes its \
+             history as it opens them.",
+            kept.removed_points,
+            devtab_log::size::human(kept.removed_bytes),
+            kept.reopened
+        ));
+        if !kept.server_running {
+            out.push(
+                "The server is not running: it takes the term when it opens the project."
+                    .to_owned(),
+            );
+        }
+    } else {
+        out.push(
+            "A longer term removes nothing; versions removed before do not come back.".to_owned(),
+        );
+    }
+    for n in &kept.not_reopened {
+        out.push(format!(
+            "Not reopened: {} ({}): {}. The server keeps its previous term for it until it opens the project again.",
+            n.display_path, n.id, n.why
+        ));
+    }
+    for n in &kept.layer_notes {
+        let whose = if kept.id.is_some() {
+            String::new()
+        } else {
+            format!("{} ({}): ", n.display_path, n.id)
+        };
+        out.push(format!(
+            "Note: {whose}its .openidea/settings.toml sets {} = {}, so the companion will not open the project again \
+             until that key is removed or set to {}.",
+            n.key, n.value, n.ours
+        ));
+    }
+    out.push(match &kept.id {
+        Some(id) => format!("To undo: devtab history keep --project {id} --reset"),
+        None => "To undo the setting (not the removed versions): devtab history keep --all --reset"
+            .to_owned(),
+    });
+    out
+}
+
+fn history_status(layout: &Layout, project: Option<&str>) -> Done {
+    use devtab_companion_api::admin::HistoryStatusShown;
+    let key = project.map(history_key).transpose()?;
+    let shown: HistoryStatusShown = parse(admin(
+        layout,
+        &AdminRequest::HistoryStatus { project: key },
+    )?)?;
+    for line in history_status_lines(&shown, project.is_some()) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// What `devtab history status` prints: every project, or one (`one`) in more detail.
+fn history_status_lines(
+    shown: &devtab_companion_api::admin::HistoryStatusShown,
+    one: bool,
+) -> Vec<String> {
+    use devtab_log::size::human;
+    let mib = |bytes: u64| bytes / (1024 * 1024);
+    let mut out = Vec::new();
+    if let (true, Some(p)) = (one, shown.projects.first()) {
+        return history_project_lines(p);
+    }
+    out.push(format!(
+        "Local history: {} working days and {} per project in each store unless a project has its own.",
+        shown.default_days,
+        per_store(shown.default_max_mib)
+    ));
+    out.push(format!(
+        "  all projects  {} working days ({}), {} ({})",
+        shown.all.days,
+        keep_from(shown.all.days_from),
+        per_store(shown.all.max_mib),
+        keep_from(shown.all.max_mib_from)
+    ));
+    out.push(format!(
+        "  copies        {} of {} MiB in snapshots/ — the hard budget for all projects, not a setting",
+        human(shown.used_bytes),
+        mib(shown.budget_bytes)
+    ));
+    out.push(format!(
+        "  free space    {}; writes and new copies stop below {} MiB — not a setting",
+        shown
+            .free_bytes
+            .map_or_else(|| "cannot be read".to_owned(), human),
+        mib(shown.floor_bytes)
+    ));
+    out.push(String::new());
+    if shown.projects.is_empty() {
+        out.push("  No projects. Add one: cd <project> && devtab add".to_owned());
+    } else {
+        out.extend(history_table(&shown.projects));
+    }
+    out.push(String::new());
+    out.push(
+        "A working day is a day (UTC) on which something was kept; days without changes do not count. A version kept \
+         before a write from the page lives at least 24 hours. `devtab history keep` changes the term and the size."
+            .to_owned(),
+    );
+    out
+}
+
+/// `devtab history status <project>`.
+fn history_project_lines(p: &devtab_companion_api::admin::HistoryStatusLine) -> Vec<String> {
+    use devtab_log::size::human;
+    let mut out = Vec::new();
+    out.push(format!("Local history of {} ({})", p.display_path, p.id));
+    out.push(format!(
+        "  term          {} working days ({})",
+        p.keep.days,
+        keep_from(p.keep.days_from)
+    ));
+    out.push(format!(
+        "  size          {} per store ({})",
+        per_store(p.keep.max_mib),
+        keep_from(p.keep.max_mib_from)
+    ));
+    if let Some(d) = &p.detail {
+        let oldest = d
+            .oldest_ms
+            .and_then(|ms| devtab_log::record::at_ms(ms, devtab_log::config::Time::Utc))
+            .and_then(|t| t.get(..10).map(str::to_owned));
+        out.push(match (d.versions, oldest) {
+            (0, _) => format!(
+                "  copies        no versions kept yet ({} in {})",
+                human(p.copies_bytes),
+                d.copies_folder
+            ),
+            (n, Some(date)) => format!(
+                "  copies        {n} versions, {} in {}, the oldest from {date} (UTC)",
+                human(p.copies_bytes),
+                d.copies_folder
+            ),
+            (n, None) => format!(
+                "  copies        {n} versions, {} in {}",
+                human(p.copies_bytes),
+                d.copies_folder
+            ),
+        });
+        if d.server_folders.is_empty() {
+            out.push("  server        nothing kept yet".to_owned());
+        } else {
+            out.push(format!(
+                "  server        {} in {}",
+                human(p.server_bytes),
+                d.server_folders.join(", ")
+            ));
+        }
+        if p.removed {
+            out.push("  removed       the project was removed; its id is remembered".to_owned());
+        }
+        for n in &d.layer_notes {
+            out.push(format!(
+                "Note: its .openidea/settings.toml sets {} = {}, so the companion will not open the project again \
+                 until that key is removed or set to {}.",
+                n.key, n.value, n.ours
+            ));
+        }
+    }
+    out
+}
+
+/// The table of projects of `devtab history status`.
+fn history_table(projects: &[devtab_companion_api::admin::HistoryStatusLine]) -> Vec<String> {
+    use devtab_log::size::human;
+    let mut out = Vec::new();
+    let rows: Vec<[String; 6]> = projects
+        .iter()
+        .map(|p| {
+            [
+                format!("{}  {}", p.id, p.display_path),
+                format!(
+                    "{} working days ({})",
+                    p.keep.days,
+                    keep_from_short(p.keep.days_from)
+                ),
+                format!(
+                    "{} ({})",
+                    per_store(p.keep.max_mib),
+                    keep_from_short(p.keep.max_mib_from)
+                ),
+                human(p.copies_bytes),
+                human(p.server_bytes),
+                if p.removed {
+                    "removed".to_owned()
+                } else {
+                    String::new()
+                },
+            ]
+        })
+        .collect();
+    let header = [
+        "PROJECT".to_owned(),
+        "TERM".to_owned(),
+        "SIZE PER STORE".to_owned(),
+        "COPIES".to_owned(),
+        "SERVER".to_owned(),
+        String::new(),
+    ];
+    let width = |i: usize| {
+        rows.iter()
+            .chain(std::iter::once(&header))
+            .map(|r| r[i].chars().count())
+            .max()
+            .unwrap_or(0)
+    };
+    let widths: Vec<usize> = (0..5).map(width).collect();
+    for r in std::iter::once(&header).chain(&rows) {
+        let line = format!(
+            "  {:<w0$}  {:<w1$}  {:<w2$}  {:>w3$}  {:>w4$}  {}",
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            r[4],
+            r[5],
+            w0 = widths[0],
+            w1 = widths[1],
+            w2 = widths[2],
+            w3 = widths[3],
+            w4 = widths[4],
+        );
+        out.push(line.trim_end().to_owned());
+    }
+    out
 }
 
 fn resume_requests(layout: &Layout) -> Done {

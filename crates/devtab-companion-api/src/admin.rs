@@ -93,6 +93,30 @@ pub enum AdminRequest {
     HistoryExclude { project: String, pattern: String },
     /// Take an excluded pattern back.
     HistoryInclude { project: String, pattern: String },
+    /// Set the local history's term and size: of one project (by its root, absolute, or id — also a removed one) or
+    /// of every project without its own (`all`); `reset` takes the value back. Asked on the terminal when versions
+    /// would go, unless `yes`.
+    HistoryKeep {
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        all: bool,
+        #[serde(default)]
+        days: Option<u32>,
+        #[serde(default)]
+        max_mib: Option<u32>,
+        #[serde(default)]
+        reset: bool,
+        #[serde(default)]
+        yes: bool,
+        #[serde(default)]
+        tty: bool,
+    },
+    /// The term and size in effect and the room the history takes: of one project, or of all.
+    HistoryStatus {
+        #[serde(default)]
+        project: Option<String>,
+    },
     /// Allow the page's pushes of the project in the caller's current folder to a remote (its name; `None`: the
     /// remote a push of the current branch goes to) at the remote's push address as it is now.
     PushAllow {
@@ -1023,6 +1047,137 @@ pub struct HistoryPatterns {
     pub display_path: String,
     /// The patterns the project's automatic copies leave out now, besides the defaults.
     pub exclude: Vec<String>,
+}
+
+/// Where a value of the local history's term or size comes from (`history-keep`, `history-status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryKeepFrom {
+    /// The built-in default: five working days, 512 MiB.
+    Default,
+    /// `[history]`: the value for every project without its own.
+    AllProjects,
+    /// `[history.projects.<id>]`: the project's own.
+    Project,
+}
+
+/// The local history's term and size in effect, each with where it comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryKeepValues {
+    /// Working days kept: days (UTC) on which something was kept.
+    pub days: u32,
+    pub days_from: HistoryKeepFrom,
+    /// MiB kept per project in each of the two stores (the server's history and the companion's copies).
+    pub max_mib: u32,
+    pub max_mib_from: HistoryKeepFrom,
+}
+
+/// A project's settings layer naming one of the history's keys with another value than the companion keeps for
+/// it: the project is not opened again until the key is removed or set to `ours` (S8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryLayerNote {
+    pub id: String,
+    pub display_path: String,
+    /// `files.localHistoryDays` or `files.localHistoryMaxMb`.
+    pub key: String,
+    /// The value as the layer writes it.
+    pub value: String,
+    /// The companion's value.
+    pub ours: u32,
+}
+
+/// An open project whose term got shorter and that was not opened again in the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryNotReopened {
+    pub id: String,
+    pub display_path: String,
+    pub why: String,
+}
+
+/// `history-keep`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // independent facts, each a sentence of the answer
+pub struct HistoryKept {
+    /// The project (`None`: every project without its own, `--all`).
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub display_path: Option<String>,
+    /// The values in effect now: the project's, or those of all projects.
+    pub keep: HistoryKeepValues,
+    /// Whether config.toml changed.
+    pub changed: bool,
+    /// `--reset` of a project that has no values of its own: nothing to take back.
+    pub no_own: bool,
+    /// Whether a term or size got smaller for a store it touched.
+    pub shorter: bool,
+    /// Versions of the companion's copies removed now, and the bytes of contents that went with them.
+    pub removed_points: u64,
+    pub removed_bytes: u64,
+    /// Open projects opened again in the server, which prunes its history as it opens them.
+    pub reopened: u32,
+    /// Open projects with a shorter term that were not opened again.
+    pub not_reopened: Vec<HistoryNotReopened>,
+    /// Whether the server runs: when it does not, it takes the term when it opens the projects.
+    pub server_running: bool,
+    /// Projects whose settings layer names another value: not opened again until that changes.
+    pub layer_notes: Vec<HistoryLayerNote>,
+}
+
+/// `history-status`: the values in effect, the room the history takes, and the projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusShown {
+    /// The built-in defaults.
+    pub default_days: u32,
+    pub default_max_mib: u32,
+    /// The values of every project without its own (and of open files).
+    pub all: HistoryKeepValues,
+    /// Bytes all the companion's copies take, and their hard budget (not a setting).
+    pub used_bytes: u64,
+    pub budget_bytes: u64,
+    /// Free bytes on the volume of the state folder (`None` when it cannot be read), and the floor below which
+    /// writes and new copies stop (not a setting).
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+    pub floor_bytes: u64,
+    /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
+    pub projects: Vec<HistoryStatusLine>,
+}
+
+/// One project of `history-status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusLine {
+    pub id: String,
+    pub display_path: String,
+    /// Removed, its id remembered.
+    pub removed: bool,
+    pub keep: HistoryKeepValues,
+    /// Bytes of the companion's copies of the project, and of the server's history of it.
+    pub copies_bytes: u64,
+    pub server_bytes: u64,
+    /// More, when one project was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<HistoryStatusDetail>,
+}
+
+/// One project of `history-status <project>`, in more detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusDetail {
+    /// Versions in the companion's copies, and when the oldest was kept (ms since the epoch).
+    pub versions: u64,
+    #[serde(default)]
+    pub oldest_ms: Option<u64>,
+    /// The folders, relative to the state folder (`snapshots/<id>/`, `server-home/data/history/<key>/`).
+    pub copies_folder: String,
+    pub server_folders: Vec<String>,
+    pub layer_notes: Vec<HistoryLayerNote>,
 }
 
 /// `open`.

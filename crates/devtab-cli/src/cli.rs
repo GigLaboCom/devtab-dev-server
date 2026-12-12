@@ -309,6 +309,18 @@ pub enum HistoryCommand {
         after_long_help = h::HISTORY_INCLUDE_AFTER
     )]
     Include(HistoryPatternArgs),
+    #[command(
+        about = h::HISTORY_KEEP_ABOUT,
+        long_about = h::HISTORY_KEEP_LONG,
+        after_long_help = h::HISTORY_KEEP_AFTER
+    )]
+    Keep(HistoryKeepArgs),
+    #[command(
+        about = h::HISTORY_STATUS_ABOUT,
+        long_about = h::HISTORY_STATUS_LONG,
+        after_long_help = h::HISTORY_STATUS_AFTER
+    )]
+    Status(HistoryStatusArgs),
 }
 
 #[derive(Debug, Args)]
@@ -319,6 +331,36 @@ pub struct HistoryPurgeArgs {
     /// Delete without asking (for scripts and sessions without a terminal)
     #[arg(long)]
     pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)] // command-line flags
+pub struct HistoryKeepArgs {
+    /// The project: its folder or its id from `devtab list`; also a removed project (default: the current folder)
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Every project without a term or size of its own (and open files)
+    #[arg(long)]
+    pub all: bool,
+    /// Working days to keep: days on which something was kept (1 to 365)
+    #[arg(long, value_name = "N")]
+    pub days: Option<u32>,
+    /// Per project, in each of the two stores: 64 MiB to 2 GiB (512 MiB, 1 GiB)
+    #[arg(long, value_name = "SIZE")]
+    pub size: Option<String>,
+    /// Take the project's own values back (with --all: back to 5 days and 512 MiB)
+    #[arg(long)]
+    pub reset: bool,
+    /// Do not ask, even when versions would be removed (scripts)
+    #[arg(long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryStatusArgs {
+    /// One project: its folder or its id from `devtab list` (default: every project)
+    #[arg(value_name = "PATH|ID")]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Args)]

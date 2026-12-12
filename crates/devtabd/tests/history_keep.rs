@@ -1,7 +1,9 @@
 //! How long and how much local history is kept (`[history]` in config.toml, `devtab history keep`): the hourly
 //! retention by the values in effect for each store, open files by those of all projects; each project's values in
 //! the server's settings right before the server opens it, and a project not opened while they cannot be written.
-//! The server is a fake that records what it is sent; time is the supervisor's manual clock.
+//! `devtab history keep`: the question when versions would go, the copies pruned at once, the open projects opened
+//! again when their term got shorter, a removed project's own term. The server is a fake that records what it is
+//! sent; time is the supervisor's manual clock.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,6 +16,7 @@
 mod common;
 
 use common::{FakeServer, Harness, PROJECT};
+use devtab_companion_api::admin::{AdminRequest, AdminResponse, HistoryKeepFrom, HistoryKept};
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, Via};
 use devtab_server_client::Command;
 use devtabd::config::{HistoryKeep, ProjectEntry};
@@ -172,4 +175,322 @@ fn a_project_whose_settings_cannot_be_written_is_not_opened_and_is_tried_again()
     assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
     let problems = h.result("companion.state", json!({}))["problems"].clone();
     assert_eq!(problems, json!([]), "{problems}");
+}
+
+fn keep_request(project: Option<&str>, days: Option<u32>, yes: bool) -> AdminRequest {
+    AdminRequest::HistoryKeep {
+        project: project.map(str::to_owned),
+        all: project.is_none(),
+        days,
+        max_mib: None,
+        reset: false,
+        yes,
+        tty: true,
+    }
+}
+
+fn kept(h: &Harness, answer: AdminResponse) -> HistoryKept {
+    match answer {
+        AdminResponse::Ok { result } => serde_json::from_value(result).unwrap(),
+        other => panic!("{}: {other:?}", h.admin_code(&other)),
+    }
+}
+
+/// The name of the harness's project folder, as the person types it.
+fn folder_name(h: &Harness) -> &'static str {
+    Box::leak(
+        h.root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+            .into_boxed_str(),
+    )
+}
+
+#[test]
+fn history_keep_shortens_now_after_the_question_and_journals_counts() {
+    let h = Harness::new("hk-shorten");
+    for day in 1..=7 {
+        record(&h, PROJECT, "src/app.txt", day);
+    }
+    h.clock.advance(8 * DAY);
+    // A wrong name: declined, nothing removed, nothing written.
+    let (wrong, asked) = common::tty(&["app-typo"]);
+    let answer = h.admin(keep_request(Some(PROJECT), Some(3), false), None, &wrong);
+    assert_eq!(h.admin_code(&answer), "confirmation-declined");
+    assert_eq!(days_of(&h, PROJECT), [1, 2, 3, 4, 5, 6, 7]);
+    assert!(lock(&h.sup.config).history.is_default());
+    let question = asked.lock().unwrap()[0].join("\n");
+    assert!(
+        question.contains("will keep 3 working days and 512 MiB per store")
+            && question.contains(&format!("({PROJECT})"))
+            && question.contains("4 versions")
+            && question.contains("This cannot be undone.")
+            && question.contains(&format!("Type {} to confirm", folder_name(&h))),
+        "{question}"
+    );
+    // The folder's name: the four oldest days go at once.
+    let (right, _) = common::tty(&[folder_name(&h)]);
+    let done = kept(
+        &h,
+        h.admin(keep_request(Some(PROJECT), Some(3), false), None, &right),
+    );
+    assert_eq!(
+        (done.removed_points, done.changed, done.shorter),
+        (4, true, true)
+    );
+    assert!(done.removed_bytes > 0);
+    assert_eq!(done.keep.days, 3);
+    assert_eq!(done.keep.days_from, HistoryKeepFrom::Project);
+    assert_eq!(days_of(&h, PROJECT), [5, 6, 7]);
+    assert_eq!(lock(&h.sup.config).history.projects[PROJECT].days, Some(3));
+    assert!(h.journal_has_detail(&json!({
+        "scope": "project", "days": 3, "maxMib": 512, "reset": false, "removedPoints": 4, "reopened": 0,
+        "by": "confirmed"
+    })));
+    let root = h.root.to_string_lossy().into_owned();
+    assert!(
+        h.journal()
+            .iter()
+            .filter(|l| l.contains("history.keep"))
+            .all(|l| !l.contains(&root) && l.contains(PROJECT)),
+        "{:?}",
+        h.journal()
+    );
+    // No terminal and no --yes: refused, with the command that does it.
+    let answer = h.admin_no_tty(keep_request(Some(PROJECT), Some(2), false), None);
+    assert_eq!(h.admin_code(&answer), "confirmation-unavailable");
+    match &answer {
+        AdminResponse::Error { message, .. } => assert!(
+            message.contains("removing versions needs your answer on a terminal")
+                && message.contains(&format!(
+                    "devtab history keep --project {PROJECT} --days 2 --yes"
+                )),
+            "{message}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(days_of(&h, PROJECT), [5, 6, 7]);
+    // --yes: without the question.
+    let done = kept(
+        &h,
+        h.admin_no_tty(keep_request(Some(PROJECT), Some(2), true), None),
+    );
+    assert_eq!(done.removed_points, 1);
+    assert_eq!(days_of(&h, PROJECT), [6, 7]);
+    assert!(h.journal_has_detail(&json!({"scope": "project", "days": 2, "by": "yes"})));
+}
+
+#[test]
+fn a_longer_term_asks_nothing_and_removes_nothing() {
+    let h = Harness::new("hk-longer");
+    for day in 1..=7 {
+        record(&h, PROJECT, "src/app.txt", day);
+    }
+    h.clock.advance(8 * DAY);
+    let done = kept(
+        &h,
+        h.admin_no_tty(keep_request(None, Some(30), false), None),
+    );
+    assert_eq!(
+        (done.changed, done.shorter, done.removed_points),
+        (true, false, 0)
+    );
+    assert_eq!(done.keep.days_from, HistoryKeepFrom::AllProjects);
+    assert_eq!(days_of(&h, PROJECT), [1, 2, 3, 4, 5, 6, 7]);
+    assert!(h.journal_has_detail(&json!({"scope": "all", "days": 30, "by": "none"})));
+    // The same value: nothing written, nothing asked.
+    let same = kept(
+        &h,
+        h.admin_no_tty(keep_request(None, Some(30), false), None),
+    );
+    assert!(!same.changed);
+    // A project with nothing of its own to take back.
+    let reset = AdminRequest::HistoryKeep {
+        project: Some(PROJECT.into()),
+        all: false,
+        days: None,
+        max_mib: None,
+        reset: true,
+        yes: false,
+        tty: false,
+    };
+    let none = kept(&h, h.admin_no_tty(reset, None));
+    assert!(none.no_own && !none.changed);
+    // Out of bounds, or wrong usage: refused, nothing changed.
+    for (request, says) in [
+        (
+            keep_request(None, Some(0), true),
+            "--days 0: a whole number of working days from 1 to 365",
+        ),
+        (keep_request(None, Some(366), true), "--days 366"),
+        (
+            AdminRequest::HistoryKeep {
+                project: None,
+                all: true,
+                days: None,
+                max_mib: Some(63),
+                reset: false,
+                yes: true,
+                tty: false,
+            },
+            "a whole number of MiB from 64 MiB to 2 GiB",
+        ),
+        (
+            keep_request(None, None, true),
+            "say --days, --size or --reset",
+        ),
+    ] {
+        match h.admin_no_tty(request, None) {
+            AdminResponse::Error { code, message } => {
+                assert_eq!(code, "invalid-params");
+                assert!(message.contains(says), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(lock(&h.sup.config).history.days, Some(30));
+    // Back to the default: the key goes.
+    let back = AdminRequest::HistoryKeep {
+        project: None,
+        all: true,
+        days: None,
+        max_mib: None,
+        reset: true,
+        yes: true,
+        tty: false,
+    };
+    assert!(kept(&h, h.admin_no_tty(back, None)).changed);
+    assert!(lock(&h.sup.config).history.is_default());
+}
+
+#[test]
+fn a_shorter_term_reopens_open_projects_and_a_longer_one_does_not() {
+    let h = Harness::new("hk-reopen");
+    h.sup.open_all();
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
+    let seen = watch_openings(&h);
+    h.server.clear();
+    let opened = |h: &Harness| {
+        h.server
+            .calls()
+            .iter()
+            .filter(|c| *c == "close_project" || *c == "open_project")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    // Nothing kept yet, but the server's history of an open project gets shorter: asked, then reopened.
+    let (none, _) = common::tty(&[]);
+    let answer = h.admin(keep_request(None, Some(3), false), None, &none);
+    assert_eq!(h.admin_code(&answer), "confirmation-declined");
+    assert!(opened(&h).is_empty());
+    let done = kept(&h, h.admin_no_tty(keep_request(None, Some(3), true), None));
+    assert_eq!((done.reopened, done.removed_points), (1, 0));
+    assert!(done.server_running);
+    assert_eq!(opened(&h), ["close_project", "open_project"]);
+    assert_eq!(seen.lock().unwrap().last().unwrap().1, 3);
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
+    // Longer: the server gets it at its next opening, nothing is reopened now.
+    h.server.clear();
+    let done = kept(
+        &h,
+        h.admin_no_tty(keep_request(None, Some(10), false), None),
+    );
+    assert_eq!(done.reopened, 0);
+    assert!(opened(&h).is_empty());
+}
+
+#[test]
+fn a_layer_naming_another_term_is_said_and_keeps_the_project_open_with_its_old_term() {
+    let h = Harness::new("hk-layer");
+    std::fs::create_dir_all(h.root.join(".openidea")).unwrap();
+    std::fs::write(
+        h.root.join(".openidea/settings.toml"),
+        "[files]\nlocalHistoryDays = 5\n",
+    )
+    .unwrap();
+    h.sup.open_all();
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
+    h.server.clear();
+    let done = kept(
+        &h,
+        h.admin_no_tty(keep_request(Some(PROJECT), Some(3), true), None),
+    );
+    assert_eq!(done.layer_notes.len(), 1);
+    let note = &done.layer_notes[0];
+    assert_eq!(
+        (note.key.as_str(), note.value.as_str(), note.ours),
+        ("files.localHistoryDays", "5", 3)
+    );
+    // Not closed: open with the term the server had.
+    assert_eq!(done.reopened, 0);
+    assert_eq!(done.not_reopened.len(), 1);
+    assert!(
+        done.not_reopened[0]
+            .why
+            .contains("files.localHistoryDays = 5, but the companion keeps 3"),
+        "{:?}",
+        done.not_reopened
+    );
+    assert!(!h.server.calls().contains(&"close_project".to_owned()));
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
+    let problems = h.result("companion.state", json!({}))["problems"].to_string();
+    assert!(
+        problems.contains("files.localHistoryDays = 5"),
+        "{problems}"
+    );
+}
+
+#[test]
+fn a_removed_project_keeps_its_term_until_its_id_is_forgotten() {
+    let h = Harness::new("hk-removed");
+    let removed = h.admin_no_tty(
+        AdminRequest::Remove {
+            project: PROJECT.into(),
+        },
+        None,
+    );
+    assert_eq!(h.admin_code(&removed), "ok");
+    // By its id and by its old folder.
+    let done = kept(
+        &h,
+        h.admin_no_tty(keep_request(Some(PROJECT), Some(30), false), None),
+    );
+    assert_eq!(done.id.as_deref(), Some(PROJECT));
+    let by_folder = AdminRequest::HistoryKeep {
+        project: Some(h.root.to_string_lossy().into_owned()),
+        all: false,
+        days: None,
+        max_mib: Some(1024),
+        reset: false,
+        yes: false,
+        tty: false,
+    };
+    assert!(kept(&h, h.admin_no_tty(by_folder, None)).changed);
+    assert_eq!(
+        lock(&h.sup.config).history.projects[PROJECT],
+        HistoryKeep {
+            days: Some(30),
+            max_mib: Some(1024)
+        }
+    );
+    let status = match h.admin_no_tty(AdminRequest::HistoryStatus { project: None }, None) {
+        AdminResponse::Ok { result } => result,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(status["projects"][0]["id"], PROJECT);
+    assert_eq!(status["projects"][0]["removed"], true);
+    assert_eq!(status["projects"][0]["keep"]["days"], 30);
+    // A purge forgets the id, and the values with it.
+    let purged = h.admin_no_tty(
+        AdminRequest::HistoryPurge {
+            project: PROJECT.into(),
+            yes: true,
+            tty: false,
+        },
+        None,
+    );
+    assert_eq!(h.admin_code(&purged), "ok");
+    assert!(lock(&h.sup.config).history.is_default());
 }

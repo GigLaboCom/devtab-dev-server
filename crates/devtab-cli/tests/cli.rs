@@ -1077,6 +1077,143 @@ fn history_from_the_command_line() {
 }
 
 #[test]
+fn history_keep_and_status() {
+    let h = Home::new("history-keep");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "status"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add", "--write"], &project).status.success());
+    // Wrong usage: 2.
+    for args in [
+        &["history", "keep"][..],
+        &["history", "keep", "--all", "--project", ".", "--days", "3"],
+        &["history", "keep", "--reset", "--days", "3"],
+        &["history", "keep", "--days", "three"],
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(2), "{args:?}: {said}");
+    }
+    assert!(
+        code(&["history", "keep"], &project)
+            .1
+            .contains("say --days, --size or --reset"),
+    );
+    // A value out of its bounds, or no such project: 1.
+    for (args, says) in [
+        (
+            &["history", "keep", "--days", "0"][..],
+            "--days 0: a whole number of working days from 1 to 365",
+        ),
+        (&["history", "keep", "--days", "366"], "--days 366"),
+        (
+            &["history", "keep", "--size", "512"],
+            "--size 512: a whole number of MiB from 64 MiB to 2 GiB",
+        ),
+        (&["history", "keep", "--size", "3 GiB"], "--size 3 GiB"),
+        (&["history", "keep", "--size", "63MiB"], "--size 63MiB"),
+        (
+            &[
+                "history",
+                "keep",
+                "--project",
+                "p_zzzzzzzzzz",
+                "--days",
+                "3",
+            ],
+            "no such project",
+        ),
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(1), "{args:?}: {said}");
+        assert!(said.contains(says), "{args:?}: {said}");
+    }
+    // A longer term for the project here: done, nothing asked.
+    let (exit, said) = code(&["history", "keep", "--days", "30"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Local history of ~/app (p_")
+            && said.contains("30 working days (this project), 512 MiB per store (default).")
+            && said.contains(
+                "A longer term removes nothing; versions removed before do not come back."
+            )
+            && said.contains("To undo: devtab history keep --project p_"),
+        "{said}"
+    );
+    let config = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(
+        config.contains("[history.projects.p_") && config.contains("days = 30"),
+        "{config}"
+    );
+    let (exit, said) = code(&["history", "status"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("all projects  5 working days (default), 512 MiB (default)")
+            && said.contains("30 working days (own)")
+            && said.contains("~/app")
+            && said.contains("the hard budget for all projects, not a setting")
+            && said.contains("PROJECT"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "status", "."], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Local history of ~/app (p_")
+            && said.contains("term          30 working days (this project)")
+            && said.contains("size          512 MiB per store (default)")
+            && said.contains("snapshots/p_"),
+        "{said}"
+    );
+    // Shorter while the project is open in the server: asked, so refused without a terminal and without --yes.
+    let open = (0..1200).any(|_| {
+        if text(&h.devtab(&["list"], &project)).contains(" open ") {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        false
+    });
+    assert!(
+        open,
+        "the project did not open: {}",
+        text(&h.devtab(&["list"], &project))
+    );
+    let (exit, said) = code(&["history", "keep", "--days", "3"], &project);
+    assert_eq!(exit, Some(3), "{said}");
+    assert!(said.contains("--days 3 --yes"), "{said}");
+    let (exit, said) = code(&["history", "keep", "--days", "3", "--yes"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Removed 0 versions (0 B) of the companion's copies; reopened 1 project(s) in the server"),
+        "{said}"
+    );
+    // Back, and nothing of its own left to take back.
+    assert_eq!(code(&["history", "keep", "--reset"], &project).0, Some(0));
+    let (exit, said) = code(&["history", "keep", "--reset"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("~/app has no term or size of its own; it follows all projects."),
+        "{said}"
+    );
+    // For all projects, with a size.
+    let (exit, said) = code(&["history", "keep", "--all", "--size", "1GiB"], &h.home());
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Every project without a term of its own keeps 5 working days (default), 1 GiB per store (all projects)."
+        ) && said.contains("To undo the setting (not the removed versions): devtab history keep --all --reset"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "keep", "--all", "--size", "1 GiB"], &h.home());
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(said.contains("Nothing changed"), "{said}");
+}
+
+#[test]
 fn secret_names_from_the_command_line() {
     let h = Home::new("secrets");
     assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());

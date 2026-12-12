@@ -183,7 +183,7 @@ impl Supervisor {
     }
 
     /// Applies a change to the configuration, saves it, and tells about it (see the module's text).
-    fn change<T>(
+    pub(crate) fn change<T>(
         &self,
         ctx: &Ctx<'_>,
         method: &str,
@@ -291,7 +291,18 @@ impl Supervisor {
             asked,
             prompt,
         };
-        match ctx.confirmer.confirm(&request, ctx.cancel) {
+        self.confirm_prompt(ctx, &request, key, command)
+    }
+
+    /// Asks the person `request` and turns the answer into the call's: declined, cancelled, nobody to ask.
+    pub(crate) fn confirm_prompt(
+        &self,
+        ctx: &Ctx<'_>,
+        request: &Request,
+        key: &str,
+        command: Option<&str>,
+    ) -> Result<(bool, bool)> {
+        match ctx.confirmer.confirm(request, ctx.cancel) {
             Outcome::Yes {
                 trust_parent,
                 capture_env,
@@ -317,7 +328,7 @@ impl Supervisor {
     /// turned off, no other confirmation waiting. The answer does not depend on the folder (S7).
     /// `command`: what the person can run in a terminal instead; `None` when it cannot be written for this system's
     /// shells.
-    fn gate(
+    pub(crate) fn gate(
         &self,
         ctx: &Ctx<'_>,
         command: Option<&str>,
@@ -1182,7 +1193,7 @@ impl Supervisor {
 
     /// A project for the history's commands: added (by id or root), or removed with its id remembered. Returns the
     /// id, the canonical root and whether it is added.
-    fn history_project(&self, key: &str) -> Result<(String, PathBuf, bool)> {
+    pub(crate) fn history_project(&self, key: &str) -> Result<(String, PathBuf, bool)> {
         if let Ok(id) = self.find_project(key) {
             let root = lock(&self.config)
                 .project(&id)

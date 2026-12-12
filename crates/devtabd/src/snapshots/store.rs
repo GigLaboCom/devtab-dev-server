@@ -114,6 +114,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Bytes of the files under `dir` (nothing is followed through a symlink).
+pub fn folder_bytes(dir: &Path) -> u64 {
+    tree_bytes(dir)
+}
+
 fn tree_bytes(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;

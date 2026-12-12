@@ -22,6 +22,7 @@ pub mod encodings;
 pub mod env;
 pub mod git;
 pub mod graph;
+pub mod history_keep;
 pub mod integration;
 pub mod journal;
 pub mod line_ends;

@@ -282,6 +282,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
                     | AdminRequest::EnvPathAdd { tty: true, .. }
                     | AdminRequest::EnvKeep { tty: true, .. }
                     | AdminRequest::HistoryPurge { tty: true, .. }
+                    | AdminRequest::HistoryKeep { tty: true, .. }
             );
             let tty = says_tty && sys::has_controlling_tty(peer.pid) == Some(true);
             let caller = admin::AdminCaller {

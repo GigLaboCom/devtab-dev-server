@@ -23,6 +23,8 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history purge`](#devtab-history-purge)
   - [`devtab history exclude`](#devtab-history-exclude)
   - [`devtab history include`](#devtab-history-include)
+  - [`devtab history keep`](#devtab-history-keep)
+  - [`devtab history status`](#devtab-history-status)
 - [`devtab open`](#devtab-open)
 - [`devtab files`](#devtab-files)
   - [`devtab files list`](#devtab-files-list)
@@ -157,8 +159,8 @@ Commands:
   push-forget        Forget the page's permissions to push the project of the current folder
   env                The environment git and its hooks run with: capture it, show it, add folders
                      and variables
-  history            The local history of your projects: delete a project's, choose what the
-                     companion's copies leave out
+  history            The local history of your projects: how long it is kept, delete a project's,
+                     choose what the companion's copies leave out
   open               Open one file on the extension's Projects page, writable unless a rule makes it
                      read-only
   files              The files you opened with `devtab open`: list them, forget them, choose whether
@@ -877,18 +879,23 @@ of what was there is kept first.
 
 The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and
 files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application
-Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, for five
-working days and at most 512 MiB per project, 2 GiB for all copies together.
+Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, by default for
+five working days and at most 512 MiB per project in each store (`devtab history keep`), 2 GiB for
+all copies together.
 
   devtab history purge     delete a project's local history (the server's and the companion's
   copies)
   devtab history exclude   leave paths matching a pattern out of a project's automatic copies
   devtab history include   take such a pattern back
+  devtab history keep      set how long and how much is kept, for a project or for all
+  devtab history status    show how long and how much is kept, and the room it takes
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
-of it; `exclude` and `include` write config.toml.
+of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
+versions older than it.
 
-To undo: `include` takes back an `exclude`; a purge cannot be undone.
+To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
+removed; a purge cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -896,6 +903,8 @@ Commands:
   purge    Delete a project's local history: the server's and the companion's copies of its files
   exclude  Leave paths matching a pattern out of a project's automatic copies
   include  Take back a pattern excluded from a project's automatic copies
+  keep     Set how long and how much local history the companion keeps, for a project or for all
+  status   Show how long and how much local history is kept, and the room it takes
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -906,9 +915,11 @@ Examples:
   $ cd ~/code/app && devtab history purge
   $ devtab history exclude --project ~/code/app 'logs/'
   $ devtab history include --project ~/code/app 'logs/'
+  $ devtab history keep --all --days 10
+  $ devtab history status
 
-Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not
-confirmed; 4 the companion is not running.
+Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
+wrong usage; 3 not confirmed; 4 the companion is not running.
 ```
 
 ### devtab history purge
@@ -1032,6 +1043,105 @@ Examples:
 
 Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the companion is not
 running.
+```
+
+### devtab history keep
+
+```text
+Sets the term — how many working days are kept: days (UTC) on which something was kept; days without
+changes do not count — and the size kept per project, in each of the two stores: the server's
+history and the companion's copies. --all sets them for every project without its own (and for open
+files); --project for one project, also a removed one whose id the companion remembers; otherwise
+the project of the current folder. A project's own value comes first, then the one for all projects,
+then the defaults: 5 working days and 512 MiB, each value on its own. The term is 1 to 365 working
+days; the size 64 MiB to 2 GiB, written with its unit (512 MiB, 1 GiB). There is no term without
+end. A copy kept before a write from the page lives at least 24 hours whatever the term. The hard
+budget of 2 GiB for all the companion's copies and the floor of free disk space are not settings.
+
+A shorter term or a smaller size removes versions at once: the companion first lists what goes from
+its copies and which open projects it opens again in its server (which prunes its own history as it
+opens them), and asks you to type the project's folder name, or all for --all; --yes skips the
+question (for scripts). Without a terminal and without --yes it is refused. A longer term removes
+nothing, and does not bring back what was removed. If a project's .openidea/settings.toml names
+files.localHistoryDays or files.localHistoryMaxMb with another value, the companion does not open
+that project again until the key is removed or set to the same value; the command says so.
+
+What changes on this machine: [history] in config.toml; with a shorter term, the versions older than
+it in snapshots/ and, as the projects open, in server-home/data/history/.
+
+To undo: `devtab history keep --project <id> --reset` (or `--all --reset`) takes the setting back;
+removed versions do not come back.
+
+Usage: devtab history keep [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list`; also a removed project (default: the
+          current folder)
+
+      --all
+          Every project without a term or size of its own (and open files)
+
+      --days <N>
+          Working days to keep: days on which something was kept (1 to 365)
+
+      --size <SIZE>
+          Per project, in each of the two stores: 64 MiB to 2 GiB (512 MiB, 1 GiB)
+
+      --reset
+          Take the project's own values back (with --all: back to 5 days and 512 MiB)
+
+      --yes
+          Do not ask, even when versions would be removed (scripts)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep 30 working days of the project you are in:
+  $ cd ~/code/app && devtab history keep --days 30
+
+  Keep 2 working days of every project without its own, after the question:
+  $ devtab history keep --all --days 2
+
+  1 GiB per store for one project, in a script:
+  $ devtab history keep --project p_abcdefgh23 --size 1GiB --yes
+
+  Back to the defaults:
+  $ devtab history keep --all --reset
+
+Exit codes: 0 done, or nothing to change; 1 no such project, a value out of its bounds, or
+config.toml cannot be written; 2 wrong usage (--project with --all, no value, --reset with a value);
+3 not confirmed, or no terminal to ask on (use --yes); 4 the companion is not running.
+```
+
+### devtab history status
+
+```text
+Prints the term and size in effect for every project without its own, the room all the companion's
+copies take of their hard budget and the free disk space (neither is a setting), and for each
+project — added first, then removed ones whose id is remembered — its term and size with where each
+comes from (its own, all projects, the default) and the room its copies and its server's history
+take. With a project, also how many versions its copies hold, the oldest one's date (UTC), its
+folders, and whether its .openidea/settings.toml names another term or size.
+
+Changes nothing.
+
+Usage: devtab history status [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          One project: its folder or its id from `devtab list` (default: every project)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history status
+  $ devtab history status ~/code/app
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.
 ```
 
 ## devtab open
