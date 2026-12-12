@@ -196,6 +196,7 @@ impl Supervisor {
         let out = f(&mut next)?;
         // A project that is no longer writable (or no longer added) loses its permissions to push (§6.9).
         crate::git::allow::forget_unwritable(&mut next);
+        next.forget_unknown_history();
         if next == *config {
             return Ok(out);
         }
@@ -1266,6 +1267,7 @@ impl Supervisor {
             self.change(ctx, "history.purge", ctx.journal_channel(), |cfg| {
                 cfg.removed.retain(|r| r.id != id);
                 cfg.history_exclude.remove(&id);
+                cfg.history.projects.remove(&id);
                 Ok(())
             })?;
         }

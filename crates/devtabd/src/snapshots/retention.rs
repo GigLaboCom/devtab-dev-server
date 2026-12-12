@@ -6,6 +6,7 @@
 //! never removed, and every record it keeps is written back as it was (`Store::retain`).
 
 use super::store::RecordView;
+use crate::config::HistorySection;
 use crate::state::Supervisor;
 
 /// Working days kept.
@@ -15,6 +16,73 @@ pub const PROJECT_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 /// How long a copy taken before a write from the page lives at least.
 pub const BEFORE_KEPT_MS: u64 = 24 * 3600 * 1000;
 const DAY_MS: u64 = 24 * 3600 * 1000;
+
+/// Working days kept by default.
+pub const DEFAULT_DAYS: u32 = 5;
+/// MiB kept per project in each store by default.
+pub const DEFAULT_MAX_MIB: u32 = 512;
+pub const MIN_DAYS: u32 = 1;
+pub const MAX_DAYS: u32 = 365;
+pub const MIN_MAX_MIB: u32 = 64;
+pub const MAX_MAX_MIB: u32 = 2048;
+const MIB: u64 = 1024 * 1024;
+
+/// What retention keeps for one store: the term in working days and the bytes of contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keep {
+    pub days: u32,
+    pub max_bytes: u64,
+}
+
+/// Where a value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepFrom {
+    Default,
+    AllProjects,
+    Project,
+}
+
+/// The values in effect, each with where it comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Effective {
+    pub days: u32,
+    pub days_from: KeepFrom,
+    pub max_mib: u32,
+    pub max_mib_from: KeepFrom,
+}
+
+impl Effective {
+    /// What retention keeps.
+    pub fn keep(self) -> Keep {
+        Keep {
+            days: self.days,
+            max_bytes: u64::from(self.max_mib) * MIB,
+        }
+    }
+}
+
+/// The values in effect for a project (`Some(id)`) or for what has none of its own (`None`: open files, the
+/// default of `--all`), each with where it comes from: the project's own, then `[history]`, then the defaults.
+pub fn effective(history: &HistorySection, project: Option<&str>) -> Effective {
+    let own = project.and_then(|id| history.projects.get(id));
+    let pick = |own: Option<u32>, all: Option<u32>, default: u32| match (own, all) {
+        (Some(v), _) => (v, KeepFrom::Project),
+        (None, Some(v)) => (v, KeepFrom::AllProjects),
+        (None, None) => (default, KeepFrom::Default),
+    };
+    let (days, days_from) = pick(own.and_then(|k| k.days), history.days, DEFAULT_DAYS);
+    let (max_mib, max_mib_from) = pick(
+        own.and_then(|k| k.max_mib),
+        history.max_mib,
+        DEFAULT_MAX_MIB,
+    );
+    Effective {
+        days,
+        days_from,
+        max_mib,
+        max_mib_from,
+    }
+}
 
 fn before_a_write(r: &RecordView) -> bool {
     r.label.as_deref().is_some_and(|l| l.starts_with("Before "))
@@ -139,6 +207,65 @@ mod tests {
             PROJECT_BUDGET_BYTES / 2 + 1
         });
         assert_eq!(mask.iter().filter(|k| **k).count(), 1);
+    }
+
+    #[test]
+    fn the_value_in_effect_takes_the_project_then_all_then_the_default() {
+        use crate::config::HistoryKeep;
+        const MINE: &str = "p_abcdefgh23";
+        let mut history = HistorySection::default();
+        let at = |h: &HistorySection, id: Option<&str>| {
+            let e = effective(h, id);
+            (e.days, e.days_from, e.max_mib, e.max_mib_from)
+        };
+        assert_eq!(
+            at(&history, Some(MINE)),
+            (5, KeepFrom::Default, 512, KeepFrom::Default)
+        );
+        assert_eq!(at(&history, None), at(&history, Some(MINE)));
+        history.days = Some(10);
+        assert_eq!(
+            at(&history, Some(MINE)),
+            (10, KeepFrom::AllProjects, 512, KeepFrom::Default)
+        );
+        // Each value on its own: the project's size, the term of all projects.
+        history.projects.insert(
+            MINE.into(),
+            HistoryKeep {
+                days: None,
+                max_mib: Some(1024),
+            },
+        );
+        assert_eq!(
+            at(&history, Some(MINE)),
+            (10, KeepFrom::AllProjects, 1024, KeepFrom::Project)
+        );
+        assert_eq!(
+            at(&history, Some("p_k2m4n6p7q2")),
+            (10, KeepFrom::AllProjects, 512, KeepFrom::Default)
+        );
+        // Open files have none of their own.
+        assert_eq!(
+            at(&history, None),
+            (10, KeepFrom::AllProjects, 512, KeepFrom::Default)
+        );
+        history.max_mib = Some(256);
+        history.projects.get_mut(MINE).unwrap().days = Some(30);
+        assert_eq!(
+            at(&history, Some(MINE)),
+            (30, KeepFrom::Project, 1024, KeepFrom::Project)
+        );
+        assert_eq!(
+            effective(&history, Some(MINE)).keep(),
+            Keep {
+                days: 30,
+                max_bytes: 1024 * 1024 * 1024
+            }
+        );
+        assert_eq!(
+            at(&history, None),
+            (10, KeepFrom::AllProjects, 256, KeepFrom::AllProjects)
+        );
     }
 
     #[test]

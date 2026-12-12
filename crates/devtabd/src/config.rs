@@ -4,7 +4,7 @@
 //! longer used), how the server runs git (`[server] git`) and the line ends of new files (`[server] line_separator`),
 //! the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
-//! (`[secrets]`), the scratches' folder (`[scratches]`). Versioned. The open files themselves are kept apart, in
+//! (`[secrets]`), the scratches' folder (`[scratches]`), the local history's term and size (`[history]`). Versioned. The open files themselves are kept apart, in
 //! `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
@@ -69,6 +69,81 @@ pub struct Config {
     /// Where the page's scratches are kept on disk (`devtab scratch dir`); unset: `scratches/` in the state folder.
     #[serde(default, skip_serializing_if = "ScratchesSection::is_default")]
     pub scratches: ScratchesSection,
+    /// How long and how much local history is kept, for every project and per project (`devtab history keep`).
+    #[serde(default, skip_serializing_if = "HistorySection::is_default")]
+    pub history: HistorySection,
+}
+
+/// `[history]`: the local history's term and size per project, for every project and per project
+/// (`devtab history keep`); absent values follow the next level, then the defaults (5 working days, 512 MiB).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySection {
+    /// Working days kept for every project without its own (1–365).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    /// MiB kept per project in each store for every project without its own (64–2048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mib: Option<u32>,
+    /// A project's own values, by id; kept while the id is remembered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, HistoryKeep>,
+}
+
+/// `[history.projects.<id>]`: a project's own term and size; absent values follow `[history]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryKeep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mib: Option<u32>,
+}
+
+impl HistoryKeep {
+    pub fn is_empty(&self) -> bool {
+        self.days.is_none() && self.max_mib.is_none()
+    }
+}
+
+impl HistorySection {
+    pub fn is_default(&self) -> bool {
+        self.days.is_none() && self.max_mib.is_none() && self.projects.is_empty()
+    }
+
+    /// Why the section is not used: a value out of its bounds, or a key that is not a project id.
+    fn check(&self) -> Result<(), ConfigError> {
+        use crate::snapshots::retention::{MAX_DAYS, MAX_MAX_MIB, MIN_DAYS, MIN_MAX_MIB};
+        let check = |table: &str, days: Option<u32>, max_mib: Option<u32>| {
+            if let Some(n) = days.filter(|n| !(MIN_DAYS..=MAX_DAYS).contains(n)) {
+                return Err(ConfigError(format!(
+                    "config.toml: {table} days = {n}: a whole number of working days from {MIN_DAYS} to {MAX_DAYS}"
+                )));
+            }
+            if let Some(n) = max_mib.filter(|n| !(MIN_MAX_MIB..=MAX_MAX_MIB).contains(n)) {
+                return Err(ConfigError(format!(
+                    "config.toml: {table} max_mib = {n}: a whole number of MiB from {MIN_MAX_MIB} to {MAX_MAX_MIB}"
+                )));
+            }
+            Ok(())
+        };
+        check("[history]", self.days, self.max_mib)?;
+        for (id, keep) in &self.projects {
+            if devtab_server_client::Window::for_project(id).is_none() {
+                return Err(ConfigError(format!(
+                    "config.toml: [history.projects] {id} is not a project id"
+                )));
+            }
+            check(&format!("[history.projects.{id}]"), keep.days, keep.max_mib)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the values of projects that are neither added nor remembered as removed.
+    pub fn forget_unknown(&mut self, known: &dyn Fn(&str) -> bool) {
+        self.projects
+            .retain(|id, keep| known(id) && !keep.is_empty());
+    }
 }
 
 /// `[scratches]`: `dir`, the scratches' folder the person chose (absolute; `crate::scratches::check_dir` decided
@@ -378,6 +453,7 @@ impl Default for Config {
             browser: BrowserSection::default(),
             integration: IntegrationSection::default(),
             scratches: ScratchesSection::default(),
+            history: HistorySection::default(),
         }
     }
 }
@@ -483,7 +559,19 @@ impl Config {
                 }
             }
         }
+        config.history.check()?;
         Ok(config)
+    }
+
+    /// Forgets the history's values of ids that are neither added nor remembered as removed (a hand edit).
+    pub fn forget_unknown_history(&mut self) {
+        let known: std::collections::HashSet<String> = self
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .chain(self.removed.iter().map(|r| r.id.clone()))
+            .collect();
+        self.history.forget_unknown(&|id| known.contains(id));
     }
 
     /// Reads `config.toml`; a missing file is the default configuration.
@@ -918,6 +1006,93 @@ mod tests {
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_history_section_round_trips_is_left_out_at_its_defaults_and_is_checked() {
+        // Not written while nothing is set: an older companion reads the file.
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("history")
+        );
+        assert!(Config::parse("version = 1\n").unwrap().history.is_default());
+        let mut c = Config::default();
+        c.history.days = Some(10);
+        c.history.projects.insert(
+            "p_abcdefgh23".into(),
+            HistoryKeep {
+                days: Some(30),
+                max_mib: None,
+            },
+        );
+        c.history.projects.insert(
+            "p_k2m4n6p7q2".into(),
+            HistoryKeep {
+                days: None,
+                max_mib: Some(256),
+            },
+        );
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[history]\ndays = 10\n")
+                && text.contains("[history.projects.p_abcdefgh23]\ndays = 30\n")
+                && text.contains("[history.projects.p_k2m4n6p7q2]\nmax_mib = 256\n")
+                && !text.contains("max_mib = 512"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Every bound, in [history] and in a project's own table.
+        for (key, value, ok) in [
+            ("days", 0, false),
+            ("days", 1, true),
+            ("days", 365, true),
+            ("days", 366, false),
+            ("max_mib", 63, false),
+            ("max_mib", 64, true),
+            ("max_mib", 2048, true),
+            ("max_mib", 2049, false),
+        ] {
+            for table in ["history", "history.projects.p_abcdefgh23"] {
+                let parsed = Config::parse(&format!("version = 1\n[{table}]\n{key} = {value}\n"));
+                assert_eq!(parsed.is_ok(), ok, "[{table}] {key} = {value}");
+                if let Err(e) = parsed {
+                    assert!(
+                        e.0.contains(&format!("[{table}] {key} = {value}: a whole number of")),
+                        "{e}"
+                    );
+                }
+            }
+        }
+        for (bad, says) in [
+            (
+                "version = 1\n[history.projects.app]\ndays = 3\n",
+                "[history.projects] app is not a project id",
+            ),
+            ("version = 1\n[history]\ndays = -1\n", "does not parse"),
+            ("version = 1\n[history]\nmax_mb = 100\n", "does not parse"),
+            (
+                "version = 1\n[history.projects.p_abcdefgh23]\nterm = 3\n",
+                "does not parse",
+            ),
+        ] {
+            let e = Config::parse(bad).unwrap_err();
+            assert!(e.0.contains(says), "{bad}: {e}");
+        }
+        // A project's values are forgotten with its id, and an empty table is not kept.
+        let mut c = Config::parse(
+            "version = 1\n[[removed]]\nid = \"p_abcdefgh23\"\nroot = \"/r/a\"\n\
+             [history.projects.p_abcdefgh23]\ndays = 3\n[history.projects.p_k2m4n6p7q2]\ndays = 4\n",
+        )
+        .unwrap();
+        c.history
+            .projects
+            .insert("p_z7y6x5w4v3".into(), HistoryKeep::default());
+        c.forget_unknown_history();
+        assert_eq!(
+            c.history.projects.keys().collect::<Vec<_>>(),
+            ["p_abcdefgh23"]
+        );
     }
 
     #[test]
