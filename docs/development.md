@@ -349,7 +349,12 @@ With a companion release, in this order:
    ever installed, linked or trusted, so no guest code is compiled or run (`deny.toml` says why).
 5. `script/golden`, review the diff of the answers and the vectors; the contract tests; and a read of what the new
    server allows in restricted mode.
-6. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, and
+6. The companion's own watching (`crates/devtab-watch`): `src/watch.rs` and `src/rules.rs` are derived from
+   upstream's `crates/ide-vfs/src/watch.rs` and `rules.rs`. Read what changed in those two files between the old and
+   the new commit (`git -C <a clone of OpenIDEA> diff <old> <new> -- crates/ide-vfs/src/watch.rs
+   crates/ide-vfs/src/rules.rs`) and carry the fixes over. The commit in each file's header stays the one it was
+   taken from; a fix carried over later is named in `CHANGELOG.md`.
+7. Where the server starts programs that the restricted mode reaches: today only git, from `ide_vcs::cli`, and
    both places take it from `detected_git()` — read that function again: `devtab-git` works only while the server
    takes `OPENIDEA_GIT` when it names a file (a link to one included), keeps it for the whole process and runs it
    with git's arguments, and the server's `PATH` lookup is what `devtab-git` repeats (`docs/security.md`, the

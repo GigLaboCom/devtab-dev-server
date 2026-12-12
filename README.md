@@ -82,6 +82,8 @@ What the programs are and what the browser can and cannot ask of them: [docs/ove
 
 The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea) (Apache License
 2.0), built from one pinned commit; its licence and notices are in [licenses/openidea-server/](licenses/openidea-server/).
+The companion's own watching of project files (crates/devtab-watch) is derived from OpenIDEA's, with changes; the
+same licence and notices apply to those files.
 
 ## Licence, privacy, support
 
