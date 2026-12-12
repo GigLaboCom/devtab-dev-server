@@ -32,7 +32,7 @@ companion gives it what a browser cannot reach on its own:
 
 - **Review before you commit.** The [Projects](https://devtab.dev/docs/projects/) page shows your git repositories:
   the files in a real editor, what changed, side-by-side diffs, commits, branches, the git log, blame and a local
-  history of every file. Commit, push, pull and switch branches from the browser.
+  history of every file, with labels you put on its moments. Commit, push, pull and switch branches from the browser.
 - **A terminal in a browser tab.** Your login shell, next to your tools and projects.
   [More](https://devtab.dev/docs/terminal/).
 - **Safe by design.** It opens no network port, and only the extension can reach it. It sees only the projects you

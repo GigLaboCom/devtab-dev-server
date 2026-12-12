@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+- New: labels in a project's local history — a name for a moment, "before refactoring". The page puts, renames and
+  deletes them in a writable project (`history.putMark`, `history.renameMark`, `history.deleteMark`), and shows them in
+  the project's and a file's history, with the file as it was at each; `devtab history label`, `labels`, `relabel`
+  and `unlabel` do the same in any added project. Only the companion keeps them (`snapshots/<id>/marks.jsonl`); they
+  go with the versions of their day and with a purge, and the pages hear `history.changed`. A previous version leaves
+  the labels alone.
+
 ## 0.1.2
 
 The extension from the Chrome Web Store connects without its id being given.

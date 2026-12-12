@@ -100,6 +100,9 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   `pre-push`, never tags; the first push to a remote's address waits for the person (below, "Pushing").
 - **Restoring from history** in a writable project only, through the write policy, after a copy of what is there;
   **asking** to delete a project's history, which only the person decides (below, "Local history").
+- **Labels** in a project's history (`history.putMark`, `history.renameMark`, `history.deleteMark`) in a writable
+  project only, and not while writing is paused: a name for a moment, which the companion keeps beside its copies; it
+  writes nothing in the project and asks the server nothing (below, "Local history").
 - **Pausing writes:** the page may switch every write off at once (`companion.pause`), as `devtab pause` does; it
   cannot switch writing on again — only `devtab resume` in a terminal. While paused, every write answers `paused`
   before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
@@ -408,6 +411,16 @@ of the index only by its time, label and content, and writes every record it kee
 (`conflict`); a copy "Before restore" of what is there is kept first, always. It writes through the server's document
 layer like `file.save` (and `file.create` for a file that is gone); the server's `history_restore` is not in the
 command enum — it would not keep what it overwrites.
+
+**Labels** (`snapshots/<project id>/marks.jsonl`, 0600 in the project's 0700 folder) name moments of a project's
+history; a label holds no file. The page puts, renames and deletes them in a writable project only and not while
+writing is paused, at most `limits.writesPerSecond` writes a second and `limits.maxMarks` labels a project; it cannot
+choose a label's time or kind, nor rename one the companion put. A name is at most `limits.maxMarkNameChars`
+characters without control, invisible or bidirectional characters, and the page shows it as text. The person may put
+labels from the terminal (`devtab history label`) in any added project, read-only ones too: the companion knows no
+edition of the page. Whatever a name says — a path, a password — stays on this machine: the journal records only the
+method, the project, the outcome and the kind of the mark, never its name, and `history.changed` carries nothing.
+Labels go with the versions of their day and with a purge; a previous version of the companion never opens the file.
 
 **Purge** removes exactly three folders: the server's history folder of the project (`server-home/data/history/<16 hex
 characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root), the

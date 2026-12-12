@@ -163,6 +163,47 @@ compared or restored (the page knows it from the point's `content`).
 again. To take back only a part of a version, open it in "Compare code" next to the file, move the parts you want, and
 save.
 
+## Labels
+
+A label names a moment in the history of the whole project — "before refactoring", "tests pass", "before the demo".
+It copies nothing and changes nothing in the project: it is a name for a time. Later you can see what changed since,
+and compare a file with how it was at that moment, or put that version back.
+
+Put one on the page (the History panel's "Put label…", in a writable project) or in a terminal, in any added project,
+read-only ones too, and while writing is paused:
+
+```sh
+cd ~/code/app && devtab history label "before refactoring"     # a label now
+devtab history labels --project ~/code/app                      # the labels, newest first
+devtab history relabel --project p_abcdefgh23 m_k3j5h7g9a2 "before the parser rewrite"
+devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2      # delete one
+```
+
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or an invisible or
+bidirectional character; two labels may have the same name (their times and ids tell them apart). A project keeps at
+most 1000 labels. Only the companion keeps them, in `snapshots/<id>/marks.jsonl` next to its copies, readable only by
+you; the server's history has none.
+
+**Where they show.** In the project's feed, among the versions, by their time. "Changes since" on a label shows only
+what changed after it. In a file's feed a label shows once the file has a version from before it, with the file as it
+was at the label:
+
+- a version of the feed holds it — compare it with the file now, open it in "Compare code", or restore it;
+- "Unchanged since this label" — no change of the file is known after the label;
+- "The file did not exist at this label";
+- "No version of this file at this label is kept" — the history has a hole there (for example a binary file, or a
+  change while the companion was not running).
+
+The companion works the state out from what each version means: the server's versions and the companion's copies of
+a reconciliation hold the file as it was after a change; the companion's "Before …" copies hold it as it was before a
+write. A version taken in the same millisecond as the label counts as before it when it is the file after a change,
+and as after it when it is a copy taken before a write.
+
+**How long.** A label lives as long as the versions around it: retention counts a day with only a label as a working
+day, and a label goes with the versions of its day. `devtab history purge` deletes the labels with the copies;
+`devtab remove` keeps them, and they come back when the folder is added again. Renaming keeps a label's time; deleting
+one cannot be undone — put it again, and it gets the time of now.
+
 ## Deleting the history
 
 ```sh
@@ -172,7 +213,7 @@ devtab history purge p_abcdefgh23 --yes        # by id, also for a removed proje
 ```
 
 The companion closes the project in its server, deletes the server's history folder of that project, the server's
-index of it and its own copies (also the copies kept before the page's writes, and the record of gaps), and opens the
+index of it and its own copies (also the copies kept before the page's writes, the record of gaps and the labels), and opens the
 project again; history starts anew, and the server builds the index anew. The project's files and its git history are not touched, nor is any other folder. It cannot be undone.
 A removed project can be purged too; its id is then forgotten (adding the folder again gives a new id).
 
@@ -194,6 +235,11 @@ have: the page shows the command above to run in your terminal.
 | `too-large`, `binary` | the version or the file is above 5 MiB, or the file on disk is binary | restore large and binary files with git or Time Machine |
 | `disk-low` | less than 2 GiB free, or the companion's copies reached 2 GiB | free space; `devtab history purge` in a project's folder frees its copies |
 | `rate-limited` | more than 10 writes a second for the whole companion | the page retries |
+| `not-mine` — "the project is read-only (view); this needs a writable one" | putting, renaming or deleting a label on the page in a read-only project | put it in a terminal: `devtab history label --project <id> "<name>"` |
+| `too-many-marks` (`data.limit`) | a new label while the project keeps 1000 | delete some (`devtab history labels`, `devtab history unlabel`) |
+| `invalid-params` (`field: name`) — "a label's name is 1 to 100 characters, with no control or invisible character"; in a terminal the same words, exit code 3 | an empty name, one above 100 characters, or one with a line end, a tab or an invisible character | choose another name |
+| `invalid-params` (`field: mark`) — "only a label a person put can be renamed"; in a terminal exit code 3 | renaming a mark the companion put | delete it instead, or leave it |
+| `not-found` — "no such label"; in a terminal "no such label in this project", exit code 1 | the label was deleted meanwhile (by another page or the terminal), or went with its day | `devtab history labels` lists the labels kept |
 | `confirmation-unavailable` (`data.command`) | the page asked to delete the history: this version has no window | run the command it shows in your terminal |
 | `confirmation-unavailable` — "… run it in your terminal: devtab history purge … --yes" | `devtab history purge` without a terminal to ask on | run it in a terminal, or add `--yes` |
 | `confirmation-declined` | you typed another name, or did not answer within 120 seconds | run it again |
@@ -207,6 +253,7 @@ have: the page shows the command above to run in your terminal.
 | "project … is not opened: the server's settings could not be written before opening it …" | the companion cannot write the server's settings file (`server-home/config/`) | free disk space or fix the folder's permissions; the companion tries again every minute |
 
 The journal (`devtab journal`) has a line for each restore (how many files, the rule when the file runs code), each
-purge (how many server folders), each change of patterns (how many patterns) and each change of the term
+purge (how many server folders), each change of patterns (how many patterns), each change of the term
 (`history.keep`: the values, how many versions and bytes went, how many projects were opened again, how it was
-confirmed) — never a path, a pattern or a content.
+confirmed) and each label put, renamed or deleted (its kind) — never a path, a pattern, a label's name or a
+content.
