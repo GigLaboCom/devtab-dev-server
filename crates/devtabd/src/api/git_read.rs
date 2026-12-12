@@ -341,6 +341,18 @@ pub fn hunks(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(paths::not_found());
     }
     let (resolved, exists) = paths::resolve_maybe_missing(&project.root, &rel)?;
+    // A folder — a submodule, or a repository inside the project that `git.status` lists as one untracked entry — has
+    // no text at HEAD or on disk: it is answered before anything is read, since the server, asked for its text at
+    // HEAD, fails (`invalidInput`) and the page would get `internal` on every refresh.
+    if exists && std::fs::symlink_metadata(resolved.abs.as_path()).is_ok_and(|m| m.is_dir()) {
+        return to_value(&GitHunks {
+            hunks: Vec::new(),
+            head_hash: None,
+            disk_hash: None,
+            chunkable: false,
+            reason: Some("submodule".to_owned()),
+        });
+    }
     let head = file_at(call, &resolved.abs, Rev::Head)?;
     let head_hash = head.as_deref().map(text_hash);
     let not_chunkable = |reason: &str, disk_hash: Option<String>| {
@@ -354,9 +366,6 @@ pub fn hunks(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     };
     if !exists {
         return not_chunkable("deleted", None);
-    }
-    if std::fs::symlink_metadata(resolved.abs.as_path()).is_ok_and(|m| m.is_dir()) {
-        return not_chunkable("submodule", None);
     }
     let disk = match read_disk(call, &resolved.abs)? {
         Disk::Binary { .. } => return not_chunkable("binary", None),
