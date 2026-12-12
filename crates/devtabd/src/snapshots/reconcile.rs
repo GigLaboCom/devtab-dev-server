@@ -10,6 +10,7 @@
 //! git, and its commit is in the feed.
 
 use super::known::GapEntry;
+use super::report::{GapCause, GapSeen};
 use super::{At, CompanionSnapshots, Counts, OnDisk, copy, exclude, read_for_copy, status_paths};
 use crate::state::Supervisor;
 use devtab_companion_api::events::HistoryGap;
@@ -20,12 +21,14 @@ pub const CHANGED: &str = "Changed while away";
 /// The label of the point of a file gone while nothing watched.
 pub const DELETED: &str = "Deleted while away";
 
-/// Reconciles the project with what was on disk when the companion last watched it, at `seen_ms`.
+/// Reconciles the project with what was on disk when the companion last watched it, at `seen_ms`; the gap is counted
+/// in the history's report with `cause`.
 pub fn run(
     sup: &Supervisor,
     source: &CompanionSnapshots,
     at: &At,
     seen_ms: u64,
+    cause: GapCause,
 ) -> Option<GapEntry> {
     let now = sup.clock.now_ms();
     let known = source.known.get(&at.id).unwrap_or_default();
@@ -34,6 +37,7 @@ pub fn run(
         .map(|(rel, _)| rel)
         .collect();
     candidates.extend(known.regular.keys().cloned());
+    let unchecked = candidates.len().saturating_sub(super::MAX_AUTOMATIC_FILES) as u64;
     let mut last = sup.snapshots.last_contents(&at.id);
     let mut counts = Counts::default();
     let mut regular = Vec::new();
@@ -103,6 +107,8 @@ pub fn run(
     if gap.to <= gap.from {
         return None;
     }
+    sup.history_report
+        .gap(&at.id, now, cause, seen(&gap, counts, unchecked));
     tracing::info!(
         "{}: {} file(s) changed or gone while the companion did not watch",
         at.id,
@@ -116,4 +122,15 @@ pub fn run(
         sup.hub.publish(&at.id, "history.gap", data);
     }
     Some(gap)
+}
+
+/// The history report's view of a gap: its length, the points recorded, the changed files not kept, and the candidates
+/// not looked at.
+fn seen(gap: &GapEntry, counts: Counts, unchecked: u64) -> GapSeen {
+    GapSeen {
+        ms: gap.to - gap.from,
+        paths: gap.paths,
+        not_kept: counts.no_room + counts.failed,
+        unchecked,
+    }
 }

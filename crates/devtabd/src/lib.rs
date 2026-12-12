@@ -134,6 +134,7 @@ pub fn adopt_server_environment(layout: &Layout, git: Option<&std::path::Path>) 
 /// Runs the supervisor until `devtab stop` (or a signal) ends the process; `devtabd` ends with
 /// [`EXIT_SERVER_FAILED`] when its server fails. `startup` is what `main` read before it set the server's
 /// environment.
+#[allow(clippy::too_many_lines)] // the start, step by step in its order
 pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> {
     sys::close_inherited_on_exec();
     sys::set_umask(0o077);
@@ -186,6 +187,8 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     if let Some(problem) = config_problem {
         tracing::warn!("config.toml was not used; starting without projects");
         sup.add_problem(problem);
+        // Which projects are remembered is not known: the history's report forgets none of them.
+        sup.history_report.keep_every_project();
     }
     // The failures in a row, across processes: the pause before this process starts its server, and the record of
     // its failure before it ends.

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The label of the copy taken before a rename from the page: the anchor of the rename's link.
 pub const BEFORE_RENAME: &str = "Before rename";
@@ -133,6 +133,8 @@ pub struct Store {
     /// The links of each project as last read: every `history.file` reads them, and they are read again only when
     /// the file changed (its size or time, or a write of this process).
     renames_read: Mutex<HashMap<String, ReadRenames>>,
+    /// Counts each point recorded: a day with one is a working session (`super::report`).
+    report: Arc<super::report::Report>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -165,13 +167,20 @@ fn valid_project(id: &str) -> bool {
 }
 
 impl Store {
+    /// A store whose points are counted by a report of its own that is never written (tests).
     pub fn new(root: PathBuf) -> Self {
+        Self::with_report(root, Arc::new(super::report::Report::in_memory(0)))
+    }
+
+    /// A store whose points are counted in the supervisor's history report.
+    pub fn with_report(root: PathBuf, report: Arc<super::report::Report>) -> Self {
         Self {
             root,
             used: Mutex::new(None),
             write: Mutex::new(()),
             swept: Mutex::new(std::collections::HashSet::new()),
             renames_read: Mutex::new(HashMap::new()),
+            report,
         }
     }
 
@@ -252,6 +261,7 @@ impl Store {
         writeln!(index, "{line}")?;
         index.sync_all()?;
         *lock(&self.used) = Some(used + added + line.len() as u64 + 1);
+        self.report.point(project, now_ms);
         Ok(point)
     }
 

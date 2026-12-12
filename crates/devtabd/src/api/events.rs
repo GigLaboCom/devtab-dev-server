@@ -2,7 +2,8 @@
 //! Only `fsChanged`, `vcsChanged` and `indexState` (as `symbols.changed`, its counts only) are forwarded; paths
 //! become project-relative and those outside the root or under `.git` are dropped. Everything else the server sends
 //! (`task`, `projectTrustChanged`, …) stays inside the supervisor. Each `fsChanged` batch is also queued for the history's top-up
-//! (`snapshots::topup`); `history.gap` comes from the reconciliation (`snapshots::reconcile`).
+//! (`snapshots::topup`) and counted in the history's report (`snapshots::report`); `history.gap` comes from the
+//! reconciliation (`snapshots::reconcile`).
 
 use super::{Call, params, to_value};
 use crate::policy::paths::server_path_to_rel;
@@ -50,6 +51,9 @@ pub fn on_server_event(sup: &Supervisor, window: Option<&str>, event: &Value) {
             changed.extend(list("modified"));
             let removed = list("removed");
             if !changed.is_empty() || !removed.is_empty() {
+                // Counted before it is queued: a batch the full queue drops was a batch all the same.
+                sup.history_report
+                    .batch(project, sup.clock.now_ms(), changed.len(), removed.len());
                 sup.queue_history(crate::snapshots::worker::Job::Changed(
                     project.to_owned(),
                     crate::snapshots::Batch { changed, removed },

@@ -80,6 +80,8 @@ pub struct Supervisor {
     pub encodings: crate::encodings::Remembered,
     /// Where the companion's own history points come from (§7.2): baseline, reconciliation, top-up.
     pub history: Arc<dyn crate::snapshots::HistorySource>,
+    /// The counts of the history's report (`history-report.json`, `crate::snapshots::report`).
+    pub history_report: Arc<crate::snapshots::report::Report>,
     /// The history's work in the background, and whether a thread of its own takes it.
     pub history_jobs: crate::snapshots::worker::Jobs,
     history_worker: AtomicBool,
@@ -244,6 +246,10 @@ impl Supervisor {
         let (terminal_lost, lost_problem) =
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
         let path_disks = Arc::default();
+        let history_report = Arc::new(crate::snapshots::report::Report::load(
+            layout.history_report(),
+            clock.now_ms(),
+        ));
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
             automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
@@ -289,7 +295,11 @@ impl Supervisor {
             completions: RateLimiter::new(limits.completions_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
             write_lock: Mutex::new(()),
-            snapshots: crate::snapshots::store::Store::new(layout.snapshots()),
+            snapshots: crate::snapshots::store::Store::with_report(
+                layout.snapshots(),
+                history_report.clone(),
+            ),
+            history_report,
             sessions: crate::snapshots::store::Sessions::default(),
             encodings: crate::encodings::Remembered::default(),
             history: Arc::new(crate::snapshots::CompanionSnapshots::new(
@@ -788,11 +798,39 @@ impl Supervisor {
         }
     }
 
-    /// Queues work of the history (a full queue drops it: the next reconciliation covers it).
+    /// Queues work of the history (a full queue drops it: the next reconciliation covers it; a dropped batch is
+    /// counted in the history's report).
     pub fn queue_history(&self, job: crate::snapshots::worker::Job) {
+        let batch = match &job {
+            crate::snapshots::worker::Job::Changed(project, b) => {
+                Some((project.clone(), (b.changed.len() + b.removed.len()) as u64))
+            }
+            crate::snapshots::worker::Job::Opened(..) => None,
+        };
         if !self.history_jobs.push(job) {
             tracing::warn!("the history's queue is full: a batch of file events was not looked at");
+            if let Some((project, paths)) = batch {
+                self.history_report
+                    .dropped(&project, self.clock.now_ms(), paths);
+            }
         }
+    }
+
+    /// The ids `history-report.json` keeps: the added projects' and the removed ones' still remembered.
+    fn remembered_ids(&self) -> std::collections::BTreeSet<String> {
+        let config = lock(&self.config);
+        config
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .chain(config.removed.iter().map(|r| r.id.clone()))
+            .collect()
+    }
+
+    /// Writes `history-report.json` when its counts changed (every minute), or now (`at_once`).
+    pub fn write_history_report(&self, at_once: bool) {
+        self.history_report
+            .write(self.clock.now_ms(), &self.remembered_ids(), at_once);
     }
 
     fn run_history_job(&self, job: crate::snapshots::worker::Job) {
@@ -1171,6 +1209,7 @@ impl Supervisor {
         self.prune_open_files();
         self.history_watching();
         self.history_retention();
+        self.write_history_report(false);
         let now = self.clock.now_ms();
         let entries = lock(&self.config).projects.clone();
         for entry in entries {
