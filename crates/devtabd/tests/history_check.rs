@@ -411,12 +411,23 @@ fn the_watching_mark_is_written_for_projects_whose_watcher_runs() {
     assert_eq!(h.sup.history.known(PROJECT).seen_ms, stopped);
 }
 
-/// The invariant of the watching: after every step, each file the test changed that git does not hold as it is has
-/// a latest point holding exactly its bytes.
+/// The invariant of the watching, with the page's saves among changes made outside: after every step, each file the
+/// test changed that git does not hold as it is has a latest point holding exactly its bytes; and every state a step
+/// left — written outside, saved from the page, renamed in — has exactly one point after the change ("External
+/// change" or "Saved"), every file that went exactly one "Deleted".
 #[test]
 fn every_changed_file_s_latest_point_holds_its_bytes() {
     let h = own("chk-invariant");
+    {
+        let mut config = devtabd::state::lock(&h.sup.config);
+        config.projects[0].class = devtab_companion_api::methods::ProjectClass::Mine;
+        config.limits.min_save_interval_ms = 0;
+    }
     first_walk(&h);
+    let sha = devtabd::snapshots::blob::sha256_hex;
+    // (path, content) of each state a step left, and each path a step took a file from.
+    let mut left_states: Vec<(String, String)> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
     let mut seed: u64 = 0x5eed_1234;
     let mut next = |n: u64| {
         seed = seed
@@ -431,25 +442,53 @@ fn every_changed_file_s_latest_point_holds_its_bytes() {
         let b = &names[usize::try_from(next(names.len() as u64)).unwrap()];
         let (pa, pb) = (h.root.join(a), h.root.join(b));
         let mut batch_paths: Vec<PathBuf> = Vec::new();
-        match next(5) {
+        match next(6) {
             0 | 1 => {
+                let text = format!("{a} at step {step}\n");
                 std::fs::create_dir_all(pa.parent().unwrap()).unwrap();
-                std::fs::write(&pa, format!("{a} at step {step}\n")).unwrap();
+                std::fs::write(&pa, &text).unwrap();
                 batch_paths.push(pa);
                 touched.insert(a.clone());
+                left_states.push((a.clone(), sha(text.as_bytes())));
             }
             2 => {
-                let _ = std::fs::remove_file(&pa);
+                if std::fs::remove_file(&pa).is_ok() {
+                    gone.push(a.clone());
+                }
                 batch_paths.push(pa);
             }
             3 if pa.exists() && a != b => {
+                // A file at `b` is replaced: a change there, not a deletion.
+                let bytes = std::fs::read(&pa).unwrap();
                 std::fs::rename(&pa, &pb).unwrap();
                 batch_paths.push(pa);
                 batch_paths.push(pb);
                 touched.insert(b.clone());
+                gone.push(a.clone());
+                left_states.push((b.clone(), sha(&bytes)));
+            }
+            4 if pa.exists() => {
+                // Saved from the page; the watcher reports the write as it reports any.
+                let old = String::from_utf8(std::fs::read(&pa).unwrap()).unwrap();
+                let text = format!("{a} saved by the page at step {step}\n");
+                let saved = h.call(
+                    "file.save",
+                    serde_json::json!({"project": PROJECT, "path": a, "baseHash": devtabd::api::text_hash(&old), "text": text}),
+                );
+                assert!(
+                    matches!(
+                        saved,
+                        devtab_companion_api::envelope::ServerFrame::Result { .. }
+                    ),
+                    "step {step}: {saved:?}"
+                );
+                batch_paths.push(pa);
+                touched.insert(a.clone());
+                left_states.push((a.clone(), sha(text.as_bytes())));
             }
             _ => {
-                common::git_ok(&h.root, &["add", "-A", "inv"]);
+                // Nothing to add before the first file: then git says so and nothing happens.
+                let _ = common::plain_git(&h.root, &["add", "-A", "inv"]);
                 // The fixture's hook refuses every commit: this one runs none.
                 let _ = common::plain_git(
                     &h.root,
@@ -496,4 +535,24 @@ fn every_changed_file_s_latest_point_holds_its_bytes() {
             );
         }
     }
+    // Every state once, by whoever made it; the page's saves among them.
+    let p = points(&h);
+    let saved = p.iter().filter(|x| x.label == "Saved").count();
+    assert!(saved > 10, "the run saved from the page {saved} times");
+    let mut after: Vec<(String, String)> = p
+        .iter()
+        .filter(|x| x.label == "External change" || x.label == "Saved")
+        .map(|x| (x.path.clone(), x.sha256.clone().unwrap_or_default()))
+        .collect();
+    after.sort();
+    left_states.sort();
+    assert_eq!(after, left_states);
+    let mut deleted: Vec<String> = p
+        .iter()
+        .filter(|x| x.label == "Deleted")
+        .map(|x| x.path.clone())
+        .collect();
+    deleted.sort();
+    gone.sort();
+    assert_eq!(deleted, gone);
 }
