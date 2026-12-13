@@ -1,8 +1,8 @@
 # Local history
 
 The Projects page shows the earlier versions of a file and of a whole project, lets you compare any of them with the
-file, and — in a writable ("mine") project — put one back. This page says where the versions come from, what is kept,
-where and for how long, what "while I was away" means, how to restore, how to delete the history, and every refusal
+file, and — in a writable ("mine") project — put one back. This page says where the versions come from, how the
+companion watches a project's files, what is kept, where and for how long, what "while I was away" means, how to restore, how to delete the history, and every refusal
 you can meet.
 
 ## Where the versions come from
@@ -11,19 +11,24 @@ The feed of a file (and of the project, page by page) merges three sources:
 
 | Source | Labels | When a version is kept |
 |---|---|---|
-| The server's local history (`server`) | `External change`, `Saved`, `Deleted` | while the companion runs and the project is open: a change on disk (the file as it was, if it is UTF-8 text of at most 2 MiB), a save from the page (its text, with LF line ends, without a byte order mark), a deletion |
-| The companion's own copies (`companion`) | `Before save`, `Before edit`, `Before restore`, `Before rename`, `Before delete`, `Before create` | before every write from the page: the bytes that were there (`Before create` has no content) |
+| The companion's own history (`companion`) | `External change` | while the companion runs, whether or not its server has the project open: each change on disk its own watching sees — by an editor, a script, `git checkout` — keeps the file as it is then; a new file too. At most one point a file every 2 seconds, and the last state is always kept; a binary file or one above 5 MiB gets a point without its content (at most one every 10 minutes). The changes of one batch are one group ("External change · 1800 files") |
+| | `Deleted` | a file the companion knew is gone (a rename made outside is a `Deleted` and an `External change`): no content — the last one is in the point before it or in git |
+| | `Saved` | after each write from the page that changed the file (a save, a new file, a restore, the text of a rollback): the bytes as they are on disk |
+| | `Before save`, `Before edit`, `Before restore`, `Before rename`, `Before delete`, `Before create` | before every write from the page: the bytes that were there (`Before create` has no content) |
 | | `Before delete`, `Before rollback` | one group per action: deleting a folder keeps a copy of each of its files, one group named "Before deleting the folder src/legacy"; discarding changes keeps a copy of each file, one group named "Before discarding changes" (below) |
 | | `Before checkout` | before Smart or Force Checkout: the files with changes in the switch's way, one group named "Before switching main → feature" (a plain switch keeps no copies: it writes only committed files) |
 | | `Uncommitted when added`, `Uncommitted when made writable` | when you add a project, and when you make it writable: every file with uncommitted changes (what git does not hold) |
 | | `Changed while away`, `Deleted while away` | when the companion starts again: what changed or went while it was not running (see below) |
-| | `External change` | what the server's history leaves out: in a batch of more than 400 changed files, the files from the 401st on (the server takes at most 500); files above 2 MiB (up to 5 MiB); files that are not UTF-8 |
+| The server's local history (`server`) | `External change`, `Saved`, `Deleted` | its versions from before the companion watched the project itself (`devtab history status <folder>` says from when); its later ones are not shown — the companion records that time itself. With `devtab history watch server`, all of them, as before |
+| | | with `devtab history watch server` only, the companion's `External change` keeps what the server's history leaves out: in a batch of more than 400 changed files, the files from the 401st on (the server takes at most 500); files above 2 MiB (up to 5 MiB); files that are not UTF-8 |
 | Commits (`commit`) | the commit's subject | the last 100 commits that changed the file |
 
-Why the companion keeps copies of its own: the server keeps nothing while it is not running, nothing beyond 500 files
-of one batch, no file above 2 MiB or not in UTF-8, and — most important — **not what a restore overwrites**. Tried
-on the pinned server: a version written a moment before a restore, and a version written while the server was
-stopped, were lost for good; only the companion's copies keep them now.
+Why the companion keeps a history of its own: its server records only while it has the project open, nothing beyond
+500 files of one batch, no file above 2 MiB or not in UTF-8, keeps secrets git does not ignore, does not notice when
+the system lost file events, and — most important — keeps **not what a restore overwrites**. Tried on the pinned
+server: a version written a moment before a restore, and a version written while the server was stopped, were lost
+for good; the companion's own history keeps them. The server's history stays readable for the versions it kept before
+the companion watched the project itself, and ages out by its term.
 
 ## Renamed and moved files
 
@@ -73,13 +78,85 @@ puts: `devtab history labels` lists them with the operation as their kind, `devt
 they cannot be renamed. They count against the 1000 marks a project keeps; at the limit the operation goes on and no
 mark is put.
 
+## How the companion watches a project
+
+The companion watches the folder of every added project itself, from its start until it stops, whether or not its
+server has the project open; `devtab add` starts the watching of a project, `devtab remove` stops it. `devtab pause`
+does not: it stops the page's writes, and the history is wanted most then.
+
+| System | How | When the system cannot |
+|---|---|---|
+| macOS | FSEvents, one watch of the whole folder | the system says it lost events: the companion checks the whole project |
+| Linux | inotify, one watch for each folder git does not ignore (the server has its own: two for each folder) | the folder is checked every 2 seconds instead (a poll); `devtab doctor` names the limit — `fs.inotify.max_user_watches` or `fs.inotify.max_user_instances` — and the `sysctl` command that raises it |
+| Windows | `ReadDirectoryChangesW`, one watch of the whole folder | the system does not say when it lost events: the companion checks the project after each large batch and every hour |
+
+The companion keeps a list of what it last saw of each file — its size, its time and, once it read the file, the hash
+of its content (`tree.json`) — but no copy of the project: when it first watches a project it walks the folder for the
+names and sizes only, and keeps copies only of the uncommitted files (`Uncommitted when added`); a file committed and
+unchanged is in git. A change is compared with that list: the same content gets no point.
+
+It **checks the whole project** against the list — the walk reads only the files whose size or time changed — when it
+starts ("While I was away"), when the system says it lost events or too many changes waited, after a batch of more
+than 500 files once the project was quiet for 2 seconds, and every hour (after a sleep of the computer, at once). A
+check that found changes no event reported records them (`External change`, `Deleted`) and leaves a gap: the page
+says "the history may be incomplete: the system did not report some file changes from … to …" — the last state of
+each file is kept, a version written and overwritten meanwhile is not. When the system said it lost events there is a
+gap even if the check found nothing.
+
+What the page writes, the place that wrote it tells the watching: a save is one `Saved`, never also an `External
+change`; a rename or a delete on the page gives no `Deleted` (the history goes on under the new name, "Renamed and
+moved files" above). Your git operations on the page are changes on disk like any other: the files a switch of branch
+changed are one group `External change`, next to the mark of the switch.
+
+A project whose folder is not there is not watched (the companion looks every minute whether it came back, then
+checks it); a project on a network volume is neither watched nor polled. A project of more than 200,000 files (not
+counting what git ignores) is watched all the same, but a check of the whole project looks only at the files it knows.
+
+```text
+$ devtab history status ~/code/app
+Local history of ~/code/app (p_abcdefgh23)
+  term          5 working days (default)
+  size          512 MiB per store (default)
+  copies        1204 versions, 38.0 MiB in snapshots/p_abcdefgh23/, the oldest from 2026-12-08 (UTC)
+  watching      the companion's own since 2026-12-13 09:02 (UTC), by the system's file events; 12,480 files known
+  last check    of the whole project 2026-12-13 14:02 (UTC): nothing missed
+  today         214 changes kept, 9 unchanged, 31 left out, 3 without a version (2 binary or above 5 MiB, 1 no room)
+  server        its own history is shown for versions older than 2026-12-13 09:02 (UTC); 12.4 MiB in server-home/data/history/3f9a1c2b7d4e5f60/
+```
+
+`devtab history status` (every project) has a line `watching` and a column `WATCHING` (`events`, `every 2 s`, `not
+watched`, `server`); `devtab doctor` a line `history watching` for each thing that keeps a project from being watched
+by events — a limit of the system with its command, a folder not there, events lost in the last 24 hours, the reserve
+reached.
+
+**Back to the server's history, for one release.** `devtab history watch server` stops the companion's watching and
+lets the server's history record the changes made outside the page again, as before this version (with the top-up of
+what it leaves out); `devtab history watch own` turns the companion's on again, from that moment. Changes both
+recorded meanwhile show twice in a file's history; nothing is lost. The next release removes `server`.
+
+```text
+$ devtab history watch
+Changes made outside the page are recorded by the companion's own watching (the default).
+  p_abcdefgh23  ~/code/app   watched since 2026-12-13 09:02 (UTC), 12,480 files known
+  p_k2m4n6p8q0  ~/code/lib   watched since 2026-12-13 09:02 (UTC), checked every 2 seconds: the inotify watch limit is exhausted (fs.inotify.max_user_watches); raise it, e.g. `sudo sysctl -w fs.inotify.max_user_watches=524288`
+  p_z9y8x7w6v5  ~/work/mono  not watched: the folder is not there
+`devtab history watch server` goes back to the server's own history; that way is kept for one release.
+```
+
 ## What the companion's copies leave out
 
-- `.git` (never read), files git ignores, binary files (a NUL byte near the start), files above 5 MiB.
+- `.git` (never read), files git ignores (every `.gitignore`, the repository's `info/exclude`, your global excludes
+  file of git; a nested repository by its own rules — a `.ignore` file is not read), and the names the server's
+  history left out: the folders `node_modules` and `target`, `*.pyc`, `*.pyo`, `*.rbc`, `*.yarb`, `*~`, `.DS_Store`,
+  `.hg`, `.jj`, `.svn`, `CVS`, `__pycache__`, `_svn`, `vssver.scc`, `vssver2.scc`, `Thumbs.db`, `desktop.ini`, and
+  the server's temporary files (`.*.openidea-tmp-*`). None of these is opened.
+- The content of binary files (a NUL byte near the start) and of files above 5 MiB: a change of one gets a point that
+  says when, "No version kept".
 - **Secrets**: `.env`, `.env.*`, keys (`*.pem`, `*.key`, `id_rsa*`, …), `.npmrc`, `.netrc`, credentials and the
   other names the companion treats as secrets, yours included; not templates such as `.env.example`
   ([Secret files](secrets.md)). Their content never goes into the companion's copies. (The server's
-  own history does keep them — it cannot be told otherwise; the page may read secrets, never write them.)
+  own history keeps them in the versions it kept before the companion watched the project itself — it cannot be told
+  otherwise; the page may read secrets, never write them.)
 - Anything that is not a regular file inside the project: a file is read without following a symlink, and only when
   every folder on its way is the folder itself.
 - What you exclude:
@@ -93,8 +170,8 @@ mark is put.
 
   `*` stands for any run of characters in a name, `?` for one character, `**` for any number of folders; a pattern
   without `/` matches a name anywhere, one with `/` matches from the project's root, and either matches a folder's
-  contents; a trailing `/` matches folders only. A pattern changes only the automatic copies (baseline, while away,
-  top-up): **the copy kept before a write from the page is always kept**, since without it the write could not be
+  contents; a trailing `/` matches folders only. A pattern changes only the automatic copies (the points of the
+  companion's own watching, baseline, while away, top-up) from the next change on: **the copy kept before a write from the page is always kept**, since without it the write could not be
   undone. Copies already kept stay until they age out or you purge. The defaults above cannot be taken back.
 
 ## Where it is kept, and how much space it takes
@@ -109,7 +186,9 @@ Everything is in `~/Library/Application Support/DevTab.Dev/`, readable only by y
 - `snapshots/<project id>/` — the companion's copies: `points.jsonl` (when, which file, which label),
   `blobs/` (the contents, compressed, named by their SHA-256: the same content is kept once), `known.json` (when the
   companion last watched the project, the gaps, which paths it saw as regular files), `renames.jsonl` (where the
-  page renamed or moved a file or a folder to, one line each; no content);
+  page renamed or moved a file or a folder to, one line each; no content), `tree.json` (what the companion last saw
+  of each file: its path, size, time and, once read, the hash of its content — no content) and `watch.json` (when the
+  companion's own watching of the project began, and when it last checked the whole folder);
 - `history-report.json` — not history: the counts of `devtab history report` (below), by project id and day, no
   path.
 
@@ -122,7 +201,11 @@ version of one store may be older than the other's. A copy kept before a write f
 whatever the term and even above the project's size. All the companion's copies together never take more than 2 GiB:
 when that is reached — or when less than 2 GiB is free on the disk of the project or of the companion's state — the
 page's writes are refused (`disk-low`) and no new automatic copy is kept; older copies are never thrown away to make
-room. These two limits protect the disk and are not settings. `devtab history status` and `devtab doctor` show how
+room. Automatic copies — the points of the companion's own watching, the baseline, the copies while away — stop
+already 256 MiB below the 2 GiB: that room is the page's, so that its writes and their copies go on; a change met then
+gets a point without its content ("No version kept"), and the next change once there is room gets a whole one. A
+project whose watching added 64 MiB since its last retention is retained at once, so that a noisy project gives up its
+own old copies, not the room of the others. These two limits protect the disk and are not settings. `devtab history status` and `devtab doctor` show how
 much the copies take, and the page's problems list says when the budget is reached.
 
 ### Changing how long
@@ -180,9 +263,10 @@ folder again brings it back with the same id.
 The companion keeps history only while it runs. When it starts again — also after its server failed and ended it —
 and when you add a removed project again, it compares what is on disk with what it last saw:
 
-- every file the server's status names (changed tracked files, files neither tracked nor ignored) and every file the
-  companion saw before, **modified since the companion last watched** and with content it does not hold already, gets
-  a copy `Changed while away`;
+- every file whose size or time differs from what the companion last saw of it (`tree.json`), and every new file,
+  is read; one with content it does not hold already gets a copy `Changed while away` — all of them one group. (The
+  first start of this version has no such list yet: it looks, as before, at every file the server's status names and
+  every file it saw before, **modified since the companion last watched**; so does `devtab history watch server`.);
 - a file it saw before that is gone gets a point `Deleted while away` (its last content is in earlier points or in
   its commits); the file is in the project's list of deleted files, also when that point is its only one, and is
   restored from an earlier point or a commit;
@@ -198,53 +282,52 @@ before it may show up as "Changed while away" too.
 
 ## How complete the history is: `devtab history report`
 
-The companion counts, on this machine, how often its history had a hole, so that whether it should watch files
-itself — besides its server — can be decided from numbers: it would when holes come in more than 1 of 20 working
-sessions. `devtab history report` prints the counts and that verdict: met, not met, or too little data (fewer than 20
-working sessions).
+The companion counts, on this machine, how often its history had a hole — how many working sessions, the gaps by
+their cause, the file events the system lost, the changes kept without their version — so that how complete the
+history is can be seen in numbers. `devtab history report` prints the counts; it judges nothing.
 
 - A **working session** is a project's day (UTC) on which the server reported a change to its files, or the
   companion kept a version of one. Work across midnight UTC counts as two. It is not the working day of the
   history's term (a day on which something was kept, `devtab history keep`): one says how long to keep, the other
   whether something could be lost.
 - A **hole** is one of three things, counted on the day the companion noticed it: a gap that found changed files
-  ("While I was away"); a batch of more than 500 changed files (the server keeps a version of the first 500, the
-  companion copies from the 401st on); a batch the companion could not look at because its queue was full. A gap
-  without changed files (nothing could be lost) and the gap of a project you removed and added again are counted, not
-  holes; nor is a batch of 401 to 500 files.
+  ("While I was away"); file events the system lost while the companion was running (it checked the whole project
+  then — "How the companion watches a project"); a change kept without its version for lack of room, or whose point
+  could not be written. A gap without changed files (nothing could be lost) and the gap of a project you removed and
+  added again are counted, not holes.
 - A gap's **cause**: the companion's last run ended with `devtab stop` or the menu bar's Quit; it ended because its
   server failed; it ended without `devtab stop` (the system's shutdown or log out, a crash, a kill — also
   `systemctl --user stop` and the Task Scheduler stopping it, which send no word the companion hears); before
-  counting began; the project could not be opened (its `.openidea/settings.toml` was refused) and opened later; or
-  it was added again after its removal.
+  counting began; the project could not be opened and opened later (with the companion's own watching this does not
+  happen any more: it watches a project its server did not open); it was added again after its removal; or file
+  events were lost while the companion ran.
 
-A second number says how many of the sessions with a hole had it **while the companion was running** (a project
-opened late, a large batch, a batch not looked at): a watcher inside the companion would not close the holes of the
-time it did not run either. The verdict follows the condition as it is written; the second number is there for whoever
-decides.
+A second number says how many of the sessions with a hole had it **while the companion was running** (lost events,
+a change without its version, a project opened late).
 
 ```text
 $ devtab history report
 History report, 2026-12-20 – 2027-01-25 (UTC). Counting began 2026-12-20; the last 90 days are kept.
 
-Working sessions: 37, with a hole: 1 (while the companion was running: 0)
+Sessions with a hole: 3 of 37 (while the companion was running: 2)
   A working session is a project's day (UTC) with a change to its files or a version kept.
-  A hole: a gap with changed files, a batch of more than 500 changed files, or a batch not looked at.
-Condition for the companion's own watcher (holes in more than 1 of 20 sessions): not met (1 of 37)
+  A hole: a gap with changed files, file events the system lost, or a change kept without its version for lack of room.
 …
 ```
 
 Below come the gaps by cause (how many, how many with changes, their length together and the longest, the versions
-kept and the changed files that could not be kept), the batches above 400 and 500 files with the files left without
-a version of the server and without any, the batches not looked at, the starts of the companion, and each project
-with its own verdict. `--project` shows one project (also a removed one); `--json` prints one JSON object with project
-ids and numbers only, to attach to a discussion; `--reset` starts counting again for every project — the history
-itself is not touched. `devtab doctor` sums the report up in one line.
+kept and the changed files that could not be kept), the line "file events were lost (the companion checked the whole
+project)", the changes recorded and those kept without a version for lack of room or not written, the starts of the
+companion, and each project. With `devtab history watch server` also the batches of the server's file events above
+400 and 500 files, with the files left without a version of the server and without any, and the batches not looked
+at — counted, but no holes any more. `--project` shows one project (also a removed one); `--json` prints one JSON
+object with project ids and numbers only, to attach to a discussion; `--reset` starts counting again for every
+project — the history itself is not touched. `devtab doctor` sums the report up in one line: "history report: 37
+working sessions since 2026-12-20, 3 with a hole".
 
 **Not measurable**, and not counted: how many versions of a file were written and overwritten while nothing watched
-(the reconciliation sees only the last); writes to one file closer than 100 ms, which the server takes as one change;
-what happened between an event and the moment the top-up read the file; events the system itself lost in the server's
-watcher (the server does not say); the moment of the daily reopening of a project; files git ignores.
+(a check sees only the last); writes to one file closer than 2 seconds, which the companion keeps as one point; files
+git ignores.
 
 Nothing leaves this machine. The counts live in `history-report.json` in the state folder — project ids, days and
 numbers, never a path or a file's content — for the last 90 days (UTC), written every minute and when the companion

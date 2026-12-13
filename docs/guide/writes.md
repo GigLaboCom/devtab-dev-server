@@ -61,7 +61,9 @@ project or for every project.
 check out; they do not decide the file the page makes, and the companion does not look at them. A repository that
 wants CRLF in the working tree says so in `.gitattributes` (`* text eol=crlf`), which the companion follows.
 
-Writes go through the server's document layer, so the server's local history gets its usual "Saved" point too.
+Writes go through the server's document layer; afterwards the companion keeps a point "Saved" of the bytes on disk in
+its own history (the server's own "Saved" is not shown: the companion records changes itself since it began watching
+the project — [Local history](history.md)).
 
 ## What is refused, and why
 

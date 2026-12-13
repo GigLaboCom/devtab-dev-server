@@ -23,9 +23,24 @@
   the companion puts a mark of its own in the project's history ("Commit 3f9a1c2 to main", "Push of 2 commits to
   origin/main"); `devtab history labels` lists them. What is done in a terminal is not marked.
 - New: `devtab history report` counts how complete the local history is — working sessions (a project's day with a
-  change), gaps by their cause, batches above 400 and 500 files, batches not looked at — and says whether holes come
-  in more than 1 of 20 sessions; `--json` without paths, `--reset`; one line in `devtab doctor`. The counts stay on
-  this machine in `history-report.json`, which a previous version does not read.
+  change), gaps by their cause, file events the system lost, changes kept without their version for lack of room or
+  a failed write; `--json` without paths, `--reset`; one line in `devtab doctor`. The counts stay on this machine in
+  `history-report.json`, which a previous version does not read.
+- Changed: the companion watches every added project's files itself and records the changes made outside the page in
+  its own history (`External change`, `Deleted`), from its start, whether or not its server has the project open, and
+  keeps `Saved` after each write from the page. Nothing is dropped: a batch of any size is recorded whole, as one
+  group; when the system loses file events, or a queue is full, the companion checks the whole project against what
+  it last saw (`snapshots/<id>/tree.json`) and the gap says so (`cause: "lost-events"` in `history.gap` and the gaps of
+  the feeds). A check without cause runs every hour and after a large batch. The server's history is shown only for its
+  versions from before that watching began (`snapshots/<id>/watch.json`); its later ones are not served. Left out as
+  before, and now also the names the server's history left out (`node_modules`, `target`, `.DS_Store`, …), never
+  opened; `.ignore` files are not read. Automatic copies stop 256 MiB below the hard budget, so that the page's writes
+  go on. `devtab history status` and `devtab doctor` say how each project is watched; `devtab history watch server`
+  goes back to the server's history for one release. A previous version does not read the two new files and shows
+  the server's points as before.
+- The companion's own watching (`crates/devtab-watch`) is derived from OpenIDEA's `crates/ide-vfs/src/watch.rs` and
+  `rules.rs` at commit `bf36cc08`, with changes: no IDE events, a batch type of its own, lost events and a full queue
+  reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.
 
 ## 0.1.2
 

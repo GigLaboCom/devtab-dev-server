@@ -1888,6 +1888,10 @@ fn about_and_completions() {
         t.contains("openidea-server 0.1.44, inside devtabd")
             && t.contains(devtab_server_client::pin::UPSTREAM_COMMIT)
             && t.contains("Apache License 2.0")
+            && t.contains(
+                "Parts of the server's file watching are built into the companion's own code, changed \
+                 (crates/devtab-watch)."
+            )
             && t.contains("FCL-1.0-ALv2"),
         "{t}"
     );

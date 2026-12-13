@@ -4638,6 +4638,9 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
         "  OpenIDEA's server, licensed under the Apache License 2.0; `devtab about --licence` prints the licence"
     );
     println!("  and its NOTICE (also in licenses/openidea-server/ of the companion's repository).");
+    println!(
+        "  Parts of the server's file watching are built into the companion's own code, changed (crates/devtab-watch)."
+    );
     println!("state folder: {}", layout.display(&layout.root));
     if a.licence {
         println!("\n{COMPANION_LICENSE}");

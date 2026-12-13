@@ -379,8 +379,10 @@ D73: the page's menu of branches switches, makes, renames and deletes local bran
 
 ## Local history
 
-The feed merges the server's local history, the companion's own copies and the commits of a file. **What can be
-served** (S6): the server snapshots the *target* of a symlink, so a point — of any source — is listed, read, compared
+The feed merges the companion's own history, the server's local history and the commits of a file. With the
+companion's own watching (the default) a point of the server is served only when it is older than the moment that
+watching of the project began (`snapshots/<project id>/watch.json`, `sinceMs`): one writer for each moment; the later
+points of the server are not listed, read, compared or restored (`not-found`). **What can be served** (S6): the server snapshots the *target* of a symlink, so a point — of any source — is listed, read, compared
 and restored only while its path is, by `lstat`, a regular file inside the root (a symlink anywhere answers
 `not-found`). For a file that is gone, the companion's copies and commits are served (they never hold a symlink's
 target); the server's points only when the companion itself saw a regular file at that path — at a baseline, a
@@ -389,13 +391,44 @@ seconds after it last saw a regular file (or with the same content as such a poi
 snapshotted by the server stays out. `history.content` checks that a server point's id is in that path's own history.
 
 **The companion's copies** (`snapshots/<project id>/`, 0700/0600, compressed, by SHA-256) are taken before each write
-from the page, of the uncommitted files when a project is added or made writable, of what changed while the companion
-did not run, and of what the server's history leaves out (a batch of more than 400 paths, files above 2 MiB or not
-UTF-8). A file is read with `O_NOFOLLOW` through the system boundary, only when every folder on its way is the folder
+from the page and after it ("Saved"), of every change on disk its own watching sees (below), of the uncommitted files
+when a project is added or made writable, of what changed while the companion did not run, and — only with
+`[history] watch = "server"` — of what the server's history leaves out (a batch of more than 400 paths, files above
+2 MiB or not UTF-8). A file is read with `O_NOFOLLOW` through the system boundary, only when every folder on its way is the folder
 itself and the file opened is the one `lstat` saw. They never hold secrets, `.git`, ignored files, binary files or
-files above 5 MiB, nor what the person excluded (`devtab history exclude`; a copy before a write is always kept). The
-list of files looked at comes from the server's restricted status and its file events: the companion runs no git of
-its own for history. The work runs on a thread of its own, never on the thread that reads the server.
+files above 5 MiB (a binary or larger file gets a point without content), nor the names the server's history left out
+(`node_modules`, `target`, `*.pyc`, `.DS_Store`, … — `snapshots/exclude.rs`), nor what the person excluded (`devtab
+history exclude`; a copy before a write is always kept). A path a rule leaves out is decided before its file is
+opened: a secret is never read, not even into memory. The uncommitted files come from the server's restricted status:
+the companion runs no git of its own for history. The work runs on a thread of its own, never on the thread that reads
+the server.
+
+**The companion's own watching** (`crates/devtab-watch`, derived from the server's, and
+`crates/devtabd/src/snapshots/watch.rs`) watches the folder of every added project while the companion runs: the
+system's file events (FSEvents, inotify, `ReadDirectoryChangesW`), or a poll of the folder every 2 seconds when the
+system's watch is exhausted. *What it reads:* the names and `lstat` of the project's files, and a file's bytes only
+through `read_for_copy` (no symlink followed, every folder on the way checked, a regular file only — never a FIFO or a
+device); nothing outside the root, nothing under `.git`, nothing git ignores, no secret, no excluded or built-in name.
+To know what git ignores it reads the project's `.gitignore` files, the repository's `info/exclude` and the person's
+global excludes file of git (its path from the person's git configuration) — rule files, as the server reads them in
+the same process; `.ignore` files are not read. A symlink is never followed by the watch, the walk or a copy. A
+project on a network volume is neither watched nor polled. *What it writes:* `snapshots/<project id>/tree.json` (each
+file's path relative to the root, size, modification time and, once read, the SHA-256 of its content — as sensitive as
+`points.jsonl`) and `watch.json` (when its watching began and when the whole folder was last checked), 0600 in the
+project's 0700 folder; points in `points.jsonl` as any copy. Neither file is signed or encrypted: only the person
+writes the state folder, and a damaged index costs at most a point too many or one checked again. *What the page can
+do:* nothing — no method, no parameter turns the watching on or off or names a path to it; only the person chooses
+`[history] watch` (`devtab history watch`), the patterns and a purge, from the terminal. *What a hostile repository
+can do:* a huge tree is bounded by the index (200,000 files, then only known files are checked); a storm of events by
+the queue of the watcher (100,000 events) and the paths waiting (100,000), each of which, when full, ends in a check
+of the whole folder against the index instead of a silent loss; a file written without end by one point every
+2 seconds (without content: one every 10 minutes), an early retention of the project after 64 MiB more, and a reserve:
+automatic copies stop 256 MiB below the hard budget, so they never bring the page's writes to `disk-low`. No event
+is dropped silently: a full queue, a full set of paths and events the system said it lost end in a check of the whole
+project and a gap with the cause `lost-events` (`history.gap`). The debug log has counts and project ids only — never
+a path, a file's name, a pattern or a content, in the lines of the derived code too; the journal has one line for a
+change of `[history] watch` (its value), no path; `devtab history report --json` has ids and numbers. `devtab pause`
+stops the page's writes, not the watching. No network.
 
 **Budgets** (S16): the copies of all projects share the hard budget of 2 GiB, and less than 2 GiB free on the volume
 of the state or of the project stops them: an automatic copy is skipped (the problems list says so) and a write from
@@ -943,9 +976,10 @@ contents; never sent anywhere),
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in; the profile a page opened in after the companion started the browser there), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
-included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
-and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
-symlinks), `journal/` (actions: time, method,
+included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — its own watching's points, before and after each write, baseline, while
+away, top-up — never secrets, `known.json`: when the companion last watched a project, the gaps, the paths it saw as
+regular files or as symlinks, `tree.json`: each file's path, size, time and content hash as the companion last saw
+it, and `watch.json`: when its own watching began and last checked the whole folder), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code; for a push: the branch, the remote's name and
 how many commits — no paths, no addresses, no names, no contents), `logging.toml` (the debug log's setting, edited by the person; a mistake in it is named and never stops the

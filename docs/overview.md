@@ -14,8 +14,8 @@ and edit files in the ones you made writable.
 read-only ("view") or writable ("mine"); in a writable project the page can save, create and rename files, through
 the companion's write policy and with a copy of each file kept before it is written, put earlier versions back, and
 commit what you checked, roll files back and undo the last commit — with your own git, whose commit runs the
-repository's hooks as in your terminal. The companion keeps its own copies of what the server's local history misses
-(what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
+repository's hooks as in your terminal. The companion watches each project's files itself and keeps its own local
+history (every change it sees, what changed while it was stopped, what a restore overwrites). Nothing is run from a read-only project. From a
 writable project the page can push the current branch to its remote with your git and credentials — the first push to
 each remote only after you allowed it (`devtab push-allow`), check for new commits there and fast-forward to them,
 and switch, make, rename and delete local branches; pushing and that check are the only times the companion uses the
@@ -29,8 +29,9 @@ Five programs, all installed for one user:
   added with their classes, the folders you trust and the environment captured from your login shell, runs the
   pinned OpenIDEA server inside itself — always in its restricted mode, trusting nothing — and answers the browser
   through a small API of its own, never by passing commands or paths through. Before every write it keeps a copy of
-  the file; it also copies what the server's local history misses: uncommitted files when a project is added, what
-  changed while the companion was not running, files beyond the server's limits.
+  the file and one after it; it watches every added project's files itself and keeps each change it sees, the
+  uncommitted files when a project is added, what changed while the companion was not running — the server's local
+  history is shown only for what it kept before (`crates/devtab-watch`, `snapshots/`).
 - **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
   origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
   asks launchd to start it — it never starts it itself.

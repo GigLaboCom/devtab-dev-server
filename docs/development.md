@@ -9,6 +9,7 @@
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
 | `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), the terminal's sessions (`src/terminal/`: the PTY seam, the shell and its environment, the ring of output, coalescing, credits and limits, the shell's marks, the notifications), journal, its debug log (`src/logging.rs`) |
 | `crates/devtab-host` | the Native Messaging relay |
+| `crates/devtab-watch` | the companion's own watching of a project's folder: the system's file events or a poll, batches of paths with a rescan when events were lost or its queue was full (`src/watch.rs`), the rules of what git ignores (`src/rules.rs`) — both derived from OpenIDEA's `ide-vfs` at the pinned commit, with their changes named in each file's header (`README.md`, "Raising the pinned commit" below) — and the walk of a folder by the same rules (`src/scan.rs`); `devtabd` turns the batches into points (`src/snapshots/watch.rs`, `check.rs`, `tree.rs`) |
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`); `devtab run` (`src/program.rs`, its mirror `src/mirror.rs`, the person's terminal `src/tty/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
@@ -382,6 +383,12 @@ it happened within some time, and it moves a clock instead of waiting for time t
   closed and the end was sent;
 - a wait for something that must come polls for it with a guard only against a hang, `PATIENCE` (120 s: the
   tests' `common` modules, the probe's `port::PATIENCE`), never a shorter one;
+- the companion's own watching takes its batches and its clock as parameters: its tests feed batches by hand
+  (`HistorySource::watched`) and move the `ManualClock`; only the tests named for the real watcher wait for an event,
+  by polling with `PATIENCE`. A supervisor that runs the real server with the companion's own watching runs on the
+  system clock (`tests/history_watch.rs`, the contract test): the server's points carry the system's time, and the
+  feeds serve them only when older than the moment the watching began — a clock of the test's would put every real
+  point of the server after it;
 - what the server does in the background is waited for by its own word, not by the moment of asking: it indexes an
   opened project on a thread of its own and answers `find_files` from what it has indexed so far (an empty list at
   first), so the golden answers and the contract vectors ask only after its `indexState` event with
@@ -401,17 +408,41 @@ it happened within some time, and it moves a clock instead of waiting for time t
   the top-up beyond 400 paths and the server's other limits, secrets and patterns left out, the budget, purging
   (asked, confirmed, declined, `--yes`, a removed project; only the project's folders removed), exclude and include,
   each point's `content` against what `history.content` and `history.restore` answer (every source of points) and a
-  gone file with only `Deleted while away` and commits in `history.project.deleted`.
+  gone file with only `Deleted while away` and commits in `history.project.deleted`. The tests of the server's
+  history's way (the top-up, its points served whatever their time, no `Saved` of the companion) build their
+  supervisor with `[history] watch = "server"` (`Harness::mine_server`).
   Its module `pause`: one row per write method of `PAUSED_WRITES` (`paused`, nothing reaching the server, the disk or
   the copies), reads while paused, making a project read-only and removing it while paused, the page pausing but
   never resuming, `devtab status`/`doctor` and the journal, the pause kept across a restart of the supervisor.
   The history's background work runs when a test says so (`Supervisor::run_history_jobs`); `devtabd` runs it on a
   thread of its own.
+- `crates/devtab-watch` (`cargo test -p devtab-watch`) — the watching derived from the server's, with its tests
+  (those of the system the build is for: one only for Windows, one only for Linux) brought to the rule above: a wait
+  for an event polls with `PATIENCE`, "this event did not come" is checked behind a later one that did; the pure
+  `wait` that closes a batch, a rescan from a lost event, an error and a full queue (a fake watcher), `.ignore` not
+  read, the reason of a limit without a folder, and the walk by the rules of the watching.
+- `crates/devtabd/tests/history_own.rs` — the companion's own watching on a fake server and the manual clock,
+  batches fed by hand: a change, the same bytes again, a new file, a deletion (of a folder too), a folder that came in
+  one rename, a rename by the system (no link), what the rules leave out never opened, binary and large files without
+  text, a symlink in place of a file, a file that cannot be read now, two seconds between points of one file, groups
+  and their continuation, 12,000 paths in parts, no room and the reserve (the baseline's too), an early retention, the
+  page's writes (`Saved`, renames and deletes that give no `Deleted`, a pass that meets a write of the page), the
+  cut of the server's points at the moment the watching began, a log without paths, and one test with the real
+  watcher.
+- `crates/devtabd/tests/history_check.rs` — the check of a whole project against its index: the first walk, the
+  start with and without an index, a file read only when its size or time changed (or too close to tell), lost
+  events, too many waiting paths, a burst, the hourly check and a sleep, the last check's findings, the watching mark,
+  and the invariant on 200 random steps (every changed file's latest point holds its bytes).
+- `crates/devtabd/tests/history_watch.rs` — the real watcher and the pinned server, on the system clock: a change
+  outside, 700 files moved in at once (one group), a deletion and a restore from the last version, a save from the
+  page recorded once, changes made while stopped found by the index, a project the server did not open, the server's
+  points from before the switch still served, and `watch = "server"` as before.
 - `crates/devtabd/tests/history_report.rs` — the history's report on a fake server and the manual clock: a batch
   above 500 with the files left without a version, a batch the full queue dropped, a gap's cause after a stop, a run
   without one and a failed server, a project opened after its settings layer was refused, the answer of `devtab
   history report` for one project and for all, and a reset.
-- `crates/devtabd/tests/history.rs` — with the pinned server: probe К3 again with the companion stopped in between
+- `crates/devtabd/tests/history.rs` — with the pinned server and `[history] watch = "server"` (the way kept for one
+  release): probe К3 again with the companion stopped in between
   (nothing is lost), a CRLF file restored from an "External change", 700 new files at once all with a point, a purge
   that empties the project's history folders while the server opens the project again, each point's `content`
   against `history.content` and `history.restore` (a commit that deleted a file included).
