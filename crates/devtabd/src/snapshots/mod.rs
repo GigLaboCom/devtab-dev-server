@@ -28,6 +28,8 @@
 //! ones, so that how often the history had a hole is known from numbers (`devtab history report`).
 //! What the companion last saw of each file of a project, and when its own watching of the project began and last
 //! checked the whole folder, are kept beside the points (`tree.rs`: `tree.json`, `watch.json`).
+//! With `[history] watch = "own"` the companion watches each added project itself (`watch.rs`): every change of a file
+//! outside the page becomes a point, and the server's batches are not topped up.
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
@@ -45,6 +47,7 @@ pub mod retention;
 pub mod store;
 pub mod topup;
 pub mod tree;
+pub mod watch;
 pub mod worker;
 
 use crate::state::Supervisor;
@@ -154,6 +157,17 @@ pub trait HistorySource: Send + Sync {
         sup: &Supervisor,
         project: &str,
     ) -> devtab_companion_api::admin::ProjectWatching;
+    /// The companion's own watcher of the project handed over a batch (or a test feeds one): its paths are noted and
+    /// the project's token queued; nothing is read here.
+    fn watched(&self, sup: &Supervisor, project: &str, batch: &devtab_watch::Batch);
+    /// Works through what the project's own watching noted that is due now (a job of the history's thread).
+    fn take_watched(&self, sup: &Supervisor, project: &str);
+    /// Queues the work of the companion's own watching that is due now (the history's thread, about every second).
+    fn watch_due(&self, sup: &Supervisor);
+    /// Starts and stops the companion's own watchers to match `[history] watch` and the added projects.
+    fn sync_watching(&self, sup: &Supervisor);
+    /// The companion's own watching: its counts, its waiting paths, the paths the page is writing.
+    fn watch(&self) -> &watch::Watching;
 }
 
 /// Why the companion's own watching cannot watch a project's folder at `root`: it is not there (or no longer at this
@@ -180,6 +194,8 @@ pub fn unwatchable(root: &Path) -> Option<devtab_companion_api::admin::NotWatche
 pub struct CompanionSnapshots {
     pub known: known::KnownStore,
     pub tree: tree::Trees,
+    /// The companion's own watching of the projects (`[history] watch = "own"`).
+    pub watch: watch::Watching,
 }
 
 impl CompanionSnapshots {
@@ -187,8 +203,14 @@ impl CompanionSnapshots {
         Self {
             known: known::KnownStore::new(root.clone()),
             tree: tree::Trees::new(root),
+            watch: watch::Watching::default(),
         }
     }
+}
+
+/// Whether the companion watches the projects itself (`[history] watch = "own"`).
+pub fn own_watching(sup: &Supervisor) -> bool {
+    crate::state::lock(&sup.config).history.watch == devtab_companion_api::admin::HistoryWatch::Own
 }
 
 impl HistorySource for CompanionSnapshots {
@@ -212,6 +234,10 @@ impl HistorySource for CompanionSnapshots {
     }
 
     fn changed(&self, sup: &Supervisor, project: &str, batch: &Batch) {
+        // The companion's own watching records every change itself: nothing to top up.
+        if own_watching(sup) {
+            return;
+        }
         if let Some(at) = At::of(sup, project) {
             topup::run(sup, self, &at, batch);
         }
@@ -241,6 +267,12 @@ impl HistorySource for CompanionSnapshots {
         let result = sup.snapshots.remove_project(project);
         self.known.forget(project);
         self.tree.forget(project);
+        self.watch.forget(project);
+        // Still watched: its own watching begins again now.
+        if self.watch.running(project).is_some() {
+            let now = sup.clock.now_ms();
+            let _ = self.tree.set_watched(project, |w| w.since_ms = Some(now));
+        }
         result
     }
 
@@ -269,9 +301,67 @@ impl HistorySource for CompanionSnapshots {
                 reason: devtab_companion_api::admin::NotWatchedReason::FolderGone,
             },
             Some(Some(reason)) => ProjectWatching::NotWatched { reason },
-            // No watcher of the companion's own runs yet.
-            Some(None) => ProjectWatching::Starting,
+            Some(None) => {
+                // Not started yet (the setting just changed, or the start failed and is tried again each minute).
+                let Some(running) = self.watch.running(project) else {
+                    return ProjectWatching::Starting;
+                };
+                let since_ms = self
+                    .tree
+                    .watched(project)
+                    .ok()
+                    .flatten()
+                    .and_then(|w| w.since_ms)
+                    .unwrap_or_else(|| sup.clock.now_ms());
+                let (files, full) = self
+                    .tree
+                    .with(project, |t, _| (t.len() as u64, t.full()))
+                    .unwrap_or_default();
+                match running.polling {
+                    Some(reason) => ProjectWatching::Polling {
+                        since_ms,
+                        files,
+                        full,
+                        reason,
+                    },
+                    None => ProjectWatching::Events {
+                        since_ms,
+                        files,
+                        full,
+                    },
+                }
+            }
         }
+    }
+
+    fn watched(&self, sup: &Supervisor, project: &str, batch: &devtab_watch::Batch) {
+        let Some(root) = crate::state::lock(&sup.config)
+            .project(project)
+            .map(|p| p.root.clone())
+        else {
+            return;
+        };
+        if own_watching(sup) {
+            self.watch.note(sup, project, &root, batch);
+        }
+    }
+
+    fn take_watched(&self, sup: &Supervisor, project: &str) {
+        watch::take(sup, self, project);
+    }
+
+    fn watch_due(&self, sup: &Supervisor) {
+        if own_watching(sup) {
+            self.watch.queue_due(&sup.history_jobs, sup.clock.now_ms());
+        }
+    }
+
+    fn sync_watching(&self, sup: &Supervisor) {
+        self.watch.sync(sup, self);
+    }
+
+    fn watch(&self) -> &watch::Watching {
+        &self.watch
     }
 
     fn renamed(
@@ -435,11 +525,18 @@ pub fn read_for_copy(root: &Path, rel: &str, limits: &Limits) -> OnDisk {
     if bytes.iter().take(sniffed).any(|&b| b == 0) {
         return OnDisk::Left("binary");
     }
-    let mtime_ms = u64::try_from(meta.mtime())
+    OnDisk::File {
+        bytes,
+        mtime_ms: mtime_ms(&meta),
+    }
+}
+
+/// A file's modification time in ms (`lstat`).
+pub fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
+    u64::try_from(meta.mtime())
         .unwrap_or(0)
         .saturating_mul(1000)
-        .saturating_add(u64::try_from(meta.mtime_nsec() / 1_000_000).unwrap_or(0));
-    OnDisk::File { bytes, mtime_ms }
+        .saturating_add(u64::try_from(meta.mtime_nsec() / 1_000_000).unwrap_or(0))
 }
 
 /// What one automatic copy did.

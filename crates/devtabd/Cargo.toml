@@ -29,10 +29,7 @@ gix.workspace = true
 ide-workspace.workspace = true
 notify.workspace = true
 portable-pty.workspace = true
-
-[dev-dependencies]
-# The companion's own file watching: its excludes read as the copies' rules (`snapshots::exclude`); a dependency of
-# the supervisor itself once it watches.
+# The companion's own watching of the projects' files (`snapshots::watch`).
 devtab-watch.workspace = true
 
 # One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.

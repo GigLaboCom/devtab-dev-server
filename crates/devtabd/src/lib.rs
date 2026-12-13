@@ -215,6 +215,8 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
         }
     }));
     sup.start_history_worker();
+    // The companion's own watching starts with the companion, not with its server.
+    sup.history.sync_watching(&sup);
     sup.start_scratch_watch();
     tracing::info!("the server runs git {}", server_git.words());
     if let Some(problem) = server_git.problem {

@@ -1,0 +1,774 @@
+//! The companion's own watching of a project (`[history] watch = "own"`, `snapshots::watch`): batches are fed by hand
+//! through the seam (`HistorySource::watched`), as the watcher of the project would hand them over, and the history's
+//! work runs on the test's thread (`Supervisor::run_history_jobs`); time is the supervisor's manual clock. Only what
+//! happened is checked: the points, their groups, the index, the counts — never how fast.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::items_after_statements,
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines
+)] // test code
+
+mod common;
+
+use common::{Harness, PROJECT};
+use devtab_companion_api::admin::HistoryWatch;
+use devtabd::snapshots::store::{Before, Point};
+use devtabd::snapshots::watch::{
+    AUTOMATIC_RESERVE_BYTES, EARLY_RETENTION_BYTES, FILE_GAP_MS, GROUP_MAX_MS, NO_TEXT_GAP_MS,
+    PART_POINTS,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// A supervisor whose history is the companion's own watching.
+fn own(label: &str) -> Harness {
+    own_with(label, |_| {})
+}
+
+fn own_with(label: &str, change: impl FnOnce(&mut devtabd::config::Config)) -> Harness {
+    Harness::with_config(label, |c| {
+        c.history.watch = HistoryWatch::Own;
+        change(c);
+    })
+}
+
+/// A batch as the watcher hands it over: absolute paths under the root.
+#[derive(Default)]
+struct Feed {
+    created: Vec<String>,
+    modified: Vec<String>,
+    removed: Vec<String>,
+    continued: bool,
+}
+
+fn abs(h: &Harness, rels: &[String]) -> Vec<PathBuf> {
+    rels.iter().map(|r| h.root.join(r)).collect()
+}
+
+fn feed(h: &Harness, f: Feed) {
+    let batch = devtab_watch::Batch {
+        created: abs(h, &f.created),
+        modified: abs(h, &f.modified),
+        removed: abs(h, &f.removed),
+        rescan: false,
+        continued: f.continued,
+    };
+    h.sup.history.watched(&h.sup, PROJECT, &batch);
+}
+
+fn strings(rels: &[&str]) -> Vec<String> {
+    rels.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn modified(h: &Harness, rels: &[&str]) {
+    feed(
+        h,
+        Feed {
+            modified: strings(rels),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+}
+
+fn created(h: &Harness, rels: &[&str]) {
+    feed(
+        h,
+        Feed {
+            created: strings(rels),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+}
+
+fn removed(h: &Harness, rels: &[&str]) {
+    feed(
+        h,
+        Feed {
+            removed: strings(rels),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+}
+
+fn write(h: &Harness, rel: &str, text: &str) {
+    let path = h.root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn points(h: &Harness) -> Vec<Point> {
+    h.sup.snapshots.points(PROJECT)
+}
+
+fn of(h: &Harness, rel: &str) -> Vec<Point> {
+    points(h).into_iter().filter(|p| p.path == rel).collect()
+}
+
+fn sha(bytes: &[u8]) -> String {
+    devtabd::snapshots::blob::sha256_hex(bytes)
+}
+
+fn indexed(h: &Harness, rel: &str) -> Option<devtabd::snapshots::tree::Entry> {
+    // The index is the implementation's; tests read it through the store's own folder after it is written.
+    h.sup.history.keep_index(h.clock_now());
+    let file = h
+        .sup
+        .layout
+        .snapshots()
+        .join(PROJECT)
+        .join(devtabd::snapshots::tree::TREE_FILE);
+    let text = std::fs::read_to_string(file).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    serde_json::from_value(v["files"][rel].clone()).ok()
+}
+
+fn counts(h: &Harness) -> devtabd::snapshots::watch::WatchCounts {
+    h.sup.history.watch().counts(PROJECT, h.clock_now())
+}
+
+trait Now {
+    fn clock_now(&self) -> u64;
+    fn later(&self, ms: u64);
+}
+
+impl Now for Harness {
+    fn clock_now(&self) -> u64 {
+        devtabd::clock::Clock::now_ms(&*self.clock)
+    }
+
+    fn later(&self, ms: u64) {
+        self.clock.advance(ms);
+    }
+}
+
+#[cfg(unix)]
+fn mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn a_changed_file_gets_an_external_change_with_its_bytes() {
+    let h = own("own-changed");
+    write(&h, "w/a.txt", "one\n");
+    modified(&h, &["w/a.txt"]);
+    let p = of(&h, "w/a.txt");
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(
+        (
+            p[0].label.as_str(),
+            p[0].method.as_str(),
+            p[0].kind.as_str()
+        ),
+        ("External change", "watch", "file")
+    );
+    assert_eq!(p[0].sha256.as_deref(), Some(sha(b"one\n").as_str()));
+    assert_eq!(p[0].group, None);
+    assert_eq!(
+        h.sup
+            .snapshots
+            .content(PROJECT, p[0].sha256.as_deref().unwrap())
+            .unwrap(),
+        b"one\n"
+    );
+    let entry = indexed(&h, "w/a.txt").unwrap();
+    assert_eq!(entry.size, 4);
+    assert_eq!(entry.sha256.as_deref(), Some(sha(b"one\n").as_str()));
+    assert_eq!(counts(&h).kept, 1);
+}
+
+#[test]
+fn the_same_bytes_again_get_no_point() {
+    let h = own("own-same");
+    write(&h, "w/a.txt", "one\n");
+    modified(&h, &["w/a.txt"]);
+    h.later(FILE_GAP_MS);
+    // Written again with the same bytes (a touch, a save that changed nothing).
+    write(&h, "w/a.txt", "one\n");
+    modified(&h, &["w/a.txt"]);
+    assert_eq!(of(&h, "w/a.txt").len(), 1);
+    let c = counts(&h);
+    assert_eq!((c.kept, c.unchanged), (1, 1));
+}
+
+#[test]
+fn a_created_file_gets_an_external_change() {
+    let h = own("own-created");
+    write(&h, "w/new.txt", "fresh\n");
+    created(&h, &["w/new.txt"]);
+    let p = of(&h, "w/new.txt");
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].label, "External change");
+    assert_eq!(p[0].sha256.as_deref(), Some(sha(b"fresh\n").as_str()));
+}
+
+#[test]
+fn a_deleted_file_the_index_knew_gets_deleted_once() {
+    let h = own("own-deleted");
+    write(&h, "w/a.txt", "one\n");
+    created(&h, &["w/a.txt"]);
+    h.later(FILE_GAP_MS);
+    std::fs::remove_file(h.root.join("w/a.txt")).unwrap();
+    removed(&h, &["w/a.txt"]);
+    let p = of(&h, "w/a.txt");
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert_eq!(
+        (
+            p[1].label.as_str(),
+            p[1].kind.as_str(),
+            p[1].sha256.as_deref()
+        ),
+        ("Deleted", "none", None)
+    );
+    assert!(p[1].point.starts_with("c:none@"));
+    assert!(indexed(&h, "w/a.txt").is_none());
+    // Again: the index no longer knows it, nothing more.
+    h.later(FILE_GAP_MS);
+    removed(&h, &["w/a.txt"]);
+    assert_eq!(of(&h, "w/a.txt").len(), 2);
+}
+
+#[test]
+fn a_deleted_path_the_index_never_knew_gets_nothing() {
+    let h = own("own-never");
+    removed(&h, &["w/never.txt", "w/never/inside.txt"]);
+    assert!(points(&h).is_empty());
+    // A path named as removed that is there all the same is a change.
+    removed(&h, &["docs/readme.md"]);
+    assert_eq!(of(&h, "docs/readme.md")[0].label, "External change");
+}
+
+#[test]
+fn a_folder_gone_deletes_every_file_the_index_knew_under_it_in_one_group() {
+    let h = own("own-folder-gone");
+    write(&h, "w/dir/x.txt", "x\n");
+    write(&h, "w/dir/deep/y.txt", "y\n");
+    write(&h, "w/dirt.txt", "next to it\n");
+    created(&h, &["w/dir/x.txt", "w/dir/deep/y.txt", "w/dirt.txt"]);
+    std::fs::remove_dir_all(h.root.join("w/dir")).unwrap();
+    removed(&h, &["w/dir"]);
+    let deleted: Vec<Point> = points(&h)
+        .into_iter()
+        .filter(|p| p.label == "Deleted")
+        .collect();
+    let mut paths: Vec<&str> = deleted.iter().map(|p| p.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["w/dir/deep/y.txt", "w/dir/x.txt"]);
+    assert_eq!(deleted[0].group.as_deref(), Some("External change"));
+    assert_eq!(deleted[0].group, deleted[1].group);
+    assert_eq!(deleted[0].time_ms, deleted[1].time_ms);
+    assert!(indexed(&h, "w/dirt.txt").is_some());
+}
+
+#[test]
+fn a_folder_that_appears_is_walked_and_each_of_its_files_gets_a_point() {
+    let h = own("own-folder-new");
+    write(&h, "w/moved/a.txt", "a\n");
+    write(&h, "w/moved/sub/b.txt", "b\n");
+    write(&h, "w/moved/node_modules/m/index.js", "m\n");
+    write(&h, "w/moved/x.pyc", "compiled\n");
+    // Moved in with one rename: only the folder is named.
+    created(&h, &["w/moved"]);
+    let mut paths: Vec<String> = points(&h).into_iter().map(|p| p.path).collect();
+    paths.sort();
+    assert_eq!(paths, ["w/moved/a.txt", "w/moved/sub/b.txt"]);
+}
+
+#[test]
+fn a_rename_the_system_reported_is_deleted_and_changed_without_a_link() {
+    let h = own("own-rename");
+    write(&h, "w/old.txt", "same content\n");
+    created(&h, &["w/old.txt"]);
+    h.later(FILE_GAP_MS);
+    std::fs::rename(h.root.join("w/old.txt"), h.root.join("w/new.txt")).unwrap();
+    feed(
+        &h,
+        Feed {
+            created: strings(&["w/new.txt"]),
+            removed: strings(&["w/old.txt"]),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+    let old = of(&h, "w/old.txt");
+    let new = of(&h, "w/new.txt");
+    assert_eq!(old.last().unwrap().label, "Deleted");
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0].label, "External change");
+    // One content in the store for both paths.
+    assert_eq!(new[0].sha256, old[0].sha256);
+    let blobs = h.sup.layout.snapshots().join(PROJECT).join("blobs");
+    let stored = walk_files(&blobs);
+    assert_eq!(stored, 1, "one content");
+    assert!(h.sup.snapshots.renames(PROJECT).is_empty());
+}
+
+fn walk_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|e| {
+                if e.file_type().unwrap().is_dir() {
+                    walk_files(&e.path())
+                } else {
+                    1
+                }
+            })
+            .sum()
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn secrets_git_patterns_and_built_in_names_are_never_opened() {
+    let h = own_with("own-left-out", |c| {
+        c.history_exclude
+            .insert(PROJECT.into(), vec!["notes".into()]);
+    });
+    let rels = [
+        ".env",
+        "w/keys/server.key",
+        "notes/a.md",
+        "w/node_modules/m/index.js",
+        "w/x.pyc",
+    ];
+    for rel in rels {
+        write(&h, rel, "never to be read\n");
+        // If any were opened, the read would fail and the path wait for another try.
+        mode(&h.root.join(rel), 0o000);
+    }
+    write(&h, ".git/description", "inside git\n");
+    let mut all = strings(&rels);
+    all.push(".git/description".into());
+    feed(
+        &h,
+        Feed {
+            modified: all,
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+    assert!(points(&h).is_empty());
+    let c = counts(&h);
+    assert_eq!((c.left_out, c.failed, c.kept), (6, 0, 0), "{c:?}");
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 0);
+    for rel in rels {
+        mode(&h.root.join(rel), 0o600);
+    }
+}
+
+#[test]
+fn binary_and_large_files_get_a_point_without_text_at_most_every_ten_minutes() {
+    let h = own("own-no-text");
+    // The fixture's: binary, and 6 MiB of text above the read limit.
+    modified(&h, &["image.bin", "big.txt"]);
+    let p = points(&h);
+    assert_eq!(p.len(), 2, "{p:?}");
+    for point in &p {
+        assert_eq!(
+            (
+                point.label.as_str(),
+                point.kind.as_str(),
+                point.sha256.as_deref()
+            ),
+            ("External change", "file", None)
+        );
+        assert!(point.size.unwrap() > 0);
+    }
+    assert!(indexed(&h, "image.bin").unwrap().sha256.is_none());
+    // Changed again soon: counted, no point.
+    h.later(FILE_GAP_MS);
+    std::fs::write(h.root.join("image.bin"), b"BIN\0again\0and longer\n").unwrap();
+    modified(&h, &["image.bin"]);
+    assert_eq!(of(&h, "image.bin").len(), 1);
+    assert_eq!(counts(&h).no_text, 3);
+    // Ten minutes later: a point again.
+    h.later(NO_TEXT_GAP_MS);
+    std::fs::write(h.root.join("image.bin"), b"BIN\0once more\0\n").unwrap();
+    modified(&h, &["image.bin"]);
+    let p = of(&h, "image.bin");
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1].size, Some(15));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_where_a_file_was_is_deleted_and_a_file_that_cannot_be_read_is_tried_three_times() {
+    let h = own("own-link");
+    write(&h, "w/a.txt", "a\n");
+    write(&h, "w/b.txt", "b\n");
+    write(&h, "w/c.txt", "c\n");
+    created(&h, &["w/a.txt", "w/b.txt", "w/c.txt"]);
+    h.later(FILE_GAP_MS);
+    // A link where a file was.
+    std::fs::remove_file(h.root.join("w/a.txt")).unwrap();
+    std::os::unix::fs::symlink(h.root.join("w/b.txt"), h.root.join("w/a.txt")).unwrap();
+    modified(&h, &["w/a.txt"]);
+    assert_eq!(of(&h, "w/a.txt").last().unwrap().label, "Deleted");
+    assert!(h.sup.history.known(PROJECT).tainted.contains("w/a.txt"));
+    // A regular file that cannot be read now: not deleted, tried again.
+    let before = indexed(&h, "w/c.txt").unwrap();
+    std::fs::write(h.root.join("w/c.txt"), "c, changed\n").unwrap();
+    mode(&h.root.join("w/c.txt"), 0o000);
+    modified(&h, &["w/c.txt"]);
+    assert_eq!(of(&h, "w/c.txt").len(), 1);
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    h.later(FILE_GAP_MS);
+    h.sup.run_history_jobs();
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    assert_eq!(counts(&h).failed, 0);
+    h.later(FILE_GAP_MS);
+    h.sup.run_history_jobs();
+    // The third try failed: counted, no longer waiting, the index as it was.
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 0);
+    assert_eq!(counts(&h).failed, 1);
+    assert_eq!(of(&h, "w/c.txt").len(), 1);
+    assert_eq!(indexed(&h, "w/c.txt"), Some(before));
+    mode(&h.root.join("w/c.txt"), 0o600);
+}
+
+#[test]
+fn two_points_of_a_file_closer_than_two_seconds_wait_and_keep_the_latest() {
+    let h = own("own-two-seconds");
+    write(&h, "w/log.txt", "1\n");
+    modified(&h, &["w/log.txt"]);
+    write(&h, "w/log.txt", "2\n");
+    modified(&h, &["w/log.txt"]);
+    write(&h, "w/log.txt", "3\n");
+    modified(&h, &["w/log.txt"]);
+    // Within two seconds of its point: waiting.
+    assert_eq!(of(&h, "w/log.txt").len(), 1);
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    h.later(FILE_GAP_MS - 1);
+    h.sup.run_history_jobs();
+    assert_eq!(of(&h, "w/log.txt").len(), 1);
+    h.later(1);
+    h.sup.run_history_jobs();
+    let p = of(&h, "w/log.txt");
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1].sha256.as_deref(), Some(sha(b"3\n").as_str()));
+    assert_eq!(h.sup.history.watch().waiting(PROJECT), 0);
+}
+
+#[test]
+fn a_batch_of_two_points_is_one_group_and_of_one_none() {
+    let h = own("own-group");
+    write(&h, "w/one.txt", "1\n");
+    created(&h, &["w/one.txt"]);
+    assert_eq!(of(&h, "w/one.txt")[0].group, None);
+    write(&h, "w/a.txt", "a\n");
+    write(&h, "w/b.txt", "b\n");
+    created(&h, &["w/a.txt", "w/b.txt"]);
+    let (a, b) = (&of(&h, "w/a.txt")[0], &of(&h, "w/b.txt")[0]);
+    assert_eq!(a.group.as_deref(), Some("External change"));
+    assert_eq!(
+        (a.group.as_deref(), a.time_ms),
+        (b.group.as_deref(), b.time_ms)
+    );
+}
+
+#[test]
+fn continued_batches_join_the_group_until_one_is_not_or_a_minute_passed() {
+    let h = own("own-continued");
+    let step = |rels: &[&str], continued: bool| {
+        for r in rels {
+            write(&h, r, r);
+        }
+        feed(
+            &h,
+            Feed {
+                created: strings(rels),
+                continued,
+                ..Feed::default()
+            },
+        );
+        h.sup.run_history_jobs();
+        h.later(400);
+    };
+    let time = |rel: &str| {
+        let p = of(&h, rel);
+        (p[0].group.clone(), p[0].time_ms)
+    };
+    step(&["s/a.txt", "s/b.txt"], true);
+    step(&["s/c.txt"], true);
+    step(&["s/d.txt"], false);
+    step(&["s/e.txt", "s/f.txt"], false);
+    let g = time("s/a.txt");
+    assert_eq!(g.0.as_deref(), Some("External change"));
+    for rel in ["s/b.txt", "s/c.txt", "s/d.txt"] {
+        assert_eq!(time(rel), g, "{rel}");
+    }
+    let next = time("s/e.txt");
+    assert_ne!(next.1, g.1);
+    assert_eq!(time("s/f.txt"), next);
+    // A stream longer than a minute: a new group after it.
+    step(&["t/a.txt", "t/b.txt"], true);
+    let long = time("t/a.txt");
+    h.later(GROUP_MAX_MS);
+    step(&["t/c.txt"], true);
+    assert_ne!(time("t/c.txt"), long);
+}
+
+#[test]
+fn a_batch_of_12000_paths_is_recorded_whole_in_parts() {
+    let h = own("own-12000");
+    let n = 12_000usize;
+    let rels: Vec<String> = (0..n)
+        .map(|i| format!("many/d{:02}/f{i:05}.txt", i % 50))
+        .collect();
+    for r in &rels {
+        write(&h, r, r);
+    }
+    let writes = h.sup.snapshots.index_writes();
+    feed(
+        &h,
+        Feed {
+            created: rels.clone(),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+    let p = points(&h);
+    assert_eq!(p.len(), n);
+    let mut paths: Vec<&str> = p.iter().map(|p| p.path.as_str()).collect();
+    paths.sort_unstable();
+    let mut want: Vec<&str> = rels.iter().map(String::as_str).collect();
+    want.sort_unstable();
+    assert_eq!(paths, want);
+    // One group, one time.
+    assert!(
+        p.iter()
+            .all(|x| x.group.as_deref() == Some("External change") && x.time_ms == p[0].time_ms)
+    );
+    assert!(h.sup.snapshots.index_writes() - writes <= n.div_ceil(PART_POINTS) as u64);
+}
+
+/// Content filling the store, kept as a page's copy: bytes that do not compress.
+fn fill(h: &Harness, bytes: usize) {
+    let mut seed: u64 = 7;
+    let content: Vec<u8> = (0..bytes)
+        .map(|_| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 56) as u8
+        })
+        .collect();
+    h.sup
+        .snapshots
+        .record(
+            PROJECT,
+            "filler.txt",
+            "Before save",
+            "file.save",
+            &Before::Bytes(&content),
+            h.clock_now(),
+        )
+        .unwrap();
+}
+
+/// Drops the filler again.
+fn unfill(h: &Harness) {
+    h.sup
+        .snapshots
+        .retain(
+            PROJECT,
+            &|views| {
+                views
+                    .iter()
+                    .map(|v| v.label.as_deref() != Some("Before save"))
+                    .collect()
+            },
+            true,
+        )
+        .unwrap();
+}
+
+#[test]
+fn without_room_a_point_has_no_text_and_the_index_no_hash() {
+    let h = own_with("own-no-room", |c| {
+        c.limits.snapshot_budget_bytes = AUTOMATIC_RESERVE_BYTES + (1 << 20);
+    });
+    fill(&h, 2 << 20);
+    write(&h, "w/a.txt", "kept without text\n");
+    modified(&h, &["w/a.txt"]);
+    let p = of(&h, "w/a.txt");
+    assert_eq!(p.len(), 1);
+    assert_eq!((p[0].sha256.as_deref(), p[0].size), (None, Some(18)));
+    assert!(indexed(&h, "w/a.txt").unwrap().sha256.is_none());
+    let c = counts(&h);
+    assert_eq!((c.no_room, c.kept), (1, 1));
+    // Room again: the next change is kept whole.
+    unfill(&h);
+    h.later(FILE_GAP_MS);
+    write(&h, "w/a.txt", "kept whole\n");
+    modified(&h, &["w/a.txt"]);
+    let p = of(&h, "w/a.txt");
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[1].sha256.as_deref(), Some(sha(b"kept whole\n").as_str()));
+    assert!(indexed(&h, "w/a.txt").unwrap().sha256.is_some());
+}
+
+#[test]
+fn the_reserve_keeps_automatic_copies_out_but_not_the_page_s_writes() {
+    let h = own_with("own-reserve", |c| {
+        c.limits.snapshot_budget_bytes = AUTOMATIC_RESERVE_BYTES + (1 << 20);
+    });
+    fill(&h, 2 << 20);
+    let at = devtabd::snapshots::At::of(&h.sup, PROJECT).unwrap();
+    // Within the reserve: no automatic copy with text; the page may still write, and the problem says so.
+    assert!(!devtabd::snapshots::watch::automatic_room(&h.sup, &at));
+    assert!(
+        devtabd::snapshots::check_room(
+            &h.sup.snapshots,
+            &h.sup.layout.root,
+            &at.root,
+            &h.sup.limits
+        )
+        .is_ok()
+    );
+    assert!(
+        h.sup
+            .all_problems()
+            .iter()
+            .any(|p| p.starts_with("automatic copies of changed files are not kept"))
+    );
+    unfill(&h);
+    assert!(devtabd::snapshots::watch::automatic_room(&h.sup, &at));
+    assert!(
+        !h.sup
+            .all_problems()
+            .iter()
+            .any(|p| p.starts_with("automatic copies"))
+    );
+}
+
+#[test]
+fn a_project_grown_by_64_mib_is_retained_at_once() {
+    let h = own("own-early-retention");
+    let watching = h.sup.history.watch();
+    // The size of the contents is given: no 64 MiB are written.
+    watching.note_added(&h.sup.history_jobs, PROJECT, EARLY_RETENTION_BYTES - 1);
+    assert_eq!(watching.early_retentions(), 0);
+    watching.note_added(&h.sup.history_jobs, PROJECT, 1);
+    assert_eq!(watching.early_retentions(), 1);
+    h.sup.run_history_jobs();
+    assert!(h.sup.history_jobs.idle());
+    // Counted again from nothing.
+    watching.note_added(&h.sup.history_jobs, PROJECT, EARLY_RETENTION_BYTES - 1);
+    assert_eq!(watching.early_retentions(), 1);
+}
+
+#[test]
+fn a_path_the_page_is_writing_waits_until_it_is_done() {
+    let h = own("own-page-writes");
+    write(&h, "w/a.txt", "the page's\n");
+    {
+        let _writing = h.sup.history.watch().page_writes(PROJECT, "w/a.txt");
+        modified(&h, &["w/a.txt"]);
+        assert!(of(&h, "w/a.txt").is_empty());
+        assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    }
+    h.sup.run_history_jobs();
+    assert_eq!(of(&h, "w/a.txt").len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn known_notes_regular_files_and_links() {
+    let h = own("own-known");
+    write(&h, "w/a.txt", "a\n");
+    std::os::unix::fs::symlink(h.root.join("w/a.txt"), h.root.join("w/l.txt")).unwrap();
+    created(&h, &["w/a.txt", "w/l.txt"]);
+    let known = h.sup.history.known(PROJECT);
+    assert!(known.regular.contains_key("w/a.txt"));
+    assert!(!known.regular.contains_key("w/l.txt"));
+    assert!(known.tainted.contains("w/l.txt"));
+    assert!(of(&h, "w/l.txt").is_empty());
+}
+
+/// Every event of the debug log while `f` runs, as text.
+fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    struct Capture(Arc<Mutex<Vec<String>>>);
+    struct Text(String);
+    impl tracing::field::Visit for Text {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            use std::fmt::Write;
+            let _ = write!(self.0, "{}={value:?} ", field.name());
+        }
+    }
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut text = Text(String::new());
+            event.record(&mut text);
+            self.0.lock().unwrap().push(text.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let out = tracing::subscriber::with_default(Capture(lines.clone()), f);
+    let lines = lines.lock().unwrap().clone();
+    (out, lines)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_debug_log_of_a_batch_names_no_path() {
+    let h = own_with("own-log", |c| {
+        // No room for text: the warning's line too.
+        c.limits.snapshot_budget_bytes = AUTOMATIC_RESERVE_BYTES + (1 << 20);
+    });
+    let names = [
+        "w/zebra-name.txt",
+        "w/quokka/inner.txt",
+        "w/locked-name.txt",
+    ];
+    for n in names {
+        write(&h, n, n);
+    }
+    created(&h, &names);
+    fill(&h, 2 << 20);
+    h.later(FILE_GAP_MS);
+    for n in names {
+        write(&h, n, "changed\n");
+    }
+    mode(&h.root.join("w/locked-name.txt"), 0o000);
+    std::fs::remove_file(h.root.join("w/zebra-name.txt")).unwrap();
+    let ((), lines) = logged(|| {
+        feed(
+            &h,
+            Feed {
+                modified: strings(&names),
+                ..Feed::default()
+            },
+        );
+        h.sup.run_history_jobs();
+        for _ in 0..3 {
+            h.later(FILE_GAP_MS);
+            h.sup.run_history_jobs();
+        }
+    });
+    assert!(!lines.is_empty(), "the counts are logged");
+    let root = h.root.to_string_lossy().into_owned();
+    for line in &lines {
+        for word in ["zebra", "quokka", "locked-name", "inner", root.as_str()] {
+            assert!(!line.contains(word), "{line}");
+        }
+    }
+    mode(&h.root.join("w/locked-name.txt"), 0o600);
+}

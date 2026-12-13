@@ -130,6 +130,13 @@ pub struct DayCounts {
     /// Gaps by their cause ([`GapCause::key`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub gaps: BTreeMap<String, GapCounts>,
+    /// Checks of the whole project while the companion's own watching ran: the system said it lost events, or a check
+    /// found changes no event reported (gaps with the cause `lost-events`).
+    #[serde(default, skip_serializing_if = "GapCounts::is_empty")]
+    pub lost_events: GapCounts,
+    /// Changes the companion's own watching or its checks kept without their version: no room, or the write failed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub not_kept: u64,
 }
 
 impl DayCounts {
@@ -145,6 +152,8 @@ impl DayCounts {
         for (cause, g) in &other.gaps {
             self.gaps.entry(cause.clone()).or_default().add(g);
         }
+        self.lost_events.add(&other.lost_events);
+        self.not_kept += other.not_kept;
     }
 
     /// A gap that found changes, of a cause that is a hole.
@@ -243,6 +252,10 @@ pub struct GapCounts {
 }
 
 impl GapCounts {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
     pub fn add(&mut self, other: &Self) {
         self.count += other.count;
         self.with_changes += other.with_changes;
@@ -496,6 +509,31 @@ impl Report {
             not_kept: seen.not_kept,
             unchecked: seen.unchecked,
         });
+    }
+
+    /// A check of the whole project while the companion's own watching ran, with the cause `lost-events`.
+    pub fn lost_events(&self, project: &str, now_ms: u64, seen: GapSeen) {
+        if !counted(project) {
+            return;
+        }
+        Self::day(&mut self.lock(), project, now_ms)
+            .lost_events
+            .add(&GapCounts {
+                count: 1,
+                with_changes: u64::from(seen.paths > 0),
+                ms: seen.ms,
+                longest_ms: seen.ms,
+                paths: seen.paths,
+                not_kept: seen.not_kept,
+                unchecked: seen.unchecked,
+            });
+    }
+
+    /// Changes the companion's own watching kept without their version (no room, or the write failed).
+    pub fn not_kept(&self, project: &str, now_ms: u64, changes: u64) {
+        if changes > 0 && counted(project) {
+            Self::day(&mut self.lock(), project, now_ms).not_kept += changes;
+        }
     }
 
     /// The cause of a gap closed when a project opened for `why`: added again, opened late in this run after a

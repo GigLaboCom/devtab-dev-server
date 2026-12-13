@@ -1,5 +1,6 @@
-//! The queue of the history's work in the background: after a project opens (baseline, reconciliation) and after a
-//! batch of file events (top-up). One thread of its own takes the jobs in order (`Supervisor::start_history_worker`);
+//! The queue of the history's work in the background: after a project opens (baseline, reconciliation), after a
+//! batch of file events (top-up), and the companion's own watching (a project's paths to look at, its early
+//! retention). One thread of its own takes the jobs in order (`Supervisor::start_history_worker`);
 //! a supervisor without it — in tests — runs them when told (`Supervisor::run_history_jobs`). The thread that reads
 //! the server only queues.
 
@@ -18,12 +19,16 @@ pub enum Job {
     /// A project opened; when the companion last watched it before (taken when the job was queued).
     Opened(String, Opened, Option<u64>),
     Changed(String, Batch),
+    /// The project's own watching has paths due (one token per project at a time).
+    Watched(String),
+    /// The project's store grew through its automatic points: its retention now.
+    Retain(String),
 }
 
 impl Job {
     fn project(&self) -> &str {
         match self {
-            Job::Opened(p, ..) | Job::Changed(p, _) => p,
+            Job::Opened(p, ..) | Job::Changed(p, _) | Job::Watched(p) | Job::Retain(p) => p,
         }
     }
 }

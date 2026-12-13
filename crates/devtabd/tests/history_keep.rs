@@ -579,7 +579,15 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
         "{}",
         config_text()
     );
-    assert_eq!(shown.projects[0].watching, ProjectWatching::Starting);
+    // Its watcher started with the setting: watched since now, its files not walked yet.
+    assert_eq!(
+        shown.projects[0].watching,
+        ProjectWatching::Events {
+            since_ms: 1_000_000,
+            files: 0,
+            full: false
+        }
+    );
     assert_eq!(
         shown.projects[1].watching,
         ProjectWatching::NotWatched {

@@ -469,6 +469,10 @@ impl Supervisor {
                 .collect();
             (before, after, projects)
         };
+        if after != before {
+            // The watchers start or stop with the setting (`own`: the projects' own watching begins now).
+            self.history.sync_watching(self);
+        }
         let projects = projects
             .into_iter()
             .map(|(id, root)| HistoryWatchProject {

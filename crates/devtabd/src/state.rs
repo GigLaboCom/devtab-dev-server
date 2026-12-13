@@ -83,7 +83,7 @@ pub struct Supervisor {
     /// The counts of the history's report (`history-report.json`, `crate::snapshots::report`).
     pub history_report: Arc<crate::snapshots::report::Report>,
     /// The history's work in the background, and whether a thread of its own takes it.
-    pub history_jobs: crate::snapshots::worker::Jobs,
+    pub history_jobs: Arc<crate::snapshots::worker::Jobs>,
     history_worker: AtomicBool,
     /// Held by each job of the history and by a purge: a purge never runs in the middle of a job.
     pub history_turn: Mutex<()>,
@@ -305,7 +305,7 @@ impl Supervisor {
             history: Arc::new(crate::snapshots::CompanionSnapshots::new(
                 layout.snapshots(),
             )),
-            history_jobs: crate::snapshots::worker::Jobs::default(),
+            history_jobs: Arc::default(),
             history_worker: AtomicBool::new(false),
             history_turn: Mutex::new(()),
             server_open: Mutex::new(()),
@@ -805,7 +805,7 @@ impl Supervisor {
             crate::snapshots::worker::Job::Changed(project, b) => {
                 Some((project.clone(), (b.changed.len() + b.removed.len()) as u64))
             }
-            crate::snapshots::worker::Job::Opened(..) => None,
+            _ => None,
         };
         if !self.history_jobs.push(job) {
             tracing::warn!("the history's queue is full: a batch of file events was not looked at");
@@ -854,15 +854,32 @@ impl Supervisor {
             match job {
                 Job::Opened(project, why, seen) => self.history.opened(self, &project, why, seen),
                 Job::Changed(project, batch) => self.history.changed(self, &project, &batch),
+                Job::Watched(project) => self.history.take_watched(self, &project),
+                Job::Retain(project) => {
+                    let keep = crate::snapshots::retention::effective(
+                        &lock(&self.config).history,
+                        Some(&project),
+                    )
+                    .keep();
+                    self.history.retain(self, &project, keep);
+                }
             }
         }
         self.history_jobs.done();
     }
 
-    /// Runs every job of the history waiting now, on this thread (a supervisor without its worker: tests).
+    /// Runs every job of the history waiting now, and the work of the companion's own watching due now (by the
+    /// supervisor's clock), on this thread until none is left (a supervisor without its worker: tests).
     pub fn run_history_jobs(&self) {
-        for job in self.history_jobs.take_all() {
-            self.run_history_job(job);
+        loop {
+            self.history.watch_due(self);
+            let jobs = self.history_jobs.take_all();
+            if jobs.is_empty() {
+                return;
+            }
+            for job in jobs {
+                self.run_history_job(job);
+            }
         }
     }
 
@@ -880,6 +897,8 @@ impl Supervisor {
                     if sup.stopping.load(Ordering::SeqCst) {
                         return;
                     }
+                    // The work of the companion's own watching that came due (paths waiting out their pause).
+                    sup.history.watch_due(&sup);
                     if let Some(job) = sup.history_jobs.next(Duration::from_secs(1)) {
                         sup.run_history_job(job);
                     }
@@ -1000,10 +1019,20 @@ impl Supervisor {
     /// Every problem: the supervisor's and each project's.
     pub fn all_problems(&self) -> Vec<String> {
         let mut all = lock(&self.problems).clone();
-        if self.snapshots.used_bytes() >= self.limits.snapshot_budget_bytes {
+        let used = self.snapshots.used_bytes();
+        if used >= self.limits.snapshot_budget_bytes {
             all.push(
                 "the companion's copies of files reached their budget: the page's writes are refused and no new \
                  copies are kept. `devtab history purge` in a project's folder frees its share"
+                    .to_owned(),
+            );
+        } else if crate::snapshots::own_watching(self)
+            && used.saturating_add(crate::snapshots::watch::AUTOMATIC_RESERVE_BYTES)
+                >= self.limits.snapshot_budget_bytes
+        {
+            all.push(
+                "automatic copies of changed files are not kept: the companion's copies are within 256 MiB of their \
+                 budget. The page's writes still work. `devtab history purge` in a project's folder frees its share"
                     .to_owned(),
             );
         }
@@ -1220,6 +1249,8 @@ impl Supervisor {
     /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
     /// the person removed the keys.
     pub fn maintain(&self) {
+        // A project's folder that came back is watched again, one that went is not.
+        self.history.sync_watching(self);
         self.terminal_clocks();
         self.journal_ended_sessions();
         self.prune_open_files();

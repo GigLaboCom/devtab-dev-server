@@ -226,6 +226,10 @@ impl Supervisor {
                 );
             }
         }
+        if lists_changed {
+            // A project added is watched from now on, one removed no longer (`[history] watch = "own"`).
+            self.history.sync_watching(self);
+        }
         for (id, (class, via, location)) in &after {
             let was = before.get(id);
             if was.is_some_and(|(c, v, _)| c == class && v == via) {
