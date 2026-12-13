@@ -148,8 +148,22 @@ struct Project {
     /// When the last check of the whole folder ended (the next one is due [`CHECK_EVERY_MS`] later); `None` before
     /// the first.
     last_check_ms: Option<u64>,
+    /// What the last check of the whole folder found, for `devtab history status`.
+    last_check: Option<LastCheck>,
     /// What the project's watching found when it started.
     start: Option<StartFacts>,
+}
+
+/// What the last check of a project's whole folder in this run found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastCheck {
+    /// When it ended, on the supervisor's clock.
+    pub at_ms: u64,
+    /// Points it recorded: changes no event reported (or, at the start of the watching, changes made while the
+    /// companion did not watch); `None` for a first walk, which only filled the index.
+    pub found: Option<u64>,
+    /// It was the check at the start of the project's watching.
+    pub at_start: bool,
 }
 
 /// What a project's watching found when it started: whether there was an index, and when the companion last watched
@@ -507,12 +521,19 @@ impl Watching {
         }
     }
 
-    /// A check of the project's whole folder ended at `now_ms`: the next one without a cause is an hour later.
-    pub fn checked(&self, project: &str, now_ms: u64) {
+    /// A check of the project's whole folder ended (`last.at_ms`): the next one without a cause is an hour later.
+    pub fn checked(&self, project: &str, last: LastCheck) {
+        let mut projects = lock(&self.waits.projects);
+        let p = projects.entry(project.to_owned()).or_default();
+        p.last_check_ms = Some(last.at_ms);
+        p.last_check = Some(last);
+    }
+
+    /// What the last check of the project's whole folder in this run found; `None` before the first.
+    pub fn last_check(&self, project: &str) -> Option<LastCheck> {
         lock(&self.waits.projects)
-            .entry(project.to_owned())
-            .or_default()
-            .last_check_ms = Some(now_ms);
+            .get(project)
+            .and_then(|p| p.last_check)
     }
 
     /// What the project's watching found when it started; `None` when it did not start in this run.

@@ -283,6 +283,45 @@ fn a_check_for_lost_events_records_external_changes_and_a_gap_with_its_cause() {
 }
 
 #[test]
+fn the_last_check_says_what_it_found() {
+    use devtabd::snapshots::watch::LastCheck;
+    let h = own("chk-last");
+    assert_eq!(h.sup.history.watch().last_check(PROJECT), None);
+    first_walk(&h);
+    // A first walk only filled the index: nothing to say it found.
+    assert_eq!(
+        h.sup.history.watch().last_check(PROJECT),
+        Some(LastCheck {
+            at_ms: now(&h),
+            found: None,
+            at_start: true,
+        })
+    );
+    h.clock.advance(30_000);
+    write(&h, "docs/readme.md", "no event came\n");
+    feed(&h, &[], true);
+    h.sup.run_history_jobs();
+    assert_eq!(
+        h.sup.history.watch().last_check(PROJECT),
+        Some(LastCheck {
+            at_ms: now(&h),
+            found: Some(1),
+            at_start: false,
+        })
+    );
+    h.clock.advance(CHECK_EVERY_MS);
+    h.sup.run_history_jobs();
+    assert_eq!(
+        h.sup.history.watch().last_check(PROJECT),
+        Some(LastCheck {
+            at_ms: now(&h),
+            found: Some(0),
+            at_start: false,
+        })
+    );
+}
+
+#[test]
 fn too_many_waiting_paths_are_forgotten_for_a_check_that_finds_every_change() {
     let h = own("chk-pending");
     first_walk(&h);

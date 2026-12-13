@@ -180,7 +180,14 @@ pub fn run(
         w.checked_ms = Some(now);
         w.complete = !full && !sup.stopping.load(std::sync::atomic::Ordering::SeqCst);
     });
-    source.watch.checked(&at.id, now);
+    source.watch.checked(
+        &at.id,
+        super::watch::LastCheck {
+            at_ms: now,
+            found: (!first).then_some(done.recorded),
+            at_start: matches!(why, CheckWhy::Start(_)),
+        },
+    );
     let checked = Checked {
         first,
         paths: done.recorded,
