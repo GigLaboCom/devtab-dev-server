@@ -4,11 +4,12 @@
 //! longer used), how the server runs git (`[server] git`) and the line ends of new files (`[server] line_separator`),
 //! the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
-//! (`[secrets]`), the scratches' folder (`[scratches]`), the local history's term and size (`[history]`). Versioned. The open files themselves are kept apart, in
+//! (`[secrets]`), the scratches' folder (`[scratches]`), the local history's term and size and who records the
+//! changes made outside the page (`[history]`). Versioned. The open files themselves are kept apart, in
 //! `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
-    BrowserKind, ExtensionChannel, LineSeparator, LinkOutside, ServerGit, WhenClosed,
+    BrowserKind, ExtensionChannel, HistoryWatch, LineSeparator, LinkOutside, ServerGit, WhenClosed,
 };
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -75,7 +76,8 @@ pub struct Config {
 }
 
 /// `[history]`: the local history's term and size per project, for every project and per project
-/// (`devtab history keep`); absent values follow the next level, then the defaults (5 working days, 512 MiB).
+/// (`devtab history keep`); absent values follow the next level, then the defaults (5 working days, 512 MiB). And who
+/// records the changes made outside the page (`devtab history watch`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistorySection {
@@ -85,9 +87,18 @@ pub struct HistorySection {
     /// MiB kept per project in each store for every project without its own (64–2048).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mib: Option<u32>,
+    /// Who records the changes made outside the page (`devtab history watch`): the companion's own watching (`own`)
+    /// or the server's own history (`server`, the default for now). Not written while it is the default.
+    #[serde(default, skip_serializing_if = "is_default_watch")]
+    pub watch: HistoryWatch,
     /// A project's own values, by id; kept while the id is remembered.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, HistoryKeep>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_default_watch(watch: &HistoryWatch) -> bool {
+    *watch == HistoryWatch::default()
 }
 
 /// `[history.projects.<id>]`: a project's own term and size; absent values follow `[history]`.
@@ -108,7 +119,10 @@ impl HistoryKeep {
 
 impl HistorySection {
     pub fn is_default(&self) -> bool {
-        self.days.is_none() && self.max_mib.is_none() && self.projects.is_empty()
+        self.days.is_none()
+            && self.max_mib.is_none()
+            && is_default_watch(&self.watch)
+            && self.projects.is_empty()
     }
 
     /// Why the section is not used: a value out of its bounds, or a key that is not a project id.
@@ -1098,6 +1112,48 @@ mod tests {
             c.history.projects.keys().collect::<Vec<_>>(),
             ["p_abcdefgh23"]
         );
+    }
+
+    #[test]
+    fn who_records_outside_changes_is_written_only_when_it_is_not_the_default() {
+        assert_eq!(HistoryWatch::default(), HistoryWatch::Server);
+        let parsed = Config::parse("version = 1\n").unwrap();
+        assert_eq!(parsed.history.watch, HistoryWatch::Server);
+        // The default is not written, whether it was named or not.
+        let named = Config::parse("version = 1\n[history]\nwatch = \"server\"\n").unwrap();
+        assert!(named.history.is_default());
+        assert!(!toml::to_string_pretty(&named).unwrap().contains("history"));
+        // The other value is, beside the term, before a project's own table.
+        let mut c = Config::default();
+        c.history.watch = HistoryWatch::Own;
+        assert!(!c.history.is_default());
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[history]\nwatch = \"own\"\n"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        c.history.days = Some(7);
+        c.history.projects.insert(
+            "p_abcdefgh23".into(),
+            HistoryKeep {
+                days: Some(30),
+                max_mib: None,
+            },
+        );
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[history]\ndays = 7\nwatch = \"own\"\n")
+                && text.contains("[history.projects.p_abcdefgh23]\ndays = 30\n"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Any other word, or a project's own value, does not parse.
+        for bad in [
+            "version = 1\n[history]\nwatch = \"off\"\n",
+            "version = 1\n[history]\nwatch = true\n",
+            "version = 1\n[history.projects.p_abcdefgh23]\nwatch = \"own\"\n",
+        ] {
+            let e = Config::parse(bad).unwrap_err();
+            assert!(e.0.contains("does not parse"), "{bad}: {e}");
+        }
     }
 
     #[test]

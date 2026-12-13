@@ -25,6 +25,7 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history include`](#devtab-history-include)
   - [`devtab history keep`](#devtab-history-keep)
   - [`devtab history status`](#devtab-history-status)
+  - [`devtab history watch`](#devtab-history-watch)
   - [`devtab history label`](#devtab-history-label)
   - [`devtab history labels`](#devtab-history-labels)
   - [`devtab history relabel`](#devtab-history-relabel)
@@ -894,6 +895,7 @@ all copies together.
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history watch     show or choose who records the changes made outside the page
   devtab history label     put a label — a name for this moment — in a project's history
   devtab history labels    list a project's labels
   devtab history relabel   rename a label
@@ -901,12 +903,13 @@ all copies together.
   devtab history report    count how complete the history is: working sessions, gaps, large batches
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
-of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
-versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes
+the versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
 snapshots/<id>/marks.jsonl; `report --reset` clears history-report.json.
 
 To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
-removed; `unlabel` takes back a `label`; a purge cannot be undone.
+removed; `watch` with the other value takes back a `watch`; `unlabel` takes back a `label`; a purge
+cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -916,6 +919,8 @@ Commands:
   include  Take back a pattern excluded from a project's automatic copies
   keep     Set how long and how much local history the companion keeps, for a project or for all
   status   Show how long and how much local history is kept, and the room it takes
+  watch    Show or choose who records the changes made outside the page: the companion's own
+           watching, or the server's history as before
   label    Put a label — a name for this moment — in a project's local history
   labels   List the labels in a project's local history, newest first
   relabel  Rename a label in a project's local history
@@ -934,6 +939,7 @@ Examples:
   $ devtab history include --project ~/code/app 'logs/'
   $ devtab history keep --all --days 10
   $ devtab history status
+  $ devtab history watch
   $ devtab history label "before refactoring"
   $ devtab history report
 
@@ -1161,6 +1167,52 @@ Examples:
   $ devtab history status ~/code/app
 
 Exit codes: 0; 1 no such project; 4 the companion is not running.
+```
+
+### devtab history watch
+
+```text
+Changes made outside the page — by an editor, a script, `git checkout` — are recorded in the local
+history by one of two. own: the companion watches the files of every added project itself, from its
+start, whether or not its server has the project open. server: the companion's server records them
+in its own history, as before; this is the default for now, and once the companion's own watching is
+the default it is kept for one release. Without a value the command prints which one records, and
+how each added project is watched: since when and how many files are known, checked every 2 seconds
+instead of by the system's file events (with why), or not watched (with why).
+
+The copies kept before the page's writes, the term and the size do not change either way. After
+going back to the server's history, a change both recorded meanwhile shows twice in a file's
+history; nothing is lost.
+
+What changes on this machine: `[history] watch` in config.toml, written only when it is not the
+default.
+
+To undo: run it again with the other value.
+
+Usage: devtab history watch [own|server]
+
+Arguments:
+  [own|server]
+          own: the companion's own watching; server: the server's own history, as before (the
+          default for now) — kept for one release once the companion's own watching is the default.
+          Without it, print who records and how each project is watched
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Who records, and how each project is watched:
+  $ devtab history watch
+
+  The companion's own watching:
+  $ devtab history watch own
+
+  Back to the server's own history:
+  $ devtab history watch server
+
+Exit codes: 0 printed or set; 1 config.toml could not be written; 2 neither own nor server; 4 the
+companion is not running.
 ```
 
 ### devtab history label

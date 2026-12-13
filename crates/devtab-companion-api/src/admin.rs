@@ -130,6 +130,12 @@ pub enum AdminRequest {
     },
     /// Delete a mark of an added project's history, of either kind.
     HistoryUnlabel { project: String, mark: String },
+    /// Who records the changes made outside the page in the local history (`[history] watch`): show it with how each
+    /// added project is watched, or set it (`set`). Only `config.toml` changes.
+    HistoryWatch {
+        #[serde(default)]
+        set: Option<HistoryWatch>,
+    },
     /// The history report: working sessions, gaps by cause, large and dropped batches, and whether the condition for
     /// the companion's own watcher is met — of one project (by its root, absolute, or id — also a removed one) or of
     /// all. `reset` starts counting again for every project (it takes no `project`).
@@ -1221,6 +1227,90 @@ pub struct HistoryStatusDetail {
     pub copies_folder: String,
     pub server_folders: Vec<String>,
     pub layer_notes: Vec<HistoryLayerNote>,
+}
+
+/// Who records in the local history the changes made outside the page (`[history] watch`, `devtab history watch`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryWatch {
+    /// The companion's own watching of each added project's files.
+    Own,
+    /// The server's own history, as before the companion watched by itself; kept for one release once the companion's
+    /// own watching is the default. The default for now.
+    #[default]
+    Server,
+}
+
+impl HistoryWatch {
+    /// The value in `config.toml` and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HistoryWatch::Own => "own",
+            HistoryWatch::Server => "server",
+        }
+    }
+}
+
+/// `history-watch`: the setting, whether the request changed it, and how each added project is watched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchShown {
+    pub setting: HistoryWatch,
+    /// The setting when `config.toml` names none.
+    pub default: HistoryWatch,
+    pub changed: bool,
+    /// The added projects, in the order of `devtab list`.
+    pub projects: Vec<HistoryWatchProject>,
+}
+
+/// One added project of `history-watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchProject {
+    pub id: String,
+    pub display_path: String,
+    pub watching: ProjectWatching,
+}
+
+/// How a project's files are watched for its local history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectWatching {
+    /// The server's own history records its changes (`[history] watch = "server"`).
+    Server,
+    /// The companion's own watching of it has not started yet.
+    Starting,
+    /// Watched by the system's file events since `since_ms`, with `files` files known; `full`: more than the index
+    /// holds, so a check of the whole project looks only at the files it knows.
+    Events {
+        since_ms: u64,
+        files: u64,
+        full: bool,
+    },
+    /// Watched by a poll of the folder every 2 seconds instead of file events, since `since_ms`; `reason` says why (a
+    /// limit of the system, with the command that raises it; no path).
+    Polling {
+        since_ms: u64,
+        files: u64,
+        full: bool,
+        reason: String,
+    },
+    /// Not watched, and why.
+    NotWatched { reason: NotWatchedReason },
+}
+
+/// Why a project's files are not watched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotWatchedReason {
+    /// The project's folder is not there (or no longer at its canonical path).
+    FolderGone,
+    /// The project's folder is on a network volume: it is neither watched nor polled.
+    NetworkVolume,
 }
 
 /// `history-report`: how complete the local history is, counted on this machine (`devtabd`'s `snapshots::report`).

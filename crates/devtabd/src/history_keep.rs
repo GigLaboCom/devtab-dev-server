@@ -8,6 +8,9 @@
 //! pruned at once, and the open projects whose values got smaller are opened again in the server, which prunes its
 //! own history by the values it is given before the opening (`Supervisor::open_project_as`). A larger value removes
 //! nothing and opens nothing again. The journal has a line with numbers only.
+//!
+//! Who records the changes made outside the page (`devtab history watch`, `[history] watch`) is set here too: the
+//! companion's own watching or the server's own history; only the person sets it, and its journal line has the value.
 
 use crate::changes::{ChangeError, Ctx};
 use crate::config::{HistoryKeep, HistorySection};
@@ -20,7 +23,8 @@ use crate::snapshots::retention::{
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::{
     HistoryKeepFrom, HistoryKeepValues, HistoryKept, HistoryLayerNote, HistoryNotReopened,
-    HistoryStatusDetail, HistoryStatusLine, HistoryStatusShown,
+    HistoryStatusDetail, HistoryStatusLine, HistoryStatusShown, HistoryWatch, HistoryWatchProject,
+    HistoryWatchShown,
 };
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{ProjectRunState, ServerRunState};
@@ -440,6 +444,44 @@ impl Supervisor {
             not_reopened,
             server_running,
             layer_notes,
+        })
+    }
+
+    /// `devtab history watch [own|server]`: who records the changes made outside the page, and how each added project
+    /// is watched now; with `set`, writes `[history] watch` first (only `config.toml` changes).
+    pub fn history_watch(&self, set: Option<HistoryWatch>) -> Result<HistoryWatchShown> {
+        let (before, after, projects) = {
+            let mut config = lock(&self.config);
+            let before = config.history.watch;
+            let after = set.unwrap_or(before);
+            if after != before {
+                let mut next = config.clone();
+                next.history.watch = after;
+                next.save(&self.layout).map_err(|e| {
+                    ChangeError::Failed(format!("config.toml cannot be written: {e}"))
+                })?;
+                *config = next;
+            }
+            let projects: Vec<(String, PathBuf)> = config
+                .projects
+                .iter()
+                .map(|p| (p.id.clone(), p.root.clone()))
+                .collect();
+            (before, after, projects)
+        };
+        let projects = projects
+            .into_iter()
+            .map(|(id, root)| HistoryWatchProject {
+                display_path: self.display(&root),
+                watching: self.history.watch_state(self, &id),
+                id,
+            })
+            .collect();
+        Ok(HistoryWatchShown {
+            setting: after,
+            default: HistoryWatch::default(),
+            changed: after != before,
+            projects,
         })
     }
 

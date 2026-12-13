@@ -1379,6 +1379,68 @@ fn history_keep_and_status() {
 }
 
 #[test]
+fn history_watch_from_the_command_line() {
+    let h = Home::new("history-watch");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "watch"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add"], &project).status.success());
+    let config = || std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    // Neither own nor server: 2, nothing written.
+    let (exit, said) = code(&["history", "watch", "off"], &project);
+    assert_eq!(exit, Some(2), "{said}");
+    assert!(!config().contains("watch = "));
+    // The default for now.
+    let (exit, said) = code(&["history", "watch"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes made outside the page are recorded by the server's own history, as before (the default)."
+        ) && said.contains("~/app")
+            && said.contains("the server's own history\n")
+            && said.contains("`devtab history watch own` turns the companion's own watching on."),
+        "{said}"
+    );
+    // The companion's own, and back.
+    let (exit, said) = code(&["history", "watch", "own"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("recorded by the companion's own watching from now on")
+            && said.contains("not watched yet: its watching is starting")
+            && said.contains("To go back: devtab history watch server"),
+        "{said}"
+    );
+    assert!(
+        config().contains("[history]\nwatch = \"own\"\n"),
+        "{}",
+        config()
+    );
+    let (exit, said) = code(&["history", "watch", "own"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes made outside the page are recorded by the companion's own watching."
+        ),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "watch", "server"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes both recorded meanwhile show twice in the history; nothing is lost."
+        ) && said.contains("To go back: devtab history watch own"),
+        "{said}"
+    );
+    assert!(!config().contains("watch = "), "{}", config());
+}
+
+#[test]
 fn secret_names_from_the_command_line() {
     let h = Home::new("secrets");
     assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());

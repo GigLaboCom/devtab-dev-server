@@ -322,6 +322,12 @@ pub enum HistoryCommand {
     )]
     Status(HistoryStatusArgs),
     #[command(
+        about = h::HISTORY_WATCH_ABOUT,
+        long_about = h::HISTORY_WATCH_LONG,
+        after_long_help = h::HISTORY_WATCH_AFTER
+    )]
+    Watch(HistoryWatchArgs),
+    #[command(
         about = h::HISTORY_LABEL_ABOUT,
         long_about = h::HISTORY_LABEL_LONG,
         after_long_help = h::HISTORY_LABEL_AFTER
@@ -391,6 +397,23 @@ pub struct HistoryStatusArgs {
     /// One project: its folder or its id from `devtab list` (default: every project)
     #[arg(value_name = "PATH|ID")]
     pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum HistoryWatchMode {
+    /// The companion's own watching of each project's files
+    Own,
+    /// The server's own history, as before
+    Server,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryWatchArgs {
+    /// own: the companion's own watching; server: the server's own history, as before (the default for now) — kept
+    /// for one release once the companion's own watching is the default. Without it, print who records and how each
+    /// project is watched
+    #[arg(value_enum, value_name = "own|server", hide_possible_values = true)]
+    pub mode: Option<HistoryWatchMode>,
 }
 
 #[derive(Debug, Args)]

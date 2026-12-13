@@ -17,6 +17,7 @@ all copies together.
   devtab history include   take such a pattern back
   devtab history keep      set how long and how much is kept, for a project or for all
   devtab history status    show how long and how much is kept, and the room it takes
+  devtab history watch     show or choose who records the changes made outside the page
   devtab history label     put a label — a name for this moment — in a project's history
   devtab history labels    list a project's labels
   devtab history relabel   rename a label
@@ -24,12 +25,13 @@ all copies together.
   devtab history report    count how complete the history is: working sessions, gaps, large batches
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
-of it; `exclude`, `include` and `keep` write config.toml; a shorter term in `keep` removes the
-versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes
+the versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
 snapshots/<id>/marks.jsonl; `report --reset` clears history-report.json.
 
 To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
-removed; `unlabel` takes back a `label`; a purge cannot be undone.
+removed; `watch` with the other value takes back a `watch`; `unlabel` takes back a `label`; a purge
+cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -39,6 +41,8 @@ Commands:
   include  Take back a pattern excluded from a project's automatic copies
   keep     Set how long and how much local history the companion keeps, for a project or for all
   status   Show how long and how much local history is kept, and the room it takes
+  watch    Show or choose who records the changes made outside the page: the companion's own
+           watching, or the server's history as before
   label    Put a label — a name for this moment — in a project's local history
   labels   List the labels in a project's local history, newest first
   relabel  Rename a label in a project's local history
@@ -57,6 +61,7 @@ Examples:
   $ devtab history include --project ~/code/app 'logs/'
   $ devtab history keep --all --days 10
   $ devtab history status
+  $ devtab history watch
   $ devtab history label "before refactoring"
   $ devtab history report
 

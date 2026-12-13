@@ -1315,6 +1315,7 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
         }
         HistoryCommand::Keep(k) => history_keep(layout, k)?,
         HistoryCommand::Status(st) => history_status(layout, st.project.as_deref())?,
+        HistoryCommand::Watch(w) => history_watch(layout, w)?,
         HistoryCommand::Label(_)
         | HistoryCommand::Labels(_)
         | HistoryCommand::Relabel(_)
@@ -1322,6 +1323,134 @@ fn history(layout: &Layout, a: &HistoryArgs) -> Done {
         HistoryCommand::Report(r) => history_report(layout, r)?,
     }
     Ok(())
+}
+
+/// `devtab history watch [own|server]`.
+fn history_watch(layout: &Layout, w: &crate::cli::HistoryWatchArgs) -> Done {
+    use crate::cli::HistoryWatchMode;
+    use devtab_companion_api::admin::{HistoryWatch, HistoryWatchShown};
+    let set = w.mode.map(|m| match m {
+        HistoryWatchMode::Own => HistoryWatch::Own,
+        HistoryWatchMode::Server => HistoryWatch::Server,
+    });
+    let shown: HistoryWatchShown = parse(admin(layout, &AdminRequest::HistoryWatch { set })?)?;
+    for line in history_watch_lines(&shown) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+/// What `devtab history watch` prints: who records the changes made outside the page, each added project's watching,
+/// and how to go the other way.
+fn history_watch_lines(s: &devtab_companion_api::admin::HistoryWatchShown) -> Vec<String> {
+    use devtab_companion_api::admin::HistoryWatch;
+    let default = if s.setting == s.default {
+        " (the default)"
+    } else {
+        ""
+    };
+    let mut out = Vec::new();
+    match (s.setting, s.changed) {
+        (HistoryWatch::Server, true) => {
+            out.push(
+                "The server's own history records changes made outside the page again, as before this version. The \
+                 companion's own watching is stopped. Changes both recorded meanwhile show twice in the history; \
+                 nothing is lost."
+                    .to_owned(),
+            );
+            out.push("To go back: devtab history watch own".to_owned());
+            return out;
+        }
+        (HistoryWatch::Own, true) => out.push(
+            "Changes made outside the page are recorded by the companion's own watching from now on; the server's \
+             own history keeps the versions from before."
+                .to_owned(),
+        ),
+        (HistoryWatch::Own, false) => out.push(format!(
+            "Changes made outside the page are recorded by the companion's own watching{default}."
+        )),
+        (HistoryWatch::Server, false) => out.push(format!(
+            "Changes made outside the page are recorded by the server's own history, as before{default}."
+        )),
+    }
+    if s.projects.is_empty() {
+        out.push("  No projects. Add one: cd <project> && devtab add".to_owned());
+    }
+    let width = s
+        .projects
+        .iter()
+        .map(|p| p.display_path.chars().count())
+        .max()
+        .unwrap_or(0);
+    for p in &s.projects {
+        let pad = width - p.display_path.chars().count();
+        out.push(format!(
+            "  {}  {}{}  {}",
+            p.id,
+            p.display_path,
+            " ".repeat(pad),
+            watching_words(&p.watching)
+        ));
+    }
+    out.push(match (s.setting, s.changed) {
+        (HistoryWatch::Own, true) => "To go back: devtab history watch server".to_owned(),
+        (HistoryWatch::Own, false) => {
+            "`devtab history watch server` goes back to the server's own history; that way is kept for one release."
+                .to_owned()
+        }
+        (HistoryWatch::Server, _) => {
+            "`devtab history watch own` turns the companion's own watching on.".to_owned()
+        }
+    });
+    out
+}
+
+/// How a project is watched, in the words of `devtab history watch`.
+fn watching_words(w: &devtab_companion_api::admin::ProjectWatching) -> String {
+    use devtab_companion_api::admin::{NotWatchedReason, ProjectWatching};
+    let since = |ms: u64| {
+        devtab_log::record::at_ms(ms, devtab_log::config::Time::Utc)
+            .and_then(|t| t.get(..16).map(|t| t.replacen('T', " ", 1)))
+            .unwrap_or_else(|| "?".to_owned())
+    };
+    let full = |full: bool| {
+        if full {
+            "; more than 200,000 files: changes are recorded, a check of the whole project looks only at the files it \
+             knows"
+        } else {
+            ""
+        }
+    };
+    match w {
+        ProjectWatching::Server => "the server's own history".to_owned(),
+        ProjectWatching::Starting => "not watched yet: its watching is starting".to_owned(),
+        ProjectWatching::Events {
+            since_ms,
+            files,
+            full: f,
+        } => format!(
+            "watched since {} (UTC), {} files known{}",
+            since(*since_ms),
+            thousands(*files),
+            full(*f)
+        ),
+        ProjectWatching::Polling {
+            since_ms,
+            full: f,
+            reason,
+            ..
+        } => format!(
+            "watched since {} (UTC), checked every 2 seconds: {reason}{}",
+            since(*since_ms),
+            full(*f)
+        ),
+        ProjectWatching::NotWatched {
+            reason: NotWatchedReason::FolderGone,
+        } => "not watched: the folder is not there".to_owned(),
+        ProjectWatching::NotWatched {
+            reason: NotWatchedReason::NetworkVolume,
+        } => "not watched: the folder is on a network volume".to_owned(),
+    }
 }
 
 /// `devtab history report`: the counts of how complete the local history is, as text, or as one JSON object without
@@ -4525,5 +4654,144 @@ mod tests {
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(span(45_000), "45 s");
         assert_eq!(span(7_800_000), "2 h 10 m");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // the outputs, whole
+    fn history_watch_names_who_records_and_how_each_project_is_watched() {
+        use devtab_companion_api::admin::{
+            HistoryWatch, HistoryWatchProject, HistoryWatchShown, NotWatchedReason, ProjectWatching,
+        };
+        // 2026-12-13 09:02 (UTC).
+        let since_ms = 1_797_152_520_000;
+        let project = |id: &str, path: &str, watching: ProjectWatching| HistoryWatchProject {
+            id: id.to_owned(),
+            display_path: path.to_owned(),
+            watching,
+        };
+        let projects = vec![
+            project(
+                "p_abcdefgh23",
+                "~/code/app",
+                ProjectWatching::Events {
+                    since_ms,
+                    files: 12_480,
+                    full: false,
+                },
+            ),
+            project(
+                "p_k2m4n6p8q0",
+                "~/code/lib",
+                ProjectWatching::Polling {
+                    since_ms,
+                    files: 3,
+                    full: false,
+                    reason: "the inotify watch limit is used up".to_owned(),
+                },
+            ),
+            project(
+                "p_z9y8x7w6v5",
+                "~/work/mono",
+                ProjectWatching::NotWatched {
+                    reason: NotWatchedReason::FolderGone,
+                },
+            ),
+        ];
+        let own = HistoryWatchShown {
+            setting: HistoryWatch::Own,
+            default: HistoryWatch::Own,
+            changed: false,
+            projects: projects.clone(),
+        };
+        assert_eq!(
+            history_watch_lines(&own),
+            [
+                "Changes made outside the page are recorded by the companion's own watching (the default).",
+                "  p_abcdefgh23  ~/code/app   watched since 2026-12-13 09:02 (UTC), 12,480 files known",
+                "  p_k2m4n6p8q0  ~/code/lib   watched since 2026-12-13 09:02 (UTC), checked every 2 seconds: the \
+                 inotify watch limit is used up",
+                "  p_z9y8x7w6v5  ~/work/mono  not watched: the folder is not there",
+                "`devtab history watch server` goes back to the server's own history; that way is kept for one \
+                 release.",
+            ]
+        );
+        let back = HistoryWatchShown {
+            setting: HistoryWatch::Server,
+            default: HistoryWatch::Own,
+            changed: true,
+            projects: projects.clone(),
+        };
+        assert_eq!(
+            history_watch_lines(&back),
+            [
+                "The server's own history records changes made outside the page again, as before this version. The \
+                 companion's own watching is stopped. Changes both recorded meanwhile show twice in the history; \
+                 nothing is lost.",
+                "To go back: devtab history watch own",
+            ]
+        );
+        // The default of this version, and the variants of a project's line.
+        let server = HistoryWatchShown {
+            setting: HistoryWatch::Server,
+            default: HistoryWatch::Server,
+            changed: false,
+            projects: vec![
+                project("p_abcdefgh23", "~/code/app", ProjectWatching::Server),
+                project(
+                    "p_k2m4n6p8q0",
+                    "~/net/share",
+                    ProjectWatching::NotWatched {
+                        reason: NotWatchedReason::NetworkVolume,
+                    },
+                ),
+            ],
+        };
+        assert_eq!(
+            history_watch_lines(&server),
+            [
+                "Changes made outside the page are recorded by the server's own history, as before (the default).",
+                "  p_abcdefgh23  ~/code/app   the server's own history",
+                "  p_k2m4n6p8q0  ~/net/share  not watched: the folder is on a network volume",
+                "`devtab history watch own` turns the companion's own watching on.",
+            ]
+        );
+        let switched = HistoryWatchShown {
+            setting: HistoryWatch::Own,
+            default: HistoryWatch::Server,
+            changed: true,
+            projects: vec![
+                project("p_abcdefgh23", "~/code/app", ProjectWatching::Starting),
+                project(
+                    "p_k2m4n6p8q0",
+                    "~/big",
+                    ProjectWatching::Events {
+                        since_ms,
+                        files: 200_000,
+                        full: true,
+                    },
+                ),
+            ],
+        };
+        assert_eq!(
+            history_watch_lines(&switched),
+            [
+                "Changes made outside the page are recorded by the companion's own watching from now on; the server's \
+                 own history keeps the versions from before.",
+                "  p_abcdefgh23  ~/code/app  not watched yet: its watching is starting",
+                "  p_k2m4n6p8q0  ~/big       watched since 2026-12-13 09:02 (UTC), 200,000 files known; more than \
+                 200,000 files: changes are recorded, a check of the whole project looks only at the files it knows",
+                "To go back: devtab history watch server",
+            ]
+        );
+        let none = HistoryWatchShown {
+            setting: HistoryWatch::Server,
+            default: HistoryWatch::Server,
+            changed: false,
+            projects: Vec::new(),
+        };
+        assert_eq!(
+            history_watch_lines(&none)[1],
+            "  No projects. Add one: cd <project> && devtab add"
+        );
     }
 }

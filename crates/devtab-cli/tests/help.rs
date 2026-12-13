@@ -265,6 +265,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
             "history include",
             "history keep",
             "history status",
+            "history watch",
             "history label",
             "history labels",
             "history relabel",

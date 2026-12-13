@@ -147,6 +147,32 @@ pub trait HistorySource: Send + Sync {
     /// Writes what the companion last saw of each project's files where it changed, at `now_ms` (every minute, and
     /// when the companion stops).
     fn keep_index(&self, now_ms: u64);
+    /// How the project's files are watched for its history now (`devtab history watch`): by the server's own history
+    /// with `[history] watch = "server"`, otherwise by the companion's own watching, or not, and why.
+    fn watch_state(
+        &self,
+        sup: &Supervisor,
+        project: &str,
+    ) -> devtab_companion_api::admin::ProjectWatching;
+}
+
+/// Why the companion's own watching cannot watch a project's folder at `root`: it is not there (or no longer at this
+/// canonical path), or it is on a network volume, which is neither watched nor polled; `None` when it can.
+pub fn unwatchable(root: &Path) -> Option<devtab_companion_api::admin::NotWatchedReason> {
+    use devtab_companion_api::admin::NotWatchedReason;
+    let here = root.is_dir()
+        && devtab_companion_api::platform::canonicalize(root)
+            .ok()
+            .as_deref()
+            == Some(root);
+    if !here {
+        return Some(NotWatchedReason::FolderGone);
+    }
+    match crate::sys::is_local_volume(root) {
+        Ok(false) => Some(NotWatchedReason::NetworkVolume),
+        Ok(true) => None,
+        Err(_) => Some(NotWatchedReason::FolderGone),
+    }
 }
 
 /// The companion's snapshots: the store of `Supervisor::snapshots`, the known state of each project, and what the
@@ -220,6 +246,32 @@ impl HistorySource for CompanionSnapshots {
 
     fn keep_index(&self, now_ms: u64) {
         self.tree.save_all(now_ms);
+    }
+
+    fn watch_state(
+        &self,
+        sup: &Supervisor,
+        project: &str,
+    ) -> devtab_companion_api::admin::ProjectWatching {
+        use devtab_companion_api::admin::{HistoryWatch, ProjectWatching};
+        let (watch, root) = {
+            let config = crate::state::lock(&sup.config);
+            (
+                config.history.watch,
+                config.project(project).map(|p| p.root.clone()),
+            )
+        };
+        if watch == HistoryWatch::Server {
+            return ProjectWatching::Server;
+        }
+        match root.as_deref().map(unwatchable) {
+            None => ProjectWatching::NotWatched {
+                reason: devtab_companion_api::admin::NotWatchedReason::FolderGone,
+            },
+            Some(Some(reason)) => ProjectWatching::NotWatched { reason },
+            // No watcher of the companion's own runs yet.
+            Some(None) => ProjectWatching::Starting,
+        }
     }
 
     fn renamed(

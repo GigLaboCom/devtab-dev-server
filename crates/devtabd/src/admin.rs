@@ -251,6 +251,18 @@ pub fn handle(
             note = marked_note(&answer);
             ("history-unlabel", changed(answer))
         }
+        AdminRequest::HistoryWatch { set } => {
+            let answer = sup.history_watch(*set);
+            // The setting and whether it changed; never a project or a path.
+            if let Ok(shown) = &answer {
+                note = Some((
+                    None,
+                    None,
+                    json!({ "watch": shown.setting.as_str(), "changed": shown.changed }),
+                ));
+            }
+            ("history-watch", changed(answer))
+        }
         AdminRequest::HistoryReport { project, reset } => {
             let answer = sup.history_report_shown(project.as_deref(), *reset);
             // A reset is journaled with how many projects' counts went; the report itself is a read.

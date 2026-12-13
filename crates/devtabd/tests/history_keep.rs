@@ -531,3 +531,92 @@ fn companion_state_says_the_term_size_and_projects_with_their_own() {
     assert_eq!(h.admin_code(&removed), "ok");
     assert_eq!(state()["ownProjects"], 0);
 }
+
+#[test]
+fn history_watch_says_who_records_and_writes_only_its_key() {
+    use devtab_companion_api::admin::{
+        HistoryWatch, HistoryWatchShown, NotWatchedReason, ProjectWatching,
+    };
+    let h = Harness::new("hk-watch");
+    let gone = h.dir.path().join("gone");
+    lock(&h.sup.config).projects.push(ProjectEntry {
+        id: OTHER.into(),
+        root: gone.clone(),
+        class: ProjectClass::View,
+        via: Via::Terminal,
+        added_ms: 0,
+        env: devtabd::config::ProjectEnv::default(),
+    });
+    let watch = |set: Option<HistoryWatch>| -> HistoryWatchShown {
+        match h.admin_no_tty(AdminRequest::HistoryWatch { set }, None) {
+            AdminResponse::Ok { result } => serde_json::from_value(result).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let config_file = h.sup.layout.config();
+    let config_text = || std::fs::read_to_string(&config_file).unwrap_or_default();
+    // The default for now: the server's own history, for every project.
+    let shown = watch(None);
+    assert_eq!(
+        (shown.setting, shown.default, shown.changed),
+        (HistoryWatch::Server, HistoryWatch::Server, false)
+    );
+    let ids: Vec<&str> = shown.projects.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, [PROJECT, OTHER]);
+    assert!(
+        shown
+            .projects
+            .iter()
+            .all(|p| p.watching == ProjectWatching::Server)
+    );
+    assert!(!config_text().contains("watch = "));
+    // The companion's own: config.toml says so; a project whose folder is not there is not watched.
+    let shown = watch(Some(HistoryWatch::Own));
+    assert_eq!((shown.setting, shown.changed), (HistoryWatch::Own, true));
+    assert_eq!(lock(&h.sup.config).history.watch, HistoryWatch::Own);
+    assert!(
+        config_text().contains("[history]\nwatch = \"own\"\n"),
+        "{}",
+        config_text()
+    );
+    assert_eq!(shown.projects[0].watching, ProjectWatching::Starting);
+    assert_eq!(
+        shown.projects[1].watching,
+        ProjectWatching::NotWatched {
+            reason: NotWatchedReason::FolderGone
+        }
+    );
+    // The same again changes nothing.
+    let shown = watch(Some(HistoryWatch::Own));
+    assert_eq!((shown.setting, shown.changed), (HistoryWatch::Own, false));
+    // Back: the key leaves config.toml.
+    let shown = watch(Some(HistoryWatch::Server));
+    assert_eq!((shown.setting, shown.changed), (HistoryWatch::Server, true));
+    assert!(!config_text().contains("watch = "), "{}", config_text());
+    // The journal has the value and whether it changed, never a project or a path.
+    for (watch, changed) in [
+        ("server", false),
+        ("own", true),
+        ("own", false),
+        ("server", true),
+    ] {
+        assert!(
+            h.journal_has_detail(&json!({"watch": watch, "changed": changed})),
+            "{watch} {changed}: {:?}",
+            h.journal()
+        );
+    }
+    let root = h.root.to_string_lossy().into_owned();
+    let lines: Vec<String> = h
+        .journal()
+        .into_iter()
+        .filter(|l| l.contains("history-watch") || l.contains("history.watch"))
+        .collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert!(
+        lines.iter().all(|l| !l.contains(&root)
+            && !l.contains(&*gone.to_string_lossy())
+            && !l.contains(PROJECT)),
+        "{lines:?}"
+    );
+}
