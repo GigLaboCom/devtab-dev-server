@@ -649,6 +649,40 @@ fn the_reserve_keeps_automatic_copies_out_but_not_the_page_s_writes() {
 }
 
 #[test]
+fn within_the_reserve_the_baseline_keeps_no_copy_with_the_own_watching_as_the_server_s_history_does()
+ {
+    for (watch, kept) in [(HistoryWatch::Own, 0), (HistoryWatch::Server, 1)] {
+        let h = Harness::with_config("own-baseline-reserve", |c| {
+            c.history.watch = watch;
+            c.limits.snapshot_budget_bytes = AUTOMATIC_RESERVE_BYTES + (1 << 20);
+        });
+        let root = h.root.clone();
+        let server = h.server.clone();
+        h.server.set_answer(move |c| match c {
+            devtab_server_client::Command::VcsStatus => Ok(serde_json::json!([
+                {"path": root.join("src/new.txt"), "unstaged": "untracked"},
+            ])),
+            _ => server
+                .write_answer(c)
+                .unwrap_or_else(|| common::FakeServer::default_answer(c)),
+        });
+        fill(&h, 2 << 20);
+        // Added: the baseline is an automatic copy — kept within the reserve only by the server's history's way.
+        h.sup
+            .history
+            .opened(&h.sup, PROJECT, devtabd::snapshots::Opened::Added, None);
+        let copies = h
+            .sup
+            .snapshots
+            .points(PROJECT)
+            .into_iter()
+            .filter(|p| p.label == "Uncommitted when added")
+            .count();
+        assert_eq!(copies, kept, "{watch:?}");
+    }
+}
+
+#[test]
 fn a_project_grown_by_64_mib_is_retained_at_once() {
     let h = own("own-early-retention");
     let watching = h.sup.history.watch();
@@ -855,6 +889,7 @@ fn a_file_created_from_the_page_is_before_create_and_saved_even_when_empty() {
 #[test]
 fn with_the_server_s_history_a_save_from_the_page_keeps_no_saved_of_the_companion() {
     let h = Harness::mine_with("own-page-save-server", |c| {
+        c.history.watch = HistoryWatch::Server;
         c.limits.min_save_interval_ms = 0;
     });
     write(&h, "w/a.txt", "one\n");

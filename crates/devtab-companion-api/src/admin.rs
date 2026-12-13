@@ -1294,11 +1294,10 @@ pub struct HistoryStatusDetail {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HistoryWatch {
-    /// The companion's own watching of each added project's files.
-    Own,
-    /// The server's own history, as before the companion watched by itself; kept for one release once the companion's
-    /// own watching is the default. The default for now.
+    /// The companion's own watching of each added project's files (the default).
     #[default]
+    Own,
+    /// The server's own history, as before the companion watched by itself; kept for one release.
     Server,
 }
 

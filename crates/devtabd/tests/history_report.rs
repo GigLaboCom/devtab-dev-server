@@ -53,7 +53,7 @@ fn today(h: &Harness) -> DayCounts {
 
 #[test]
 fn a_batch_above_500_is_counted_with_the_paths_left_without_a_point() {
-    let h = Harness::mine("report-batches");
+    let h = Harness::mine_server("report-batches");
     let rels = files(&h, "many", 620);
     // Five of the paths the server does not take are gone before the top-up looks at them.
     for rel in &rels[600..605] {
@@ -107,7 +107,7 @@ fn a_batch_above_500_is_counted_with_the_paths_left_without_a_point() {
 
 #[test]
 fn a_full_queue_counts_the_dropped_batch() {
-    let h = Harness::mine("report-dropped");
+    let h = Harness::mine_server("report-dropped");
     for _ in 0..MAX_QUEUED {
         assert!(h.sup.history_jobs.push(Job::Changed(
             PROJECT.into(),
@@ -150,7 +150,7 @@ const HOURS_10: u64 = 10 * 3600 * 1000;
 #[test]
 fn a_stop_and_a_start_count_one_gap_by_its_cause() {
     use devtabd::snapshots::report::RunEnd;
-    let h = Harness::mine("report-causes");
+    let h = Harness::mine_server("report-causes");
     // Opened and watched: a baseline, then a file the companion saw.
     h.sup.open_all();
     h.sup.run_history_jobs();
@@ -205,7 +205,7 @@ fn a_stop_and_a_start_count_one_gap_by_its_cause() {
 
 #[test]
 fn a_project_opened_after_a_refusal_counts_its_gap_as_not_open() {
-    let h = Harness::mine("report-not-open");
+    let h = Harness::mine_server("report-not-open");
     h.sup.open_all();
     h.sup.run_history_jobs();
     seen_file(&h, "notes.txt", "0\n");
@@ -258,7 +258,7 @@ fn report(
 #[test]
 fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
     use devtab_companion_api::admin::HistoryVerdict;
-    let h = Harness::mine("report-answer");
+    let h = Harness::mine_server("report-answer");
     h.sup.history_run_started();
     seen_file(&h, "notes.txt", "0\n");
     let big = files(&h, "many", 501);
@@ -342,7 +342,7 @@ fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
 #[test]
 fn doctor_sums_the_report_up_in_one_line() {
     use devtab_companion_api::admin::{AdminRequest, AdminResponse, Check};
-    let h = Harness::mine("report-doctor");
+    let h = Harness::mine_server("report-doctor");
     let doctor = |h: &Harness| -> Check {
         let AdminResponse::Ok { result } = h.admin_no_tty(AdminRequest::Doctor, None) else {
             panic!("doctor answered no checks");

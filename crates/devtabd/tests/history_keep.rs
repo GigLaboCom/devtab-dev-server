@@ -537,7 +537,8 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
     use devtab_companion_api::admin::{
         HistoryWatch, HistoryWatchShown, NotWatchedReason, ProjectWatching,
     };
-    let h = Harness::new("hk-watch");
+    // The person chose the server's own history before.
+    let h = Harness::with_config("hk-watch", |c| c.history.watch = HistoryWatch::Server);
     let gone = h.dir.path().join("gone");
     lock(&h.sup.config).projects.push(ProjectEntry {
         id: OTHER.into(),
@@ -555,11 +556,11 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
     };
     let config_file = h.sup.layout.config();
     let config_text = || std::fs::read_to_string(&config_file).unwrap_or_default();
-    // The default for now: the server's own history, for every project.
+    // The server's own history, for every project; the default is the companion's own.
     let shown = watch(None);
     assert_eq!(
         (shown.setting, shown.default, shown.changed),
-        (HistoryWatch::Server, HistoryWatch::Server, false)
+        (HistoryWatch::Server, HistoryWatch::Own, false)
     );
     let ids: Vec<&str> = shown.projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, [PROJECT, OTHER]);
@@ -570,15 +571,12 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
             .all(|p| p.watching == ProjectWatching::Server)
     );
     assert!(!config_text().contains("watch = "));
-    // The companion's own: config.toml says so; a project whose folder is not there is not watched.
+    // The companion's own, the default: config.toml names no key; a project whose folder is not there is not
+    // watched.
     let shown = watch(Some(HistoryWatch::Own));
     assert_eq!((shown.setting, shown.changed), (HistoryWatch::Own, true));
     assert_eq!(lock(&h.sup.config).history.watch, HistoryWatch::Own);
-    assert!(
-        config_text().contains("[history]\nwatch = \"own\"\n"),
-        "{}",
-        config_text()
-    );
+    assert!(!config_text().contains("watch = "), "{}", config_text());
     // Its watcher started with the setting: watched since now, its files not walked yet.
     assert_eq!(
         shown.projects[0].watching,
@@ -597,10 +595,14 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
     // The same again changes nothing.
     let shown = watch(Some(HistoryWatch::Own));
     assert_eq!((shown.setting, shown.changed), (HistoryWatch::Own, false));
-    // Back: the key leaves config.toml.
+    // Back: config.toml names the key.
     let shown = watch(Some(HistoryWatch::Server));
     assert_eq!((shown.setting, shown.changed), (HistoryWatch::Server, true));
-    assert!(!config_text().contains("watch = "), "{}", config_text());
+    assert!(
+        config_text().contains("[history]\nwatch = \"server\"\n"),
+        "{}",
+        config_text()
+    );
     // The journal has the value and whether it changed, never a project or a path.
     for (watch, changed) in [
         ("server", false),

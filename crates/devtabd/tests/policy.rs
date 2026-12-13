@@ -2353,7 +2353,7 @@ mod writes {
 
     #[test]
     fn every_write_keeps_a_copy_of_what_was_there_first() {
-        let h = Harness::mine("w-copies");
+        let h = Harness::mine_server("w-copies");
         with_trash(&h);
         let old = std::fs::read(h.root.join("src/app.txt")).unwrap();
         let base = hash(&h, "src/app.txt");
@@ -2420,7 +2420,7 @@ mod writes {
 
     #[test]
     fn a_hundred_saves_with_new_sessions_keep_one_copy_and_one_journal_count() {
-        let h = Harness::mine("w-sessions");
+        let h = Harness::mine_server("w-sessions");
         for i in 0..100 {
             h.clock.advance(600);
             let base = hash(&h, "src/app.txt");
@@ -2450,7 +2450,7 @@ mod writes {
 
     #[test]
     fn a_stale_base_is_a_conflict_and_keeping_mine_keeps_theirs_in_a_copy() {
-        let h = Harness::mine("w-conflict");
+        let h = Harness::mine_server("w-conflict");
         let base = hash(&h, "src/app.txt");
         assert_eq!(code_of(&save(&h, "src/app.txt", &base, "mine 1\n")), "ok");
         std::fs::write(h.root.join("src/app.txt"), "theirs\n").unwrap();
@@ -3223,7 +3223,7 @@ mod history {
     #[test]
     fn a_gone_file_is_served_from_its_copies_and_from_the_server_only_as_long_as_it_was_seen_regular()
      {
-        let h = Harness::mine("h-gone");
+        let h = Harness::mine_server("h-gone");
         // The clock near the real time: what the companion sees, it sees now.
         let real = devtabd::clock::SystemClock.now_ms();
         h.clock.advance(real - 1_000_000);
@@ -3290,7 +3290,7 @@ mod history {
     /// `Deleted while away` and commits is in `history.project.deleted` and is restored from its commit.
     #[test]
     fn content_says_exactly_what_history_content_and_restore_answer_for_every_source() {
-        let h = Harness::mine("h-content");
+        let h = Harness::mine_server("h-content");
         let wall_ms = devtabd::clock::SystemClock.now_ms();
         h.clock.advance(wall_ms - 1_000_000 - 120_000);
         let root = h.root.clone();
@@ -3542,7 +3542,7 @@ mod history {
 
     #[test]
     fn the_top_up_copies_what_the_server_leaves_out_and_never_a_secret_or_an_excluded_path() {
-        let h = Harness::mine("h-topup");
+        let h = Harness::mine_server("h-topup");
         std::fs::create_dir_all(h.root.join("many")).unwrap();
         let mut rels: Vec<String> = (0..450).map(|i| format!("many/f{i:03}.txt")).collect();
         for r in &rels {
@@ -3614,7 +3614,7 @@ mod history {
 
     #[test]
     fn automatic_copies_leave_out_the_server_s_names_and_never_open_a_file_a_rule_leaves_out() {
-        let h = Harness::mine("h-left-out");
+        let h = Harness::mine_server("h-left-out");
         let real = devtabd::clock::SystemClock.now_ms();
         h.clock.advance(real - 1_000_000 - 120_000);
         // Files the server's status names, none of them UTF-8: the top-up copies each one it may.
@@ -3754,7 +3754,10 @@ mod history {
 
     #[test]
     fn automatic_copies_stop_at_the_budget_and_say_so() {
-        let h = Harness::mine_with("h-budget", |c| c.limits.snapshot_budget_bytes = 1);
+        let h = Harness::mine_with("h-budget", |c| {
+            c.history.watch = devtab_companion_api::admin::HistoryWatch::Server;
+            c.limits.snapshot_budget_bytes = 1;
+        });
         std::fs::write(h.root.join("big-enough.txt"), b"caf\xe9\n").unwrap();
         created(&h, &["big-enough.txt"]);
         h.sup.run_history_jobs();
@@ -5111,7 +5114,7 @@ mod history {
 
     #[test]
     fn without_being_asked_the_feeds_answer_as_before_and_a_file_names_only_where_it_came_from() {
-        let h = Harness::mine("h-rename-unasked");
+        let h = Harness::mine_server("h-rename-unasked");
         let (_, renamed) = renamed_on_the_page(&h);
         let ask = |path: &str, renames: Option<bool>| {
             let mut params = json!({"project": PROJECT, "path": path});
@@ -5167,7 +5170,7 @@ mod history {
 
     #[test]
     fn the_history_goes_on_after_a_rename_from_the_page() {
-        let h = Harness::mine("h-rename-follow");
+        let h = Harness::mine_server("h-rename-follow");
         let (saved, renamed) = renamed_on_the_page(&h);
         // A label between the save and the rename: the file's state at it is a point of the old path.
         let label_at = saved + 500;
@@ -5281,7 +5284,7 @@ mod history {
 
     #[test]
     fn a_folder_rename_lets_its_old_paths_be_served_and_never_a_link_inside() {
-        let h = Harness::mine("h-rename-folder");
+        let h = Harness::mine_server("h-rename-folder");
         common::symlink("app.txt", h.root.join("src/inner-link")).unwrap();
         let before = h.clock.now_ms() - 500;
         let root = h.root.clone();
@@ -5395,7 +5398,7 @@ mod history {
 
     #[test]
     fn a_point_from_before_the_rename_is_compared_with_the_file_now() {
-        let h = Harness::mine("h-rename-compare");
+        let h = Harness::mine_server("h-rename-compare");
         renamed_on_the_page(&h);
         let points = across(&h);
         // The server's point of the old path: read, and compared with the file as it is named now.
@@ -5433,7 +5436,7 @@ mod history {
 
     #[test]
     fn a_point_from_before_the_rename_is_restored_into_the_file_now() {
-        let h = Harness::mine("h-rename-restore");
+        let h = Harness::mine_server("h-rename-restore");
         renamed_on_the_page(&h);
         let points = across(&h);
         let original = h.result(
@@ -5537,7 +5540,7 @@ mod history {
 
     #[test]
     fn the_project_feed_names_where_a_file_went_and_does_not_list_it_as_deleted() {
-        let h = Harness::mine("h-rename-project");
+        let h = Harness::mine_server("h-rename-project");
         let (_, renamed) = renamed_on_the_page(&h);
         let page = h.result(
             "history.project",

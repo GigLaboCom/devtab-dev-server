@@ -409,9 +409,8 @@ pub enum HistoryWatchMode {
 
 #[derive(Debug, Args)]
 pub struct HistoryWatchArgs {
-    /// own: the companion's own watching; server: the server's own history, as before (the default for now) — kept
-    /// for one release once the companion's own watching is the default. Without it, print who records and how each
-    /// project is watched
+    /// own: the companion's own watching (the default); server: the server's own history, as before — kept for one
+    /// release. Without it, print who records and how each project is watched
     #[arg(value_enum, value_name = "own|server", hide_possible_values = true)]
     pub mode: Option<HistoryWatchMode>,
 }

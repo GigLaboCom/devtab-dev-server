@@ -4,7 +4,7 @@
 //! the status names is looked at, however many; the copies are kept in parts, each one write of the index.
 
 use super::store::{Before, NewPoint};
-use super::{At, CompanionSnapshots, Counts, OnDisk, blob, check_room, read_unless_left_out};
+use super::{At, CompanionSnapshots, Counts, OnDisk, blob, read_unless_left_out};
 use crate::state::Supervisor;
 use std::collections::HashMap;
 
@@ -80,7 +80,7 @@ fn keep(
         return;
     }
     let n = part.len() as u64;
-    if check_room(&sup.snapshots, &sup.layout.root, &at.root, &sup.limits).is_err() {
+    if !super::automatic_copy_room(sup, at) {
         counts.no_room += n;
         part.clear();
         return;

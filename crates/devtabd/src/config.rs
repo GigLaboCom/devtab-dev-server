@@ -87,8 +87,8 @@ pub struct HistorySection {
     /// MiB kept per project in each store for every project without its own (64–2048).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mib: Option<u32>,
-    /// Who records the changes made outside the page (`devtab history watch`): the companion's own watching (`own`)
-    /// or the server's own history (`server`, the default for now). Not written while it is the default.
+    /// Who records the changes made outside the page (`devtab history watch`): the companion's own watching (`own`,
+    /// the default) or the server's own history (`server`, kept for one release). Not written while it is the default.
     #[serde(default, skip_serializing_if = "is_default_watch")]
     pub watch: HistoryWatch,
     /// A project's own values, by id; kept while the id is remembered.
@@ -1116,19 +1116,19 @@ mod tests {
 
     #[test]
     fn who_records_outside_changes_is_written_only_when_it_is_not_the_default() {
-        assert_eq!(HistoryWatch::default(), HistoryWatch::Server);
+        assert_eq!(HistoryWatch::default(), HistoryWatch::Own);
         let parsed = Config::parse("version = 1\n").unwrap();
-        assert_eq!(parsed.history.watch, HistoryWatch::Server);
+        assert_eq!(parsed.history.watch, HistoryWatch::Own);
         // The default is not written, whether it was named or not.
-        let named = Config::parse("version = 1\n[history]\nwatch = \"server\"\n").unwrap();
+        let named = Config::parse("version = 1\n[history]\nwatch = \"own\"\n").unwrap();
         assert!(named.history.is_default());
         assert!(!toml::to_string_pretty(&named).unwrap().contains("history"));
         // The other value is, beside the term, before a project's own table.
         let mut c = Config::default();
-        c.history.watch = HistoryWatch::Own;
+        c.history.watch = HistoryWatch::Server;
         assert!(!c.history.is_default());
         let text = toml::to_string_pretty(&c).unwrap();
-        assert!(text.contains("[history]\nwatch = \"own\"\n"), "{text}");
+        assert!(text.contains("[history]\nwatch = \"server\"\n"), "{text}");
         assert_eq!(Config::parse(&text).unwrap(), c);
         c.history.days = Some(7);
         c.history.projects.insert(
@@ -1140,7 +1140,7 @@ mod tests {
         );
         let text = toml::to_string_pretty(&c).unwrap();
         assert!(
-            text.contains("[history]\ndays = 7\nwatch = \"own\"\n")
+            text.contains("[history]\ndays = 7\nwatch = \"server\"\n")
                 && text.contains("[history.projects.p_abcdefgh23]\ndays = 30\n"),
             "{text}"
         );

@@ -74,6 +74,12 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
             .map(|(k, v)| {
                 let v = match (k.as_str(), v) {
                     ("mtimeMs" | "lastFetchMs", Value::Number(_)) => json!(0),
+                    // A gap's stretch: times of the run.
+                    ("from" | "to", Value::Number(n))
+                        if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
+                    {
+                        json!(0)
+                    }
                     ("timeMs", Value::Number(n))
                         if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
                     {
@@ -509,6 +515,11 @@ fn contract_vectors_of_every_method() {
         }
         false
     });
+    // The companion's own watching (the default) starts now, as when an updated companion starts: the server's point
+    // above is older than the switch and stays served, the server's later points are not. The history's worker does
+    // not run here: what the watching notes waits, so that no vector depends on when the system reported a change.
+    sup.history.sync_watching(&sup);
+    assert!(sup.history.own_since(&sup, PROJECT).is_some());
 
     let (tx, out) = mpsc::sync_channel(4096);
     let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
@@ -978,7 +989,12 @@ fn contract_vectors_of_every_method() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["source"] == "companion")
+            .find(|p| {
+                p["source"] == "companion"
+                    && p["label"]
+                        .as_str()
+                        .is_some_and(|l| l.starts_with("Before "))
+            })
             .and_then(|p| p["point"].as_str().map(str::to_owned))
             .expect("a copy of crlf.txt kept before its save")
     };
@@ -1757,6 +1773,7 @@ fn contract_vectors_of_every_method() {
     drop(nav);
     std::fs::remove_file(root.join("src/complete.rs")).unwrap();
     std::fs::remove_file(root.join("src/repo.ts")).unwrap();
+    lost_events_gap(&run, &mut vectors, &relay, &hello);
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");
     let classes: Vec<(&str, Value)> = vec![
@@ -2141,8 +2158,64 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"event": normalise(event)}));
     }
+    sup.history.watch().stop_all();
     sup.server.stop();
     write_or_compare(&vectors, dir.path());
+}
+
+/// A gap of the history with its cause (`lost-events`), on a connection of its own so that the ids of the other
+/// vectors stay as they were: the system said it lost file events, so the companion checked the whole project against
+/// what it last saw (`CheckWhy::Lost`, as the history's worker runs it); the subscribed page is told `history.gap`,
+/// and the project's state and a file's history name the gap with its cause.
+fn lost_events_gap(
+    run: &Run,
+    vectors: &mut BTreeMap<String, Vec<Value>>,
+    relay: &Value,
+    hello: &Value,
+) {
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(13, tx, 900 * 1024, Some(false)));
+    handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+    handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+    let _welcome = out.recv().unwrap();
+    let mut lost = Run {
+        sup: run.sup.clone(),
+        conn,
+        out,
+        next: 1,
+        events: Vec::new(),
+    };
+    let (_, subscribed, _) = lost.call("events.subscribe", json!({"project": PROJECT}));
+    assert_eq!(subscribed["type"], "result", "{subscribed}");
+    run.sup
+        .history
+        .check(&run.sup, PROJECT, devtabd::snapshots::check::CheckWhy::Lost);
+    let gap = loop {
+        let frame: Value =
+            serde_json::from_slice(&lost.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
+        if frame["name"] == "history.gap" {
+            break frame;
+        }
+    };
+    assert_eq!(gap["data"]["cause"], "lost-events", "{gap}");
+    vectors
+        .entry("history.gap".into())
+        .or_default()
+        .push(json!({"event": normalise(gap)}));
+    for (method, params) in [
+        ("project.state", json!({"project": PROJECT})),
+        (
+            "history.file",
+            json!({"project": PROJECT, "path": "docs/readme.md"}),
+        ),
+    ] {
+        let (request, response, _) = lost.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
 }
 
 /// Writes the vectors of a run (`DEVTAB_UPDATE_VECTORS`) or compares them with the files, one file a method or event;

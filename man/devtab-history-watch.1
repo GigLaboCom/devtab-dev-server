@@ -6,7 +6,7 @@ devtab\-history\-watch \- Show or choose who records the changes made outside th
 .SH SYNOPSIS
 \fBdevtab history watch\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIown|server\fR] 
 .SH DESCRIPTION
-Changes made outside the page — by an editor, a script, `git checkout` — are recorded in the local history by one of two. own: the companion watches the files of every added project itself, from its start, whether or not its server has the project open. server: the companion\*(Aqs server records them in its own history, as before; this is the default for now, and once the companion\*(Aqs own watching is the default it is kept for one release. Without a value the command prints which one records, and how each added project is watched: since when and how many files are known, checked every 2 seconds instead of by the system\*(Aqs file events (with why), or not watched (with why).
+Changes made outside the page — by an editor, a script, `git checkout` — are recorded in the local history by one of two. own: the companion watches the files of every added project itself, from its start, whether or not its server has the project open; this is the default. server: the companion\*(Aqs server records them in its own history, as before; that way is kept for one release. Without a value the command prints which one records, and how each added project is watched: since when and how many files are known, checked every 2 seconds instead of by the system\*(Aqs file events (with why), or not watched (with why).
 .PP
 The copies kept before the page\*(Aqs writes, the term and the size do not change either way. After going back to the server\*(Aqs history, a change both recorded meanwhile shows twice in a file\*(Aqs history; nothing is lost.
 .PP
@@ -19,7 +19,7 @@ To undo: run it again with the other value.
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 [\fIown|server\fR]
-own: the companion\*(Aqs own watching; server: the server\*(Aqs own history, as before (the default for now) — kept for one release once the companion\*(Aqs own watching is the default. Without it, print who records and how each project is watched
+own: the companion\*(Aqs own watching (the default); server: the server\*(Aqs own history, as before — kept for one release. Without it, print who records and how each project is watched
 .SH EXTRA
 Examples:
   Who records, and how each project is watched:

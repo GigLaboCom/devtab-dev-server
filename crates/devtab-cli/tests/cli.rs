@@ -1062,10 +1062,13 @@ fn history_from_the_command_line() {
         "{}",
         text(&out)
     );
+    // The project is still watched: its own watching begins again (`watch.json`, its index), with no version kept.
     let left: Vec<_> = std::fs::read_dir(&snapshots)
         .unwrap()
         .flatten()
-        .map(|e| e.file_name())
+        .flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name == "points.jsonl" || name == "blobs")
         .collect();
     assert!(left.is_empty(), "{left:?}");
     // A removed project, by its folder: its id is forgotten afterwards.
@@ -1396,47 +1399,50 @@ fn history_watch_from_the_command_line() {
     let (exit, said) = code(&["history", "watch", "off"], &project);
     assert_eq!(exit, Some(2), "{said}");
     assert!(!config().contains("watch = "));
-    // The default for now.
+    // The default: the companion's own watching, started with the companion (its first walk may or may not have
+    // counted the files yet).
     let (exit, said) = code(&["history", "watch"], &project);
     assert_eq!(exit, Some(0), "{said}");
     assert!(
         said.contains(
-            "Changes made outside the page are recorded by the server's own history, as before (the default)."
-        ) && said.contains("~/app")
-            && said.contains("the server's own history\n")
-            && said.contains("`devtab history watch own` turns the companion's own watching on."),
-        "{said}"
-    );
-    // The companion's own, and back.
-    let (exit, said) = code(&["history", "watch", "own"], &project);
-    assert_eq!(exit, Some(0), "{said}");
-    assert!(
-        said.contains("recorded by the companion's own watching from now on")
-            // Its watcher started with the setting (its first walk may or may not have counted the files yet).
-            && said.contains("~/app  watched since ")
+            "Changes made outside the page are recorded by the companion's own watching (the default)."
+        ) && said.contains("~/app  watched since ")
             && said.contains(" files known\n")
-            && said.contains("To go back: devtab history watch server"),
+            && said.contains(
+                "`devtab history watch server` goes back to the server's own history; that way is kept for one \
+                 release."
+            ),
         "{said}"
     );
-    assert!(
-        config().contains("[history]\nwatch = \"own\"\n"),
-        "{}",
-        config()
-    );
-    let (exit, said) = code(&["history", "watch", "own"], &project);
-    assert_eq!(exit, Some(0), "{said}");
-    assert!(
-        said.contains(
-            "Changes made outside the page are recorded by the companion's own watching."
-        ),
-        "{said}"
-    );
+    // The server's own history, and back.
     let (exit, said) = code(&["history", "watch", "server"], &project);
     assert_eq!(exit, Some(0), "{said}");
     assert!(
         said.contains(
             "Changes both recorded meanwhile show twice in the history; nothing is lost."
         ) && said.contains("To go back: devtab history watch own"),
+        "{said}"
+    );
+    assert!(
+        config().contains("[history]\nwatch = \"server\"\n"),
+        "{}",
+        config()
+    );
+    let (exit, said) = code(&["history", "watch", "server"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes made outside the page are recorded by the server's own history, as before."
+        ) && said.contains("the server's own history\n")
+            && said.contains("`devtab history watch own` turns the companion's own watching on."),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "watch", "own"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("recorded by the companion's own watching from now on")
+            && said.contains("~/app  watched since ")
+            && said.contains("To go back: devtab history watch server"),
         "{said}"
     );
     assert!(!config().contains("watch = "), "{}", config());

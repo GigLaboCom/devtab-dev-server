@@ -681,6 +681,14 @@ impl Harness {
         Self::mine_with(label, |_| {})
     }
 
+    /// A writable project whose changes outside the page the server's own history records, as before the companion's
+    /// own watching (`[history] watch = "server"`, kept for one release): for the tests of that way.
+    pub fn mine_server(label: &str) -> Self {
+        Self::mine_with(label, |c| {
+            c.history.watch = devtab_companion_api::admin::HistoryWatch::Server;
+        })
+    }
+
     /// The same, with the configuration changed first.
     pub fn mine_with(label: &str, change: impl FnOnce(&mut Config)) -> Self {
         Self::with_config(label, |c| {

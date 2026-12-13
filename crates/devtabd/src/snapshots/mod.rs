@@ -619,9 +619,21 @@ pub enum Copied {
     Kept,
     /// The latest point of the path holds the same content already.
     Same,
-    /// Below the floor of free space or at the store's budget: skipped.
+    /// Below the floor of free space or at the store's budget (with the companion's own watching, within the reserve
+    /// below it): skipped.
     NoRoom,
     Failed,
+}
+
+/// Whether an automatic copy (the baseline, a reconciliation, a top-up) may be kept now: with the companion's own
+/// watching, below the store's budget less the reserve kept for the page's writes, as the watching's own copies
+/// (`watch::automatic_room`); with the server's history, below the budget, as before.
+pub fn automatic_copy_room(sup: &Supervisor, at: &At) -> bool {
+    if own_watching(sup) {
+        watch::automatic_room(sup, at)
+    } else {
+        check_room(&sup.snapshots, &sup.layout.root, &at.root, &sup.limits).is_ok()
+    }
 }
 
 /// Records one automatic copy, unless the latest own point of the path holds the same content; `last` is the latest
@@ -642,7 +654,7 @@ pub fn copy<S: std::hash::BuildHasher>(
     {
         return Copied::Same;
     }
-    if check_room(&sup.snapshots, &sup.layout.root, &at.root, &sup.limits).is_err() {
+    if !automatic_copy_room(sup, at) {
         return Copied::NoRoom;
     }
     match sup.snapshots.record(

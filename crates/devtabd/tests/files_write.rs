@@ -396,8 +396,11 @@ fn create_folders_rename_and_what_is_refused() {
     assert_eq!(
         labels,
         [
+            // With the companion's own watching (the default), a file the page created gets its point "Saved".
             "file.create Before create",
+            "file.create Saved",
             "file.create Before create",
+            "file.create Saved",
             "folder.create Before create",
             "file.rename Before rename",
         ]

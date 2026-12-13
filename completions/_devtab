@@ -244,7 +244,7 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'::mode -- own\: the companion'\''s own watching; server\: the server'\''s own history, as before (the default for now) — kept for one release once the companion'\''s own watching is the default. Without it, print who records and how each project is watched:((own\:"The companion'\''s own watching of each project'\''s files"
+'::mode -- own\: the companion'\''s own watching (the default); server\: the server'\''s own history, as before — kept for one release. Without it, print who records and how each project is watched:((own\:"The companion'\''s own watching of each project'\''s files"
 server\:"The server'\''s own history, as before"))' \
 && ret=0
 ;;

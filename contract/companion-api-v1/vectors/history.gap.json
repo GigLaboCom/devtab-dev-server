@@ -1,0 +1,15 @@
+[
+  {
+    "event": {
+      "data": {
+        "cause": "lost-events",
+        "from": 0,
+        "paths": 0,
+        "to": 0
+      },
+      "name": "history.gap",
+      "project": "p_abcdefgh23",
+      "type": "event"
+    }
+  }
+]

@@ -15,7 +15,7 @@
 mod common;
 
 use common::TempDir;
-use devtab_companion_api::admin::AdminRequest;
+use devtab_companion_api::admin::{AdminRequest, HistoryWatch};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
 use devtab_server_client::setup::ServerEnv;
@@ -67,6 +67,10 @@ impl Live {
             }),
         );
         let mut config = Config::default();
+        // The server's own history records the changes made outside the page, as before the companion's own watching
+        // (`[history] watch = "server"`, kept for one release): these are its tests; the companion's own watching
+        // has its own in `history_watch.rs`.
+        config.history.watch = HistoryWatch::Server;
         config.limits.writes_per_second = 1000;
         config.limits.min_save_interval_ms = 0;
         config.limits.disk_floor_bytes = 0;

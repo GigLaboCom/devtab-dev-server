@@ -1461,14 +1461,16 @@ Exit codes: 0.";
 pub const HISTORY_ABOUT: &str = "The local history of your projects: how long it is kept, delete a project's, choose what the companion's copies leave out, put labels";
 
 pub const HISTORY_LONG: &str = "\
-The Projects page shows every earlier version of a file it can find: the local history of the companion's server \
-(changes on disk and saves, while the companion runs), the companion's own copies (before each write from the page; \
-the files with uncommitted changes when a project is added or made writable; what changed while the companion was \
-not running, found when it starts again; what the server leaves out), and the commits. In a writable project the \
-page can put a version back; a copy of what was there is kept first.
+The Projects page shows every earlier version of a file it can find: the companion's own local history (each \
+change on disk it sees while it runs — by an editor, a script, `git checkout` —, each save from the page, a copy \
+before each write from the page, the files with uncommitted changes when a project is added or made writable, what \
+changed while the companion was not running, found when it starts again), the local history of the companion's \
+server from before the companion watched the project itself (`devtab history watch`), and the commits. In a \
+writable project the page can put a version back; a copy of what was there is kept first.
 
-The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and files above \
-5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ \
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …) and the names the server's \
+history left out (node_modules, target, .DS_Store, …); of a binary file or one above 5 MiB only the moment of a \
+change is kept; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ \
 (server-home/data/history/ and snapshots/), readable only by you, by default for five working days and at most \
 512 MiB per project in each store (`devtab history keep`), 2 GiB for all copies together.
 
@@ -1649,9 +1651,8 @@ pub const HISTORY_WATCH_ABOUT: &str = "Show or choose who records the changes ma
 pub const HISTORY_WATCH_LONG: &str = "\
 Changes made outside the page — by an editor, a script, `git checkout` — are recorded in the local history by one \
 of two. own: the companion watches the files of every added project itself, from its start, whether or not its \
-server has the project open. server: the companion's server records them in its own history, as before; this is \
-the default for now, and once the companion's own watching is the default it is kept for one release. Without a \
-value the command prints which one records, and how each added project is watched: since when and how many files \
+server has the project open; this is the default. server: the companion's server records them in its own history, \
+as before; that way is kept for one release. Without a value the command prints which one records, and how each added project is watched: since when and how many files \
 are known, checked every 2 seconds instead of by the system's file events (with why), or not watched (with why).
 
 The copies kept before the page's writes, the term and the size do not change either way. After going back to the \
