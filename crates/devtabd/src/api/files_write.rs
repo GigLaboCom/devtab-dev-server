@@ -791,6 +791,11 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 .map_err(|_| store_failed(call))?;
         }
     }
+    let watch = sup.history.watch();
+    let _writing = (
+        watch.page_writes(&project.id, &from.rel),
+        watch.page_writes(&project.id, &to.rel),
+    );
     call.invoke_mapping(
         &Command::FsRename {
             from: from.abs.clone(),
@@ -803,6 +808,14 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     }
     if from.rel != to.rel {
         keep_rename(call, project, &from, &to, scan.as_ref(), now);
+        told(
+            call,
+            project,
+            Wrote::Renamed {
+                from: &from.rel,
+                to: &to.rel,
+            },
+        );
     }
     sup.sessions.forget(&project.id, &from.rel);
     sup.encodings.forget_under(from.abs.as_path());
@@ -930,11 +943,13 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             )
             .map_err(|_| store_failed(call))?;
     }
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     policy.delete(Some(trash.as_ref()), target.abs.as_path())?;
     if std::fs::symlink_metadata(target.abs.as_path()).is_ok() {
         tracing::warn!("file.delete: the Trash answered, but the path is still there");
         return Err(internal());
     }
+    told(call, project, Wrote::Deleted { rel: &target.rel });
     sup.sessions.forget(&project.id, &target.rel);
     sup.encodings.forget_under(target.abs.as_path());
     let protected = target

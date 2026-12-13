@@ -863,6 +863,151 @@ fn with_the_server_s_history_a_save_from_the_page_keeps_no_saved_of_the_companio
     assert_eq!(labels(&of(&h, "w/a.txt")), [("Before save", "file.save")]);
 }
 
+/// The first look at the folder: the index is filled; a file older than the walk is not read (no hash).
+fn first_walk(h: &Harness) {
+    use devtabd::snapshots::check::CheckWhy;
+    use devtabd::snapshots::report::GapCause;
+    assert!(
+        h.sup
+            .history_jobs
+            .push(devtabd::snapshots::worker::Job::Check(
+                PROJECT.into(),
+                CheckWhy::Start(GapCause::Unknown)
+            ))
+    );
+    h.sup.run_history_jobs();
+}
+
+/// Writes a file with a modification time long before the harness's clock.
+fn write_old(h: &Harness, rel: &str, text: &str) {
+    write(h, rel, text);
+    std::fs::File::options()
+        .write(true)
+        .open(h.root.join(rel))
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100))
+        .unwrap();
+}
+
+/// A Trash that moves what it is given into a folder of the test.
+struct MoveTrash(PathBuf);
+
+impl devtabd::sys::Trash for MoveTrash {
+    fn trash(&self, path: &Path) -> Result<(), devtabd::sys::TrashError> {
+        std::fs::create_dir_all(&self.0).map_err(|_| devtabd::sys::TrashError::Unavailable)?;
+        let to = self.0.join(format!(
+            "{}-{}",
+            std::fs::read_dir(&self.0).map_or(0, Iterator::count),
+            path.file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::rename(path, to).map_err(|_| devtabd::sys::TrashError::Unavailable)
+    }
+}
+
+#[test]
+fn a_rename_from_the_page_is_neither_deleted_nor_changed_and_the_index_follows() {
+    let h = own_mine("own-page-rename");
+    // Known without its hash (older than the first walk), and known with it.
+    write_old(&h, "w/old.txt", "never read\n");
+    first_walk(&h);
+    assert_eq!(indexed(&h, "w/old.txt").unwrap().sha256, None);
+    write(&h, "w/read.txt", "read\n");
+    modified(&h, &["w/read.txt"]);
+    h.later(FILE_GAP_MS);
+    let before = points(&h).len();
+    for (from, to) in [("w/old.txt", "v/old.txt"), ("w/read.txt", "w/read2.txt")] {
+        h.result(
+            "file.rename",
+            serde_json::json!({"project": PROJECT, "from": from, "to": to}),
+        );
+        feed(
+            &h,
+            Feed {
+                removed: strings(&[from]),
+                created: strings(&[to]),
+                ..Feed::default()
+            },
+        );
+        h.sup.run_history_jobs();
+        assert_eq!(indexed(&h, from), None, "{from}");
+        assert!(indexed(&h, to).unwrap().sha256.is_some(), "{to}");
+    }
+    // Only the copies taken before each rename.
+    let p = &points(&h)[before..];
+    assert_eq!(
+        labels(p),
+        [
+            ("Before rename", "file.rename"),
+            ("Before rename", "file.rename")
+        ]
+    );
+    assert_eq!(counts(&h).kept, 1);
+}
+
+#[test]
+fn a_folder_renamed_from_the_page_moves_every_file_of_the_index_without_a_point() {
+    let h = own_mine("own-page-rename-folder");
+    write_old(&h, "w/d/a.txt", "a\n");
+    write_old(&h, "w/d/deep/b.txt", "b\n");
+    first_walk(&h);
+    let before = points(&h).len();
+    h.result(
+        "file.rename",
+        serde_json::json!({"project": PROJECT, "from": "w/d", "to": "w/e"}),
+    );
+    // As the system may report it: the folders, or each file.
+    feed(
+        &h,
+        Feed {
+            removed: strings(&["w/d", "w/d/a.txt", "w/d/deep/b.txt"]),
+            created: strings(&["w/e", "w/e/a.txt", "w/e/deep/b.txt"]),
+            ..Feed::default()
+        },
+    );
+    h.sup.run_history_jobs();
+    let p = &points(&h)[before..];
+    assert!(
+        p.iter().all(|p| p.label == "Before rename"),
+        "{:?}",
+        labels(p)
+    );
+    for rel in ["w/e/a.txt", "w/e/deep/b.txt"] {
+        assert!(indexed(&h, rel).unwrap().sha256.is_some(), "{rel}");
+    }
+    for rel in ["w/d/a.txt", "w/d/deep/b.txt"] {
+        assert_eq!(indexed(&h, rel), None, "{rel}");
+    }
+    assert_eq!(counts(&h).kept, 0);
+}
+
+#[test]
+fn a_file_or_folder_deleted_from_the_page_gets_no_deleted() {
+    let h = own_mine("own-page-delete");
+    h.sup.set_trash(Some(std::sync::Arc::new(MoveTrash(
+        h.dir.path().join("trash"),
+    ))));
+    write(&h, "w/a.txt", "a\n");
+    write(&h, "w/d/b.txt", "b\n");
+    created(&h, &["w/a.txt", "w/d/b.txt"]);
+    let before = points(&h).len();
+    for rel in ["w/a.txt", "w/d"] {
+        h.result(
+            "file.delete",
+            serde_json::json!({"project": PROJECT, "path": rel}),
+        );
+    }
+    h.later(FILE_GAP_MS);
+    removed(&h, &["w/a.txt", "w/d", "w/d/b.txt"]);
+    let p = &points(&h)[before..];
+    assert!(
+        p.iter().all(|p| p.label == "Before delete"),
+        "{:?}",
+        labels(p)
+    );
+    assert_eq!(indexed(&h, "w/a.txt"), None);
+    assert_eq!(indexed(&h, "w/d/b.txt"), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn known_notes_regular_files_and_links() {
