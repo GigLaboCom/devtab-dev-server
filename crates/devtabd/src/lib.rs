@@ -22,6 +22,7 @@ pub mod encodings;
 pub mod env;
 pub mod git;
 pub mod graph;
+pub mod history_keep;
 pub mod integration;
 pub mod journal;
 pub mod line_ends;
@@ -115,6 +116,7 @@ pub fn new_line_ends_on(
 fn in_process_server(
     layout: &Layout,
     line_separator: devtab_companion_api::admin::LineSeparator,
+    history: &config::HistorySection,
     clock: Arc<dyn Clock>,
 ) -> server::Starter {
     let ends = new_line_ends(line_separator);
@@ -123,7 +125,9 @@ fn in_process_server(
         ends.as_str().to_ascii_uppercase(),
         line_separator.as_str()
     );
-    server::in_process(layout.server_home(), ends, clock)
+    // Until the supervisor writes a project's own values before it opens the project: those of all projects.
+    let keep = snapshots::retention::effective(history, None).server();
+    server::in_process(layout.server_home(), ends, keep, clock)
 }
 
 /// Keeps the environment `devtabd` was started with (`env::inherited`) and replaces the process's own with the
@@ -138,6 +142,7 @@ pub fn adopt_server_environment(layout: &Layout, git: Option<&std::path::Path>) 
 /// Runs the supervisor until `devtab stop` (or a signal) ends the process; `devtabd` ends with
 /// [`EXIT_SERVER_FAILED`] when its server fails. `startup` is what `main` read before it set the server's
 /// environment.
+#[allow(clippy::too_many_lines)] // the start, step by step in its order
 pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> {
     sys::close_inherited_on_exec();
     sys::set_umask(0o077);
@@ -161,7 +166,7 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     let events_slot = slot.clone();
     let line_separator = config.server.line_separator;
     let manager = ServerManager::new(
-        in_process_server(layout, line_separator, clock.clone()),
+        in_process_server(layout, line_separator, &config.history, clock.clone()),
         Arc::new(move |window, event| {
             if let Some(sup) = events_slot.get().and_then(Weak::upgrade) {
                 api::events::on_server_event(&sup, window.as_deref(), &event);
@@ -202,7 +207,11 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     if let Some(problem) = config_problem {
         tracing::warn!("config.toml was not used; starting without projects");
         sup.add_problem(problem);
+        // Which projects are remembered is not known: the history's report forgets none of them.
+        sup.history_report.keep_every_project();
     }
+    // Before the projects open: their gaps' cause is how the last run ended.
+    sup.history_run_started();
     // The failures in a row, across processes: the pause before this process starts its server, and the record of
     // its failure before it ends.
     let restarts = Arc::new(restarts::Restarts::new(
@@ -212,6 +221,8 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     let started_ms = Arc::new(AtomicU64::new(clock.now_ms()));
     watch_server(&manager, &sup, &restarts, &started_ms);
     sup.start_history_worker();
+    // The companion's own watching starts with the companion, not with its server.
+    sup.history.sync_watching(&sup);
     sup.start_scratch_watch();
     sup.start_update_worker();
     tracing::info!("the server runs git {}", server_git.words());
@@ -286,8 +297,9 @@ fn start_logging(layout: &Layout, echo: bool) -> Option<Arc<logging::Logging>> {
     logging
 }
 
-/// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project,
-/// the server's input closed and waited for, the sockets removed, the process ended.
+/// A clean stop: the terminal's sessions ended, the history notes when the companion stopped watching each project
+/// (and its report that this run ended with a stop), the server's input closed and waited for, the sockets removed,
+/// the process ended.
 pub fn shutdown(sup: &Supervisor) -> ! {
     leave(sup, 0)
 }
@@ -299,6 +311,7 @@ pub fn leave(sup: &Supervisor, code: u8) -> ! {
     tracing::info!("stopping");
     sup.terminals.stop_all();
     sup.history_watching();
+    sup.history_run_ended(snapshots::report::RunEnd::Stop);
     sup.server.stop();
     sockets::remove(&sup.layout);
     std::process::exit(i32::from(code));
@@ -321,6 +334,7 @@ pub fn fail(sup: &Supervisor, failure: Failure) -> ! {
         .record("companion", "stop", None, failure.code(), 0);
     sup.terminals.stop_all();
     sup.history_watching();
+    sup.history_run_ended(snapshots::report::RunEnd::ServerFailed);
     sockets::remove(&sup.layout);
     std::process::exit(i32::from(EXIT_SERVER_FAILED));
 }

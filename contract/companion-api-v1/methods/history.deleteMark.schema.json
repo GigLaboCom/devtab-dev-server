@@ -1,0 +1,32 @@
+{
+  "method": "history.deleteMark",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`history.deleteMark` parameters.",
+    "properties": {
+      "mark": {
+        "description": "The mark's id (`m_` and 10 base32 characters), of either kind.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "mark"
+    ],
+    "title": "HistoryMarkParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Deletes a mark of the project's history, of either kind; no version of a file goes with it."
+}

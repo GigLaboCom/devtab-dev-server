@@ -1,0 +1,37 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-label 1  "devtab-history-label " 
+.SH NAME
+devtab\-history\-label \- Put a label — a name for this moment — in a project\*(Aqs local history
+.SH SYNOPSIS
+\fBdevtab history label\fR [\fB\-\-project\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fINAME\fR> 
+.SH DESCRIPTION
+Puts a label with the time of now in the history of a project: "before refactoring", "tests pass". A label copies nothing and changes nothing in the project; it names a moment. The Projects page shows it among the versions of the project and, in a file\*(Aqs history, with the file as it was at that moment (once the file has a version from before it); "Changes since" there shows what changed after it. It works in any added project, read\-only ones too, and while writing is paused (`devtab pause`).
+.PP
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or an invisible or bidirectional character; two labels may have the same name. A project keeps at most 1000 labels. A label lives as long as the versions around it: it goes with the versions of its day, and `devtab history purge` deletes it.
+.PP
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+.PP
+To undo: `devtab history unlabel` with the id the command prints.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-\-json\fR
+Print the companion\*(Aqs answer as one line of JSON
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fINAME\fR>
+The label\*(Aqs name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+.SH EXTRA
+Examples:
+  Label this moment of the project you are in:
+  $ cd ~/code/app && devtab history label "before refactoring"
+
+  By the project\*(Aqs id, printing the label as JSON:
+  $ devtab history label \-\-project p_abcdefgh23 \-\-json "tests pass"
+
+Exit codes: 0 done; 1 no such project; 3 refused: the name breaks the rule, or the project keeps 1000 labels already; 4 the companion is not running.

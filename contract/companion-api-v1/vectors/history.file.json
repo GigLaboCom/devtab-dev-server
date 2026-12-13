@@ -64,6 +64,107 @@
   },
   {
     "request": {
+      "id": 11,
+      "method": "history.file",
+      "params": {
+        "marks": true,
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 11,
+      "result": {
+        "gaps": [],
+        "marks": [
+          {
+            "at": {
+              "point": "s:<ID>@0:646f63732f726561646d652e6d64",
+              "state": "version"
+            },
+            "mark": {
+              "id": "m_<ID>",
+              "kind": "user",
+              "name": "before refactoring",
+              "timeMs": 0
+            }
+          }
+        ],
+        "points": [
+          {
+            "content": true,
+            "label": "External change",
+            "point": "s:<ID>@0:646f63732f726561646d652e6d64",
+            "size": 26,
+            "source": "server",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "label": "Second commit",
+            "point": "g:a5c8a8f38f555426b8634a56dac2a7423e9f3902@1767312000000:646f63732f726561646d652e6d64",
+            "size": 0,
+            "source": "commit",
+            "timeMs": 1767312000000
+          },
+          {
+            "content": true,
+            "label": "First commit",
+            "point": "g:0c7a861fca255928ca618426f5393578e9d2d984@1767225600000:646f63732f726561646d652e6d64",
+            "size": 0,
+            "source": "commit",
+            "timeMs": 1767225600000
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 12,
+      "method": "history.file",
+      "params": {
+        "marks": true,
+        "path": "src/app.txt",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 12,
+      "result": {
+        "gaps": [],
+        "marks": [
+          {
+            "at": {
+              "state": "now"
+            },
+            "mark": {
+              "id": "m_<ID>",
+              "kind": "user",
+              "name": "before refactoring",
+              "timeMs": 0
+            }
+          }
+        ],
+        "points": [
+          {
+            "content": true,
+            "label": "First commit",
+            "point": "g:0c7a861fca255928ca618426f5393578e9d2d984@1767225600000:7372632f6170702e747874",
+            "size": 0,
+            "source": "commit",
+            "timeMs": 1767225600000
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
       "id": 58,
       "method": "history.file",
       "params": {
@@ -86,12 +187,180 @@
             "timeMs": 0
           },
           {
+            "content": true,
+            "label": "Saved",
+            "point": "c:5c8ead41b7018d96e1a50cc1739ba4f4b2c7cda3a1d98d6c599aa37a3148d224@0:6e6f7465732f6e65772e747874",
+            "size": 17,
+            "source": "companion",
+            "timeMs": 0
+          },
+          {
             "content": false,
             "label": "Before create",
             "point": "c:none@0:6e6f7465732f6e65772e747874",
             "size": 0,
             "source": "companion",
             "timeMs": 0
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 1,
+      "method": "history.file",
+      "params": {
+        "path": "notes/renamed.txt",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "gaps": [],
+        "points": [],
+        "renamedFrom": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        }
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "history.file",
+      "params": {
+        "path": "notes/renamed.txt",
+        "project": "p_abcdefgh23",
+        "renames": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "gaps": [],
+        "points": [
+          {
+            "content": true,
+            "label": "Before rename",
+            "oldPath": "notes/new.txt",
+            "point": "c:5c8ead41b7018d96e1a50cc1739ba4f4b2c7cda3a1d98d6c599aa37a3148d224@0:6e6f7465732f6e65772e747874",
+            "size": 17,
+            "source": "companion",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "label": "Saved",
+            "oldPath": "notes/new.txt",
+            "point": "c:5c8ead41b7018d96e1a50cc1739ba4f4b2c7cda3a1d98d6c599aa37a3148d224@0:6e6f7465732f6e65772e747874",
+            "size": 17,
+            "source": "companion",
+            "timeMs": 0
+          },
+          {
+            "content": false,
+            "label": "Before create",
+            "oldPath": "notes/new.txt",
+            "point": "c:none@0:6e6f7465732f6e65772e747874",
+            "size": 0,
+            "source": "companion",
+            "timeMs": 0
+          }
+        ],
+        "renamedFrom": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        },
+        "renames": [
+          {
+            "from": "notes/new.txt",
+            "timeMs": 0,
+            "to": "notes/renamed.txt"
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "history.file",
+      "params": {
+        "path": "notes/new.txt",
+        "project": "p_abcdefgh23",
+        "renames": true
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "gaps": [],
+        "points": [],
+        "renamedAway": {
+          "from": "notes/new.txt",
+          "timeMs": 0,
+          "to": "notes/renamed.txt"
+        },
+        "renames": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "history.file",
+      "params": {
+        "path": "docs/readme.md",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "gaps": [
+          {
+            "cause": "lost-events",
+            "from": 0,
+            "to": 0
+          }
+        ],
+        "points": [
+          {
+            "content": true,
+            "label": "External change",
+            "point": "s:<ID>@0:646f63732f726561646d652e6d64",
+            "size": 26,
+            "source": "server",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "label": "Second commit",
+            "point": "g:a5c8a8f38f555426b8634a56dac2a7423e9f3902@1767312000000:646f63732f726561646d652e6d64",
+            "size": 0,
+            "source": "commit",
+            "timeMs": 1767312000000
+          },
+          {
+            "content": true,
+            "label": "First commit",
+            "point": "g:0c7a861fca255928ca618426f5393578e9d2d984@1767225600000:646f63732f726561646d652e6d64",
+            "size": 0,
+            "source": "commit",
+            "timeMs": 1767225600000
           }
         ]
       },

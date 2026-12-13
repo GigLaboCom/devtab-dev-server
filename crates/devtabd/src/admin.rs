@@ -1,5 +1,6 @@
 //! The command line's requests on `admin.sock`: status, list, add (read-only or writable), read-only, remove,
-//! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include),
+//! trusted folders, the environment (capture, show, path-add, keep), the history (purge, exclude, include, keep,
+//! status, the labels: label, labels, relabel, unlabel, and the report),
 //! push-allow, push-forget, resume-requests, pause and resume of writing, the terminal's position (status, set,
 //! end; a raise only from a caller the system said is not sandboxed) and the mirror of `devtab run`, doctor (and its dry run of a project's
 //! `pre-commit` hook), journal, open files (open, list, forget, policy), the person's secret names (list, add,
@@ -8,9 +9,11 @@
 //! entries "Open With" and links (integrate: status, on, off), the scratches on disk (list, new, open), what the
 //! menu bar program shows, stop. A raise for another folder than the caller's current one — which the system reports, not
 //! the request — is confirmed on the caller's terminal (`confirm::TtyConfirmer`), or refused without one (§3.3, S2);
-//! so is a purge of a project's history, unless `--yes` says the person decided. `open` needs no confirmation: the
+//! so is a purge of a project's history, and a shorter term of it that removes versions, unless `--yes` says the
+//! person decided. `open` needs no confirmation: the
 //! person chose the file (a sandboxed caller never reaches this socket).
 
+use crate::api::history_marks;
 use crate::changes::{Caller, ChangeError, Ctx, ProjectOutcome};
 use crate::confirm::Confirmer;
 use crate::dirs::mode;
@@ -20,10 +23,10 @@ use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::admin::{
     Added, AdminRequest, AdminResponse, Check, CommitCheck, EXIT_CODES, FilesForgotten,
-    FilesPolicyShown, LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES, MenuBarState,
-    MirrorFrame, Notice, OpenFileLine, PauseShown, PausedLine, ProjectLine, SecretFrom,
-    SecretPattern, SecretsShown, ServerGit, ServerGitShown, Status, TerminalPosition,
-    TerminalShown, mirror_title_ok,
+    FilesPolicyShown, HistoryWatch, LineSeparator, LineSeparatorShown, LogShown, MIRROR_DATA_BYTES,
+    MenuBarState, MirrorFrame, NotWatchedReason, Notice, OpenFileLine, PauseShown, PausedLine,
+    ProjectLine, ProjectWatching, SecretFrom, SecretPattern, SecretsShown, ServerGit,
+    ServerGitShown, Status, TerminalPosition, TerminalShown, mirror_title_ok,
 };
 use devtab_companion_api::methods::{FileMode, ServerRunState};
 use devtab_companion_api::scratch::{
@@ -59,6 +62,17 @@ fn changed<T: serde::Serialize>(result: Result<T, ChangeError>) -> AdminResponse
             error(&code, message)
         }
     }
+}
+
+/// The journal's note of a label put, renamed or deleted from the terminal: the project and the mark's kind, never
+/// its name.
+fn marked_note(
+    answer: &Result<devtab_companion_api::admin::HistoryMarked, ChangeError>,
+) -> Option<(Option<String>, Option<String>, Value)> {
+    answer
+        .as_ref()
+        .ok()
+        .map(|m| (None, Some(m.id.clone()), json!({ "kind": m.mark.kind })))
 }
 
 pub fn run_state_name(state: ServerRunState) -> &'static str {
@@ -187,6 +201,82 @@ pub fn handle(
             "history-include",
             changed(sup.history_exclude(project, pattern, true, &ctx)),
         ),
+        AdminRequest::HistoryKeep {
+            project,
+            all,
+            days,
+            max_mib,
+            reset,
+            yes,
+            ..
+        } => (
+            "history-keep",
+            changed(sup.history_keep(
+                &crate::history_keep::KeepChange {
+                    project: project.clone(),
+                    all: *all,
+                    days: *days,
+                    max_mib: *max_mib,
+                    reset: *reset,
+                    yes: *yes,
+                },
+                &ctx,
+            )),
+        ),
+        AdminRequest::HistoryStatus { project } => (
+            "history-status",
+            changed(sup.history_status(project.as_deref())),
+        ),
+        AdminRequest::HistoryLabel { project, name } => {
+            let answer = history_marks::terminal_label(sup, project, name);
+            note = marked_note(&answer);
+            ("history-label", changed(answer))
+        }
+        AdminRequest::HistoryLabels { project } => (
+            "history-labels",
+            changed(history_marks::terminal_labels(sup, project)),
+        ),
+        AdminRequest::HistoryRelabel {
+            project,
+            mark,
+            name,
+        } => {
+            let answer = history_marks::terminal_relabel(sup, project, mark, name);
+            note = marked_note(&answer);
+            ("history-relabel", changed(answer))
+        }
+        AdminRequest::HistoryUnlabel { project, mark } => {
+            let answer = history_marks::terminal_unlabel(sup, project, mark);
+            note = marked_note(&answer);
+            ("history-unlabel", changed(answer))
+        }
+        AdminRequest::HistoryWatch { set } => {
+            let answer = sup.history_watch(*set);
+            // The setting and whether it changed; never a project or a path.
+            if let Ok(shown) = &answer {
+                note = Some((
+                    None,
+                    None,
+                    json!({ "watch": shown.setting.as_str(), "changed": shown.changed }),
+                ));
+            }
+            ("history-watch", changed(answer))
+        }
+        AdminRequest::HistoryReport { project, reset } => {
+            let answer = sup.history_report_shown(project.as_deref(), *reset);
+            // A reset is journaled with how many projects' counts went; the report itself is a read.
+            if let (true, Ok((_, cleared))) = (*reset, &answer) {
+                note = Some((None, None, json!({ "projects": cleared })));
+            }
+            (
+                if *reset {
+                    "history-report-reset"
+                } else {
+                    "history-report"
+                },
+                changed(answer.map(|(shown, _)| shown)),
+            )
+        }
         AdminRequest::PushAllow { remote } => {
             let answer = push_allow(sup, caller, remote.as_deref());
             if let Ok(a) = &answer {
@@ -2105,19 +2195,35 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
             limits.snapshot_budget_bytes / (1024 * 1024)
         ),
     ));
-    let gaps: usize = lock(&sup.config)
-        .projects
-        .iter()
-        .map(|p| sup.history.known(&p.id).gaps.len())
-        .sum();
+    let (gaps, all, own): (usize, _, usize) = {
+        let config = lock(&sup.config);
+        (
+            config
+                .projects
+                .iter()
+                .map(|p| sup.history.known(&p.id).gaps.len())
+                .sum(),
+            crate::snapshots::retention::effective(&config.history, None),
+            config
+                .projects
+                .iter()
+                .filter(|p| config.history.projects.contains_key(&p.id))
+                .count(),
+        )
+    };
     checks.push(check(
         "ok",
         "local history",
         format!(
-            "{gaps} gap(s) in the projects' history (the companion was not running); five working days and 512 MiB \
-             per project are kept; `devtab history purge` deletes a project's"
+            "{gaps} gap(s) in the projects' history (the companion was not running); {} working days and {} per \
+             project in each store are kept ({own} project(s) with their own: `devtab history status`); `devtab \
+             history purge` deletes a project's",
+            all.days,
+            devtab_log::size::exact(u64::from(all.max_mib) * 1024 * 1024)
         ),
     ));
+    checks.extend(history_watching_checks(&watching_facts(sup)));
+    history_report_check(sup, checks);
     match sys::free_bytes(&sup.layout.root) {
         Ok(free) if free < limits.disk_floor_bytes => checks.push(check(
             "fail",
@@ -2135,6 +2241,157 @@ fn writes_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
         )),
         Err(_) => checks.push(check("warn", "free space", "cannot be read")),
     }
+}
+
+/// What `devtab doctor` says of the history's watching from: the setting, each added project's watching, the gaps of
+/// lost events in the last 24 hours, and whether the automatic copies reached their reserve.
+struct WatchingFacts {
+    setting: HistoryWatch,
+    projects: Vec<(String, ProjectWatching)>,
+    lost_today: usize,
+    reserve_reached: bool,
+}
+
+fn watching_facts(sup: &Supervisor) -> WatchingFacts {
+    use devtab_companion_api::methods::GapCause;
+    let now = sup.clock.now_ms();
+    let (setting, ids): (HistoryWatch, Vec<String>) = {
+        let config = lock(&sup.config);
+        (
+            config.history.watch,
+            config.projects.iter().map(|p| p.id.clone()).collect(),
+        )
+    };
+    let lost_today = ids
+        .iter()
+        .map(|id| {
+            sup.history
+                .known(id)
+                .gaps
+                .iter()
+                .filter(|g| {
+                    g.cause == Some(GapCause::LostEvents) && g.to.saturating_add(86_400_000) >= now
+                })
+                .count()
+        })
+        .sum();
+    let projects = ids
+        .into_iter()
+        .map(|id| {
+            let w = sup.history.watch_state(sup, &id);
+            (id, w)
+        })
+        .collect();
+    let used = sup.snapshots.used_bytes();
+    let budget = sup.limits.snapshot_budget_bytes;
+    WatchingFacts {
+        setting,
+        projects,
+        lost_today,
+        reserve_reached: used < budget
+            && used.saturating_add(crate::snapshots::watch::AUTOMATIC_RESERVE_BYTES) >= budget,
+    }
+}
+
+/// The lines `history watching` of `devtab doctor`: one per cause of a warning (projects polled for one reason, each
+/// project not watched, lost events, the reserve), or one `ok` line.
+fn history_watching_checks(f: &WatchingFacts) -> Vec<Check> {
+    const NAME: &str = "history watching";
+    if f.setting == HistoryWatch::Server {
+        return vec![check(
+            "ok",
+            NAME,
+            "the server's own history, as before (`devtab history watch own` turns the companion's on)",
+        )];
+    }
+    let mut out = Vec::new();
+    let all = f.projects.len();
+    let mut polled: Vec<(&str, usize)> = Vec::new();
+    for (_, w) in &f.projects {
+        if let ProjectWatching::Polling { reason, .. } = w {
+            match polled.iter_mut().find(|(r, _)| r == reason) {
+                Some((_, n)) => *n += 1,
+                None => polled.push((reason, 1)),
+            }
+        }
+    }
+    for (reason, n) in polled {
+        out.push(check(
+            "warn",
+            NAME,
+            format!(
+                "{n} of {all} projects {} checked every 2 seconds instead of by file events: {reason}",
+                if n == 1 { "is" } else { "are" }
+            ),
+        ));
+    }
+    for (id, w) in &f.projects {
+        let why = match w {
+            ProjectWatching::NotWatched {
+                reason: NotWatchedReason::FolderGone,
+            } => "is not watched: the folder is not there",
+            ProjectWatching::NotWatched {
+                reason: NotWatchedReason::NetworkVolume,
+            } => "is not watched: the folder is on a network volume",
+            ProjectWatching::Starting => "is not watched yet: its watching is starting",
+            _ => continue,
+        };
+        out.push(check("warn", NAME, format!("project {id} {why}")));
+    }
+    if f.lost_today > 0 {
+        out.push(check(
+            "warn",
+            NAME,
+            format!(
+                "file events were lost {} in the last 24 hours; the companion checked the whole project each time \
+                 (`devtab history report`)",
+                if f.lost_today == 1 {
+                    "1 time".to_owned()
+                } else {
+                    format!("{} times", f.lost_today)
+                }
+            ),
+        ));
+    }
+    if f.reserve_reached {
+        out.push(check(
+            "warn",
+            NAME,
+            "automatic copies are not kept: the companion's copies of files are within 256 MiB of their budget. \
+             `devtab history purge` in a project's folder frees its share",
+        ));
+    }
+    if out.is_empty() {
+        let events = f
+            .projects
+            .iter()
+            .filter(|(_, w)| matches!(w, ProjectWatching::Events { .. }))
+            .count();
+        out.push(check(
+            "ok",
+            NAME,
+            format!(
+                "the companion's own: {events} {} by the system's file events",
+                if events == 1 { "project" } else { "projects" }
+            ),
+        ));
+    }
+    out
+}
+
+/// The history report in one line (always `ok`: it informs, it is not a problem).
+fn history_report_check(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let now = sup.clock.now_ms();
+    let all = sup.history_report.tally(None, now);
+    let (_, since, _, _) = sup.history_report.bounds(now);
+    checks.push(check(
+        "ok",
+        "history report",
+        format!(
+            "{} working sessions since {since}, {} with a hole (`devtab history report`)",
+            all.sessions, all.hole_sessions
+        ),
+    ));
 }
 
 /// The checks of classes, trusted folders, the environment and each project.
@@ -2321,6 +2578,95 @@ mod tests {
             ..AdminCaller::default()
         };
         assert!(!may_raise_terminal(&sandboxed));
+    }
+
+    #[test]
+    fn doctor_says_who_watches_the_projects_and_what_keeps_a_project_from_it() {
+        let lines = |f: &WatchingFacts| -> Vec<(String, String)> {
+            history_watching_checks(f)
+                .into_iter()
+                .map(|c| {
+                    assert_eq!(c.name, "history watching");
+                    (c.level, c.detail)
+                })
+                .collect()
+        };
+        let events = ProjectWatching::Events {
+            since_ms: 1,
+            files: 3,
+            full: false,
+        };
+        let limit = "the inotify watch limit is exhausted (fs.inotify.max_user_watches); raise it, e.g. `sudo \
+                     sysctl -w fs.inotify.max_user_watches=524288`";
+        let polling = ProjectWatching::Polling {
+            since_ms: 1,
+            files: 3,
+            full: false,
+            reason: limit.to_owned(),
+        };
+        let gone = ProjectWatching::NotWatched {
+            reason: NotWatchedReason::FolderGone,
+        };
+        let facts = |projects: Vec<ProjectWatching>| WatchingFacts {
+            setting: HistoryWatch::Own,
+            projects: projects
+                .into_iter()
+                .enumerate()
+                .map(|(i, w)| (format!("p_{i}"), w))
+                .collect(),
+            lost_today: 0,
+            reserve_reached: false,
+        };
+        let ok = |d: &str| vec![("ok".to_owned(), d.to_owned())];
+        assert_eq!(
+            lines(&facts(vec![events.clone(); 4])),
+            ok("the companion's own: 4 projects by the system's file events")
+        );
+        assert_eq!(
+            lines(&facts(vec![
+                events.clone(),
+                polling.clone(),
+                events.clone(),
+                events.clone()
+            ])),
+            vec![(
+                "warn".to_owned(),
+                format!(
+                    "1 of 4 projects is checked every 2 seconds instead of by file events: {limit}"
+                )
+            )]
+        );
+        assert_eq!(
+            lines(&facts(vec![events.clone(), gone.clone()])),
+            vec![(
+                "warn".to_owned(),
+                "project p_1 is not watched: the folder is not there".to_owned()
+            )]
+        );
+        let mut lost = facts(vec![events.clone(), polling, gone]);
+        lost.lost_today = 2;
+        lost.reserve_reached = true;
+        let got = lines(&lost);
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got.iter().all(|(level, _)| level == "warn"));
+        assert_eq!(
+            got[2].1,
+            "file events were lost 2 times in the last 24 hours; the companion checked the whole project each time \
+             (`devtab history report`)"
+        );
+        assert_eq!(
+            got[3].1,
+            "automatic copies are not kept: the companion's copies of files are within 256 MiB of their budget. \
+             `devtab history purge` in a project's folder frees its share"
+        );
+        let mut server = facts(vec![ProjectWatching::Server]);
+        server.setting = HistoryWatch::Server;
+        assert_eq!(
+            lines(&server),
+            ok(
+                "the server's own history, as before (`devtab history watch own` turns the companion's on)"
+            )
+        );
     }
 
     #[test]

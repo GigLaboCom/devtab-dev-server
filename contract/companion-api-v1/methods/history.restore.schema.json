@@ -16,7 +16,7 @@
         "type": "string"
       },
       "point": {
-        "description": "A point of this file from `history.file` or `history.project`.",
+        "description": "A point of this file from `history.file` or `history.project`, also one from before a rename the page made;\nit is written into `path`.",
         "type": "string"
       },
       "project": {

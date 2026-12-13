@@ -13,10 +13,12 @@
 //!
 //! After a change, `project.changed` with no data goes to the connections subscribed to the project. The journal
 //! gets whether a branch was made and how many files changed, or how many commits a deleted branch had that the
-//! current one did not — never a branch's name or a path.
+//! current one did not — never a branch's name or a path. A switch that happened (`git.checkout`, `git.createBranch`
+//! with `checkout`) leaves a mark of the companion's own in the project's history (`history::mark_operation`).
 
 use super::files_write::{admit, record_file_in, store_failed};
 use super::git_remote::{folder, git_error, tell_changed};
+use super::history::{SystemMark, mark_operation};
 use super::{Call, invalid_field, params, to_value};
 use crate::git::branch::{self, BranchError, Popped, Repo, terminal};
 use crate::git::{Git, operation_in_progress};
@@ -216,8 +218,9 @@ fn aside(
 
 /// A "before" copy, as a point of `group`, of every file of the project among `in_the_way` (paths of the
 /// repository): its bytes, or "nothing was there" for a file deleted on disk. A secret by its name gets no copy
-/// (the local history never holds one), so `force` keeps the stash for it. The time of the points (`None` when
-/// none of the files is the project's) and whether every copy kept its file's content.
+/// (the local history never holds one), so `force` keeps the stash for it. The time of the points — the group's own
+/// (`Store::begin_group`); `None` when none of the files is the project's — and whether every copy kept its file's
+/// content.
 fn keep_before(
     call: &Call,
     project: &ProjectCtx,
@@ -226,7 +229,7 @@ fn keep_before(
     group: &str,
 ) -> Result<(Option<u64>, bool), ErrorBody> {
     let sup = &call.sup;
-    let now = sup.clock.now_ms();
+    let now = sup.snapshots.begin_group(&project.id, sup.clock.now_ms());
     let secrets = sup.secret_names();
     let mut any = false;
     let mut all_kept = true;
@@ -365,10 +368,7 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
         (l.sha.clone(), branch::switch_args(&local))
     };
-    let from_name = refs.current.clone().unwrap_or_else(|| {
-        old.as_deref()
-            .map_or_else(|| "HEAD".to_owned(), |o| o.chars().take(7).collect())
-    });
+    let from_name = left(&refs, old.as_deref());
     let to = Target {
         old: old.as_deref(),
         new: &new,
@@ -389,7 +389,20 @@ pub fn checkout(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     }
     call.journal_detail(detail);
     tell_changed(call, project);
+    mark_operation(
+        call,
+        project,
+        &SystemMark::checkout(Some(head_sha.clone()), &from_name, &local),
+    );
     tracking(files, head_sha, changes)
+}
+
+/// What a switch leaves, for the history: the current branch, or HEAD's short commit when it is detached (`HEAD` on
+/// a branch without commits).
+fn left(refs: &branch::Refs, old: Option<&str>) -> String {
+    refs.current
+        .clone()
+        .unwrap_or_else(|| old.map_or_else(|| "HEAD".to_owned(), |o| o.chars().take(7).collect()))
 }
 
 /// `git.createBranch`.
@@ -430,6 +443,7 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         return Err(branch::unavailable("not-found", command.as_deref(), None));
     };
     git_accepts(call, &repo, "name", &p.name)?;
+    let mut left_name = None;
     let files = if p.checkout {
         let old = head(call, &repo)?;
         let args = branch::create_switch_args(&p.name, &sha);
@@ -442,7 +456,9 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             from_name: "HEAD",
             to_name: &p.name,
         };
-        switch(call, project, &repo, to, None)?.0
+        let files = switch(call, project, &repo, to, None)?.0;
+        left_name = Some(left(&refs, old.as_deref()));
+        files
     } else {
         branch::run(
             &repo,
@@ -455,6 +471,13 @@ pub fn create_branch(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let head_sha = head(call, &repo)?.unwrap_or_default();
     call.journal_detail(json!({"checkedOut": p.checkout, "files": files}));
     tell_changed(call, project);
+    if let Some(from) = &left_name {
+        mark_operation(
+            call,
+            project,
+            &SystemMark::checkout(Some(head_sha.clone()), from, &p.name),
+        );
+    }
     to_value(&BranchCreated {
         branch: p.name,
         sha,

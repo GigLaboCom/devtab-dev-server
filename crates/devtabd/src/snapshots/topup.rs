@@ -2,9 +2,11 @@
 //! file events, and of those only files of at most 2 MiB that are UTF-8 text. For each batch the companion copies
 //! what the server leaves out: every path from the 401st on when a batch has more than 400 (a margin below the
 //! server's 500), and any file above 2 MiB (up to the 5 MiB text limit) or not UTF-8. It also notes each path it saw
-//! as a regular file or as something else — what serves the history of deleted files (S6).
+//! as a regular file or as something else — what serves the history of deleted files (S6) — and counts, for the
+//! history's report, the paths from the 501st on that are left without any point.
 
-use super::{At, Batch, CompanionSnapshots, Counts, OnDisk, copy, exclude, read_for_copy};
+use super::report::{PathFate, SERVER_BATCH, without_point};
+use super::{At, Batch, CompanionSnapshots, Copied, Counts, OnDisk, copy, read_unless_left_out};
 use crate::policy::paths::server_path_to_rel;
 use crate::state::Supervisor;
 
@@ -30,6 +32,8 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, batch: &Batch
     let mut counts = Counts::default();
     let mut regular = Vec::new();
     let mut other = Vec::new();
+    // What became of each path the server's history does not take (from the 501st on), for the history's report.
+    let mut fates = Vec::new();
     for (index, abs) in batch
         .changed
         .iter()
@@ -39,20 +43,42 @@ pub fn run(sup: &Supervisor, source: &CompanionSnapshots, at: &At, batch: &Batch
         let Some(rel) = server_path_to_rel(&at.root, abs) else {
             continue;
         };
-        match read_for_copy(&at.root, &rel, &sup.limits) {
+        // A path a rule leaves out is never opened.
+        let fate = match read_unless_left_out(at, &rel, &sup.limits) {
             OnDisk::File { bytes, .. } => {
-                if server_leaves_out(index, len, &bytes)
-                    && exclude::left_out(&rel, &at.patterns, &at.secrets).is_none()
-                {
+                let fate = if server_leaves_out(index, len, &bytes) {
                     let last = last.get_or_insert_with(|| sup.snapshots.last_contents(&at.id));
-                    counts.add(copy(sup, at, &rel, &bytes, LABEL, "top-up", last));
-                }
+                    let copied = copy(sup, at, &rel, &bytes, LABEL, "top-up", last);
+                    counts.add(copied);
+                    match copied {
+                        Copied::Kept | Copied::Same => PathFate::Kept,
+                        Copied::NoRoom => PathFate::NoRoom,
+                        Copied::Failed => PathFate::Failed,
+                    }
+                } else {
+                    PathFate::LeftOut
+                };
                 regular.push(rel);
+                fate
             }
-            OnDisk::Left(_) => regular.push(rel),
-            OnDisk::Other => other.push(rel),
-            OnDisk::Missing | OnDisk::Folder => {}
+            OnDisk::Left(_) => {
+                regular.push(rel);
+                PathFate::LeftOut
+            }
+            OnDisk::Other => {
+                other.push(rel);
+                PathFate::LeftOut
+            }
+            OnDisk::Missing => PathFate::Missing,
+            OnDisk::Folder => PathFate::LeftOut,
+        };
+        if index >= SERVER_BATCH {
+            fates.push(fate);
         }
+    }
+    if len > SERVER_BATCH {
+        sup.history_report
+            .without_point(&at.id, now, without_point(len, &fates));
     }
     if !regular.is_empty() || !other.is_empty() {
         let _ = source.known.update(&at.id, |k| {

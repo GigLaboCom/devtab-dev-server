@@ -420,6 +420,7 @@ pub fn history(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             time_ms: p.time_ms,
             content: p.sha256.is_some(),
             group: None,
+            old_path: None,
         })
         .collect();
     to_value(&FileHistory { points })

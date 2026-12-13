@@ -1,24 +1,39 @@
-The Projects page shows every earlier version of a file it can find: the local history of the
-companion's server (changes on disk and saves, while the companion runs), the companion's own copies
-(before each write from the page; the files with uncommitted changes when a project is added or made
-writable; what changed while the companion was not running, found when it starts again; what the
-server leaves out), and the commits. In a writable project the page can put a version back; a copy
-of what was there is kept first.
+The Projects page shows every earlier version of a file it can find: the companion's own local
+history (each change on disk it sees while it runs — by an editor, a script, `git checkout` —, each
+save from the page, a copy before each write from the page, the files with uncommitted changes when
+a project is added or made writable, what changed while the companion was not running, found when it
+starts again), the local history of the companion's server from before the companion watched the
+project itself (`devtab history watch`), and the commits. In a writable project the page can put a
+version back; a copy of what was there is kept first.
 
-The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and
-files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application
-Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, for five
-working days and at most 512 MiB per project, 2 GiB for all copies together.
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …) and the names the
+server's history left out (node_modules, target, .DS_Store, …); of a binary file or one above 5 MiB
+only the moment of a change is kept; `exclude` adds patterns of your own. Everything is kept in
+~/Library/Application Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only
+by you, by default for five working days and at most 512 MiB per project in each store (`devtab
+history keep`), 2 GiB for all copies together.
 
   devtab history purge     delete a project's local history (the server's and the companion's
   copies)
   devtab history exclude   leave paths matching a pattern out of a project's automatic copies
   devtab history include   take such a pattern back
+  devtab history keep      set how long and how much is kept, for a project or for all
+  devtab history status    show how long and how much is kept, and the room it takes
+  devtab history watch     show or choose who records the changes made outside the page
+  devtab history label     put a label — a name for this moment — in a project's history
+  devtab history labels    list a project's labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
+  devtab history report    count how complete the history is: working sessions, gaps, lost events
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
-of it; `exclude` and `include` write config.toml.
+of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes
+the versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+snapshots/<id>/marks.jsonl; `report --reset` clears history-report.json.
 
-To undo: `include` takes back an `exclude`; a purge cannot be undone.
+To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
+removed; `watch` with the other value takes back a `watch`; `unlabel` takes back a `label`; a purge
+cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -26,6 +41,16 @@ Commands:
   purge    Delete a project's local history: the server's and the companion's copies of its files
   exclude  Leave paths matching a pattern out of a project's automatic copies
   include  Take back a pattern excluded from a project's automatic copies
+  keep     Set how long and how much local history the companion keeps, for a project or for all
+  status   Show how long and how much local history is kept, and the room it takes
+  watch    Show or choose who records the changes made outside the page: the companion's own
+           watching, or the server's history as before
+  label    Put a label — a name for this moment — in a project's local history
+  labels   List the labels in a project's local history, newest first
+  relabel  Rename a label in a project's local history
+  unlabel  Delete a label from a project's local history
+  report   Count how complete the local history is: working sessions, gaps, lost events, changes
+           kept without their version
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -36,6 +61,11 @@ Examples:
   $ cd ~/code/app && devtab history purge
   $ devtab history exclude --project ~/code/app 'logs/'
   $ devtab history include --project ~/code/app 'logs/'
+  $ devtab history keep --all --days 10
+  $ devtab history status
+  $ devtab history watch
+  $ devtab history label "before refactoring"
+  $ devtab history report
 
-Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not
-confirmed; 4 the companion is not running.
+Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
+wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.

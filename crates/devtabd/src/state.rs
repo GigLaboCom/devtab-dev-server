@@ -80,11 +80,16 @@ pub struct Supervisor {
     pub encodings: crate::encodings::Remembered,
     /// Where the companion's own history points come from (§7.2): baseline, reconciliation, top-up.
     pub history: Arc<dyn crate::snapshots::HistorySource>,
+    /// The counts of the history's report (`history-report.json`, `crate::snapshots::report`).
+    pub history_report: Arc<crate::snapshots::report::Report>,
     /// The history's work in the background, and whether a thread of its own takes it.
-    pub history_jobs: crate::snapshots::worker::Jobs,
+    pub history_jobs: Arc<crate::snapshots::worker::Jobs>,
     history_worker: AtomicBool,
     /// Held by each job of the history and by a purge: a purge never runs in the middle of a job.
     pub history_turn: Mutex<()>,
+    /// Held from writing a project's history term into the server's settings until the server answered its opening
+    /// (it reads the file while it opens the project): two openings never mix their values.
+    server_open: Mutex<()>,
     /// When retention last ran.
     retention_ms: AtomicU64,
     /// The Trash deletions go to (`sys::trash`: the Recycle Bin in a release build on Windows, none elsewhere; a
@@ -243,6 +248,10 @@ impl Supervisor {
         let (terminal_lost, lost_problem) =
             crate::terminal::lost::LostSetting::load(layout.terminal_lost());
         let path_disks = Arc::default();
+        let history_report = Arc::new(crate::snapshots::report::Report::load(
+            layout.history_report(),
+            clock.now_ms(),
+        ));
         let sup = Arc::new(Self {
             terminals: crate::terminal::Terminals::system(clock.clone(), &limits, layout.shell()),
             automount_roots: Mutex::new(crate::terminal::local_path::automount_roots()),
@@ -289,15 +298,20 @@ impl Supervisor {
             completions: RateLimiter::new(limits.completions_per_second, clock.clone()),
             writes: RateLimiter::new(limits.writes_per_second, clock.clone()),
             write_lock: Mutex::new(()),
-            snapshots: crate::snapshots::store::Store::new(layout.snapshots()),
+            snapshots: crate::snapshots::store::Store::with_report(
+                layout.snapshots(),
+                history_report.clone(),
+            ),
+            history_report,
             sessions: crate::snapshots::store::Sessions::default(),
             encodings: crate::encodings::Remembered::default(),
             history: Arc::new(crate::snapshots::CompanionSnapshots::new(
                 layout.snapshots(),
             )),
-            history_jobs: crate::snapshots::worker::Jobs::default(),
+            history_jobs: Arc::default(),
             history_worker: AtomicBool::new(false),
             history_turn: Mutex::new(()),
+            server_open: Mutex::new(()),
             retention_ms: AtomicU64::new(0),
             trash: Mutex::new(crate::sys::trash()),
             browser_slots: Slots::new(usize::try_from(limits.max_browser_connections).unwrap_or(4)),
@@ -792,11 +806,53 @@ impl Supervisor {
         }
     }
 
-    /// Queues work of the history (a full queue drops it: the next reconciliation covers it).
+    /// Queues work of the history (a full queue drops it: the next reconciliation covers it; a dropped batch is
+    /// counted in the history's report).
     pub fn queue_history(&self, job: crate::snapshots::worker::Job) {
+        let batch = match &job {
+            crate::snapshots::worker::Job::Changed(project, b) => {
+                Some((project.clone(), (b.changed.len() + b.removed.len()) as u64))
+            }
+            _ => None,
+        };
         if !self.history_jobs.push(job) {
             tracing::warn!("the history's queue is full: a batch of file events was not looked at");
+            if let Some((project, paths)) = batch {
+                self.history_report
+                    .dropped(&project, self.clock.now_ms(), paths);
+            }
         }
+    }
+
+    /// The ids `history-report.json` keeps: the added projects' and the removed ones' still remembered.
+    fn remembered_ids(&self) -> std::collections::BTreeSet<String> {
+        let config = lock(&self.config);
+        config
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .chain(config.removed.iter().map(|r| r.id.clone()))
+            .collect()
+    }
+
+    /// The companion starts (`lib::run`, before its server is ready): the history's report begins a run — the one
+    /// before becomes the last, whose end gives the cause of the gaps found now — and is written at once.
+    pub fn history_run_started(&self) {
+        self.history_report.start(self.clock.now_ms());
+        self.write_history_report(true);
+    }
+
+    /// The companion ends as `end` says (`lib::shutdown`, `lib::fail`): the history's report notes it, written at
+    /// once.
+    pub fn history_run_ended(&self, end: crate::snapshots::report::RunEnd) {
+        self.history_report.end(end, self.clock.now_ms());
+        self.write_history_report(true);
+    }
+
+    /// Writes `history-report.json` when its counts changed (every minute), or now (`at_once`).
+    pub fn write_history_report(&self, at_once: bool) {
+        self.history_report
+            .write(self.clock.now_ms(), &self.remembered_ids(), at_once);
     }
 
     fn run_history_job(&self, job: crate::snapshots::worker::Job) {
@@ -806,15 +862,33 @@ impl Supervisor {
             match job {
                 Job::Opened(project, why, seen) => self.history.opened(self, &project, why, seen),
                 Job::Changed(project, batch) => self.history.changed(self, &project, &batch),
+                Job::Watched(project) => self.history.take_watched(self, &project),
+                Job::Check(project, why) => self.history.check(self, &project, why),
+                Job::Retain(project) => {
+                    let keep = crate::snapshots::retention::effective(
+                        &lock(&self.config).history,
+                        Some(&project),
+                    )
+                    .keep();
+                    self.history.retain(self, &project, keep);
+                }
             }
         }
         self.history_jobs.done();
     }
 
-    /// Runs every job of the history waiting now, on this thread (a supervisor without its worker: tests).
+    /// Runs every job of the history waiting now, and the work of the companion's own watching due now (by the
+    /// supervisor's clock), on this thread until none is left (a supervisor without its worker: tests).
     pub fn run_history_jobs(&self) {
-        for job in self.history_jobs.take_all() {
-            self.run_history_job(job);
+        loop {
+            self.history.watch_due(self);
+            let jobs = self.history_jobs.take_all();
+            if jobs.is_empty() {
+                return;
+            }
+            for job in jobs {
+                self.run_history_job(job);
+            }
         }
     }
 
@@ -832,6 +906,8 @@ impl Supervisor {
                     if sup.stopping.load(Ordering::SeqCst) {
                         return;
                     }
+                    // The work of the companion's own watching that came due (paths waiting out their pause).
+                    sup.history.watch_due(&sup);
                     if let Some(job) = sup.history_jobs.next(Duration::from_secs(1)) {
                         sup.run_history_job(job);
                     }
@@ -839,41 +915,54 @@ impl Supervisor {
             });
     }
 
-    /// The companion watches its open projects now: written every minute, and when it stops.
+    /// The companion watches its open projects now — with its own watching, the projects whose watcher runs: written
+    /// every minute, and when it stops; so is what it last saw of each project's files, where that changed.
     pub fn history_watching(&self) {
         let now = self.clock.now_ms();
-        let open: Vec<String> = lock(&self.runtime)
-            .iter()
-            .filter(|(_, r)| r.state == ProjectRunState::Open)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let open: Vec<String> = if crate::snapshots::own_watching(self) {
+            self.history.watch().watched_projects()
+        } else {
+            lock(&self.runtime)
+                .iter()
+                .filter(|(_, r)| r.state == ProjectRunState::Open)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
         for id in open {
             self.history.watching(&id, now);
         }
+        self.history.keep_index(now);
     }
 
-    /// Applies retention to every project's copies, at most once an hour.
+    /// Applies retention to every project's copies, at most once an hour, each by the values in effect for it (open
+    /// files by those of all projects).
     fn history_retention(&self) {
+        use crate::snapshots::retention::{effective, run};
         let now = self.clock.now_ms();
         let last = self.retention_ms.load(Ordering::SeqCst);
         if last != 0 && now.saturating_sub(last) < 3600 * 1000 {
             return;
         }
         self.retention_ms.store(now, Ordering::SeqCst);
-        let ids: Vec<String> = {
+        let (ids, files) = {
             let config = lock(&self.config);
-            config
+            let ids: Vec<_> = config
                 .projects
                 .iter()
                 .map(|p| p.id.clone())
                 .chain(config.removed.iter().map(|r| r.id.clone()))
-                .collect()
+                .map(|id| {
+                    let keep = effective(&config.history, Some(&id)).keep();
+                    (id, keep)
+                })
+                .collect();
+            (ids, effective(&config.history, None).keep())
         };
-        for id in ids {
-            self.history.retain(self, &id);
+        for (id, keep) in ids {
+            self.history.retain(self, &id, keep);
         }
         for f in self.open_files.list() {
-            crate::snapshots::retention::run(self, &f.id);
+            run(self, &f.id, files);
         }
     }
 
@@ -943,10 +1032,20 @@ impl Supervisor {
     /// Every problem: the supervisor's and each project's.
     pub fn all_problems(&self) -> Vec<String> {
         let mut all = lock(&self.problems).clone();
-        if self.snapshots.used_bytes() >= self.limits.snapshot_budget_bytes {
+        let used = self.snapshots.used_bytes();
+        if used >= self.limits.snapshot_budget_bytes {
             all.push(
                 "the companion's copies of files reached their budget: the page's writes are refused and no new \
                  copies are kept. `devtab history purge` in a project's folder frees its share"
+                    .to_owned(),
+            );
+        } else if crate::snapshots::own_watching(self)
+            && used.saturating_add(crate::snapshots::watch::AUTOMATIC_RESERVE_BYTES)
+                >= self.limits.snapshot_budget_bytes
+        {
+            all.push(
+                "automatic copies of changed files are not kept: the companion's copies are within 256 MiB of their \
+                 budget. The page's writes still work. `devtab history purge` in a project's folder frees its share"
                     .to_owned(),
             );
         }
@@ -954,18 +1053,46 @@ impl Supervisor {
             lock(&self.project_problems)
                 .iter()
                 .map(|(id, why)| {
-                    format!(
-                        "project {id} is not opened: {why}. Remove that from the file; the companion opens the \
-                         project again within a minute"
-                    )
+                    if why.starts_with(SETTINGS_NOT_WRITTEN) {
+                        format!(
+                            "project {id} is not opened: {why}. The companion tries again within a minute"
+                        )
+                    } else {
+                        format!(
+                            "project {id} is not opened: {why}. Remove that from the file; the companion opens \
+                             the project again within a minute"
+                        )
+                    }
                 }),
         );
         all
     }
 
-    /// Checks the project's settings layer (S8); records or clears its problem. True when it may be opened.
-    fn layer_allows(&self, entry: &ProjectEntry) -> bool {
-        match crate::policy::project_settings::check(&entry.root) {
+    /// Writes the server's settings with the project's history term and size in effect (`[history]`) and the line
+    /// ends of new files the server was started with: the server reads them when it opens the project.
+    fn write_server_settings(&self, project: &str) -> std::io::Result<()> {
+        let (keep, configured) = {
+            let config = lock(&self.config);
+            (
+                crate::snapshots::retention::effective(&config.history, Some(project)).server(),
+                config.server.line_separator,
+            )
+        };
+        let separator = self.server_line_separator().unwrap_or(configured);
+        devtab_server_client::setup::write_settings(
+            &self.layout.server_home(),
+            crate::new_line_ends_on(separator, self.line_ends_windows()),
+            keep,
+        )
+    }
+
+    /// Checks the project's settings layer (S8) against the history's values in effect for it; records or clears its
+    /// problem. True when it may be opened.
+    pub(crate) fn layer_allows(&self, entry: &ProjectEntry) -> bool {
+        let keep =
+            crate::snapshots::retention::effective(&lock(&self.config).history, Some(&entry.id))
+                .keep();
+        match crate::policy::project_settings::check(&entry.root, &keep) {
             Ok(()) => {
                 lock(&self.project_problems).remove(&entry.id);
                 true
@@ -1062,14 +1189,30 @@ impl Supervisor {
                 ProjectRunState::Error
             }
             (Ok(actual), Some(window), Some(root)) if actual == entry.root => {
-                match self
-                    .server
-                    .invoke(&window, &Command::OpenProject { path: root })
-                {
-                    Ok(_) => ProjectRunState::Open,
-                    Err(e) => {
-                        tracing::warn!("open {} failed: {}", entry.id, short_error(&e));
-                        ProjectRunState::Error
+                let _open = lock(&self.server_open);
+                if let Err(e) = self.write_server_settings(&entry.id) {
+                    tracing::warn!(
+                        "{} not opened: the server's settings could not be written",
+                        entry.id
+                    );
+                    lock(&self.project_problems).insert(
+                        entry.id.clone(),
+                        format!(
+                            "{SETTINGS_NOT_WRITTEN} ({e}): it is not opened, so that the server does not prune its \
+                             history by another project's term"
+                        ),
+                    );
+                    ProjectRunState::Error
+                } else {
+                    match self
+                        .server
+                        .invoke(&window, &Command::OpenProject { path: root })
+                    {
+                        Ok(_) => ProjectRunState::Open,
+                        Err(e) => {
+                            tracing::warn!("open {} failed: {}", entry.id, short_error(&e));
+                            ProjectRunState::Error
+                        }
                     }
                 }
             }
@@ -1119,11 +1262,14 @@ impl Supervisor {
     /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
     /// the person removed the keys.
     pub fn maintain(&self) {
+        // A project's folder that came back is watched again, one that went is not.
+        self.history.sync_watching(self);
         self.terminal_clocks();
         self.journal_ended_sessions();
         self.prune_open_files();
         self.history_watching();
         self.history_retention();
+        self.write_history_report(false);
         let now = self.clock.now_ms();
         let entries = lock(&self.config).projects.clone();
         for entry in entries {
@@ -1131,7 +1277,7 @@ impl Supervisor {
             let state = lock(&self.runtime).get(&entry.id).map(|r| r.state);
             if refused && state == Some(ProjectRunState::Error) {
                 if self.layer_allows(&entry) {
-                    self.open_project(&entry);
+                    self.open_project_as(&entry, Some(crate::snapshots::Opened::Retried));
                 }
                 continue;
             }
@@ -1171,6 +1317,9 @@ impl Supervisor {
         self.next_request.fetch_add(1, Ordering::SeqCst)
     }
 }
+
+/// How the reason of a project not opened because the server's settings could not be written begins.
+const SETTINGS_NOT_WRITTEN: &str = "the server's settings could not be written before opening it";
 
 pub fn state_name(state: ProjectRunState) -> &'static str {
     match state {

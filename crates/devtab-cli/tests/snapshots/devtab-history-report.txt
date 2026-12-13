@@ -1,0 +1,55 @@
+Prints how often the local history had a hole, as the companion counted it on this machine: working
+sessions and those with a hole, the gaps by their cause, the file events the system lost, the
+changes recorded and those kept without their version, the starts of the companion; with `devtab
+history watch server` also the batches of the server's file events above 400 and above 500 files and
+those not looked at. Each project too; --project for one, also a removed one whose id the companion
+remembers.
+
+A working session is a project's day (UTC) on which its files changed or a version was kept. A hole
+is a gap with changed files (the companion did not watch the project and files changed meanwhile),
+file events the system lost while the companion was running (it checked the whole project then), or
+a change kept without its version for lack of room or a failed write. A gap without changed files,
+and one of a project added again after its removal, are counted but are not holes. A gap's cause is
+how the companion's last run ended — devtab stop or the menu bar's Quit, the server failed, or it
+ended without devtab stop (the system's shutdown or log out, a crash, a kill) — or that the project
+could not be opened. The working session is not the working day of the history's term (`devtab
+history keep`).
+
+Only the last 90 days (UTC) are kept. Nothing leaves this machine: the counts are project ids, days
+and numbers, never a path or a file's content; --json prints them without the folders, to attach to
+a discussion.
+
+What changes on this machine: nothing; --reset clears history-report.json.
+
+To undo: a reset cannot be undone; the history itself is not touched.
+
+Usage: devtab history report [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          One project: its folder or its id from `devtab list`; also a removed one (default: all)
+
+      --json
+          Print the report as one JSON object, with project ids and numbers only (no paths)
+
+      --reset
+          Start counting again for every project (takes no --project)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Every project, and each one:
+  $ devtab history report
+
+  One project, by its folder:
+  $ devtab history report --project ~/code/app
+
+  As JSON, to attach to a discussion:
+  $ devtab history report --json > report.json
+
+  Start counting again:
+  $ devtab history report --reset
+
+Exit codes: 0 printed (or reset), with holes or without; 1 no such project; 2 --reset with --project
+or --json; 4 the companion is not running.

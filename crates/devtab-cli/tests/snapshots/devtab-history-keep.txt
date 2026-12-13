@@ -1,0 +1,65 @@
+Sets the term — how many working days are kept: days (UTC) on which something was kept; days without
+changes do not count — and the size kept per project, in each of the two stores: the server's
+history and the companion's copies. --all sets them for every project without its own (and for open
+files); --project for one project, also a removed one whose id the companion remembers; otherwise
+the project of the current folder. A project's own value comes first, then the one for all projects,
+then the defaults: 5 working days and 512 MiB, each value on its own. The term is 1 to 365 working
+days; the size 64 MiB to 2 GiB, written with its unit (512 MiB, 1 GiB). There is no term without
+end. A copy kept before a write from the page lives at least 24 hours whatever the term. The hard
+budget of 2 GiB for all the companion's copies and the floor of free disk space are not settings.
+
+A shorter term or a smaller size removes versions at once: the companion first lists what goes from
+its copies and which open projects it opens again in its server (which prunes its own history as it
+opens them), and asks you to type the project's folder name, or all for --all; --yes skips the
+question (for scripts). Without a terminal and without --yes it is refused. A longer term removes
+nothing, and does not bring back what was removed. If a project's .openidea/settings.toml names
+files.localHistoryDays or files.localHistoryMaxMb with another value, the companion does not open
+that project again until the key is removed or set to the same value; the command says so.
+
+What changes on this machine: [history] in config.toml; with a shorter term, the versions older than
+it in snapshots/ and, as the projects open, in server-home/data/history/.
+
+To undo: `devtab history keep --project <id> --reset` (or `--all --reset`) takes the setting back;
+removed versions do not come back.
+
+Usage: devtab history keep [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list`; also a removed project (default: the
+          current folder)
+
+      --all
+          Every project without a term or size of its own (and open files)
+
+      --days <N>
+          Working days to keep: days on which something was kept (1 to 365)
+
+      --size <SIZE>
+          Per project, in each of the two stores: 64 MiB to 2 GiB (512 MiB, 1 GiB)
+
+      --reset
+          Take the project's own values back (with --all: back to 5 days and 512 MiB)
+
+      --yes
+          Do not ask, even when versions would be removed (scripts)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep 30 working days of the project you are in:
+  $ cd ~/code/app && devtab history keep --days 30
+
+  Keep 2 working days of every project without its own, after the question:
+  $ devtab history keep --all --days 2
+
+  1 GiB per store for one project, in a script:
+  $ devtab history keep --project p_abcdefgh23 --size 1GiB --yes
+
+  Back to the defaults:
+  $ devtab history keep --all --reset
+
+Exit codes: 0 done, or nothing to change; 1 no such project, a value out of its bounds, or
+config.toml cannot be written; 2 wrong usage (--project with --all, no value, --reset with a value);
+3 not confirmed, or no terminal to ask on (use --yes); 4 the companion is not running.

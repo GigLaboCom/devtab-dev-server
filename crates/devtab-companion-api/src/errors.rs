@@ -55,7 +55,7 @@ macro_rules! error_codes {
 
             /// When the companion starts sending the code: `"read"` (the read methods), `"classes"` (classes,
             /// trusted folders and confirmations), `"files"` (writing files), `"git"` (commit, rollback, undo),
-            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), `"terminal"` (the terminal), `"update"` (the companion's update), all sent by this companion;
+            /// `"open"` (open files), `"pause"` (the pause of writing), `"push"` (push), `"fetch"` (fetch and pull), `"scratch"` (scratches on disk), `"graph"` (the git graph), `"terminal"` (the terminal), `"update"` (the companion's update), `"marks"` (the marks of the history), all sent by this companion;
             /// `"write"` for the part of the API not sent yet.
             pub fn since(self) -> &'static str {
                 match self { $(ErrorCode::$variant => $since,)* }
@@ -123,6 +123,7 @@ error_codes! {
     PeerNotAllowed = "peer-not-allowed", "—", "read", "The connection's peer is not allowed: a wrong origin at the relay, a process other than the relay on the browser socket, a sandboxed process, another user. Sent just before the connection closes.";
     TooManyConnections = "too-many-connections", "{limit}", "read", "The supervisor already has as many browser connections as it allows.";
     TooManyScratches = "too-many-scratches", "{limit}", "scratch", "A new scratch while the companion keeps `limits.maxScratches` already; nothing was made.";
+    TooManyMarks = "too-many-marks", "{limit}", "marks", "A new label while the project keeps `limits.maxMarks` marks already; nothing was put.";
     StaleSnapshot = "stale-snapshot", "{reason}", "graph", "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.";
     TerminalNotAllowed = "terminal-not-allowed", "{position, needs}", "terminal", "The terminal's position on this computer does not allow the call: `position` is the current one, `needs` the least it takes (`devtab terminal`).";
     TerminalUnsafePeer = "terminal-unsafe-peer", "—", "terminal", "The companion cannot tell that the caller is not sandboxed, so no terminal method is open to it (`devtab doctor`).";

@@ -24,6 +24,45 @@
 - Changed: a release's archives carry a build provenance attestation (`gh attestation verify <archive> --repo
   <owner>/<name>`), and, once the update's keys are set up, a signed `<archive>.update` beside each: the statement the
   companion's own update will check.
+- New: labels in a project's local history — a name for a moment, "before refactoring". The page puts, renames and
+  deletes them in a writable project (`history.putMark`, `history.renameMark`, `history.deleteMark`), and shows them in
+  the project's and a file's history, with the file as it was at each; `devtab history label`, `labels`, `relabel`
+  and `unlabel` do the same in any added project. Only the companion keeps them (`snapshots/<id>/marks.jsonl`); they
+  go with the versions of their day and with a purge, and the pages hear `history.changed`. A previous version leaves
+  the labels alone.
+- New: a file renamed or moved on the Projects page keeps its local history: the companion keeps where it went
+  (`snapshots/<id>/renames.jsonl`), and `history.file` with `renames: true` goes on with the versions of the old name,
+  which `diff.sides` and `history.restore` take for the file as it is named now; `history.project` with
+  `renames: true` names where such a file went and no longer lists it as deleted. Up to 32 renames back
+  (`welcome.limits.maxRenameHops`); a rename made outside the page is not followed. Asked without `renames`, the
+  answers are as before, with a hint `renamedFrom`. A previous version leaves the links alone.
+- New: the copies of one action of the page that writes several files are one group of the local history: deleting a
+  folder ("Before deleting the folder …"), discarding changes ("Before discarding changes"), and Smart and Force
+  Checkout as before, each group with a time of its own; `file.delete` and `git.rollback` name it (`group`,
+  `groupTimeMs`). `history.project` with `groups: true` gives a group as one entry, and `history.group` lists its
+  points page by page. Retention keeps or removes a group whole.
+- New: after a commit, an undone commit, a push, a pull that brought commits and a switch of branch made from the page,
+  the companion puts a mark of its own in the project's history ("Commit 3f9a1c2 to main", "Push of 2 commits to
+  origin/main"); `devtab history labels` lists them. What is done in a terminal is not marked.
+- New: `devtab history report` counts how complete the local history is — working sessions (a project's day with a
+  change), gaps by their cause, file events the system lost, changes kept without their version for lack of room or
+  a failed write; `--json` without paths, `--reset`; one line in `devtab doctor`. The counts stay on this machine in
+  `history-report.json`, which a previous version does not read.
+- Changed: the companion watches every added project's files itself and records the changes made outside the page in
+  its own history (`External change`, `Deleted`), from its start, whether or not its server has the project open, and
+  keeps `Saved` after each write from the page. Nothing is dropped: a batch of any size is recorded whole, as one
+  group; when the system loses file events, or a queue is full, the companion checks the whole project against what
+  it last saw (`snapshots/<id>/tree.json`) and the gap says so (`cause: "lost-events"` in `history.gap` and the gaps of
+  the feeds). A check without cause runs every hour and after a large batch. The server's history is shown only for its
+  versions from before that watching began (`snapshots/<id>/watch.json`); its later ones are not served. Left out as
+  before, and now also the names the server's history left out (`node_modules`, `target`, `.DS_Store`, …), never
+  opened; `.ignore` files are not read. Automatic copies stop 256 MiB below the hard budget, so that the page's writes
+  go on. `devtab history status` and `devtab doctor` say how each project is watched; `devtab history watch server`
+  goes back to the server's history for one release. A previous version does not read the two new files and shows
+  the server's points as before.
+- The companion's own watching (`crates/devtab-watch`) is derived from OpenIDEA's `crates/ide-vfs/src/watch.rs` and
+  `rules.rs` at commit `bf36cc08`, with changes: no IDE events, a batch type of its own, lost events and a full queue
+  reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.
 
 ## 0.1.2
 

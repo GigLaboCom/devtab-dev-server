@@ -183,7 +183,7 @@ impl Supervisor {
     }
 
     /// Applies a change to the configuration, saves it, and tells about it (see the module's text).
-    fn change<T>(
+    pub(crate) fn change<T>(
         &self,
         ctx: &Ctx<'_>,
         method: &str,
@@ -196,6 +196,7 @@ impl Supervisor {
         let out = f(&mut next)?;
         // A project that is no longer writable (or no longer added) loses its permissions to push (§6.9).
         crate::git::allow::forget_unwritable(&mut next);
+        next.forget_unknown_history();
         if next == *config {
             return Ok(out);
         }
@@ -206,6 +207,11 @@ impl Supervisor {
         *config = next;
         let after = snapshot(&config);
         drop(config);
+        if lists_changed {
+            // A project added is watched from now on, one removed no longer (`[history] watch = "own"`); before the
+            // opening, whose reconciliation asks what the start of the watching found.
+            self.history.sync_watching(self);
+        }
         for entry in &entries {
             if !before.contains_key(&entry.id) {
                 self.open_project_as(entry, Some(crate::snapshots::Opened::Added));
@@ -290,7 +296,18 @@ impl Supervisor {
             asked,
             prompt,
         };
-        match ctx.confirmer.confirm(&request, ctx.cancel) {
+        self.confirm_prompt(ctx, &request, key, command)
+    }
+
+    /// Asks the person `request` and turns the answer into the call's: declined, cancelled, nobody to ask.
+    pub(crate) fn confirm_prompt(
+        &self,
+        ctx: &Ctx<'_>,
+        request: &Request,
+        key: &str,
+        command: Option<&str>,
+    ) -> Result<(bool, bool)> {
+        match ctx.confirmer.confirm(request, ctx.cancel) {
             Outcome::Yes {
                 trust_parent,
                 capture_env,
@@ -316,7 +333,7 @@ impl Supervisor {
     /// turned off, no other confirmation waiting. The answer does not depend on the folder (S7).
     /// `command`: what the person can run in a terminal instead; `None` when it cannot be written for this system's
     /// shells.
-    fn gate(
+    pub(crate) fn gate(
         &self,
         ctx: &Ctx<'_>,
         command: Option<&str>,
@@ -1181,7 +1198,7 @@ impl Supervisor {
 
     /// A project for the history's commands: added (by id or root), or removed with its id remembered. Returns the
     /// id, the canonical root and whether it is added.
-    fn history_project(&self, key: &str) -> Result<(String, PathBuf, bool)> {
+    pub(crate) fn history_project(&self, key: &str) -> Result<(String, PathBuf, bool)> {
         if let Ok(id) = self.find_project(key) {
             let root = lock(&self.config)
                 .project(&id)
@@ -1266,6 +1283,7 @@ impl Supervisor {
             self.change(ctx, "history.purge", ctx.journal_channel(), |cfg| {
                 cfg.removed.retain(|r| r.id != id);
                 cfg.history_exclude.remove(&id);
+                cfg.history.projects.remove(&id);
                 Ok(())
             })?;
         }

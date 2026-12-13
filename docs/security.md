@@ -42,7 +42,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   decides nothing alone (below, "Classes and confirmations").
 - **Reading:** the tree (`ignored` files marked, `.git` never shown), files, search (ignored files left out by
   default), git status, diffs, hunks, git identity (name, email, whether commits are signed — nothing else from the
-  git configuration), local history.
+  git configuration), local history (with `history.group`, the copies one action of the page kept together: read
+  only, served as the project's history serves them).
 - **Secrets** (`.env`, `.env.*`, keys, `.npmrc`, `.netrc`, credentials, …; not templates such as `.env.example`)
   are readable and marked; nothing writes them. A compromised page can read them — that is the price of showing
   them, accepted on purpose. A secret is known by its file name only: the built-in list
@@ -102,6 +103,9 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   `pre-push`, never tags; the first push to a remote's address waits for the person (below, "Pushing").
 - **Restoring from history** in a writable project only, through the write policy, after a copy of what is there;
   **asking** to delete a project's history, which only the person decides (below, "Local history").
+- **Labels** in a project's history (`history.putMark`, `history.renameMark`, `history.deleteMark`) in a writable
+  project only, and not while writing is paused: a name for a moment, which the companion keeps beside its copies; it
+  writes nothing in the project and asks the server nothing (below, "Local history").
 - **Pausing writes:** the page may switch every write off at once (`companion.pause`), as `devtab pause` does; it
   cannot switch writing on again — only `devtab resume` in a terminal. While paused, every write answers `paused`
   before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
@@ -190,9 +194,12 @@ Trash, so every deletion is refused (`trash-unavailable`) and `file.delete` is n
 **EditorConfig is off for the server** (its settings file in its state folder, written at every start): with it on,
 `.editorconfig` files in the project or in any folder above it would decide the line ends of a save. A project's
 `.openidea/settings.toml` that turns it on again — or changes the server's local history (`files.localHistoryDays`,
-`files.localHistoryMaxMb`), exclusions, content roots or encodings of new files — or a
-`.openidea/workspace.json`, keeps the project from being opened or reopened, with the reason in
-`companion.state.problems` and `devtab doctor`; the page may write that file, so the check runs before every opening.
+`files.localHistoryMaxMb` with any value but the one the companion keeps for the project, smaller or larger),
+exclusions, content roots or encodings of new files — or a `.openidea/workspace.json`, keeps the project from being
+opened or reopened, with the reason in `companion.state.problems` and `devtab doctor`; the page may write that file,
+so the check runs before every opening. The term and size the companion keeps reach the server through its own
+settings file, written with the project's values right before each opening, under a lock held until the server
+answered; when that file cannot be written the project is not opened.
 The line ends of new files are the exception (D60): the project's choice (`lf`, `crlf`, `system`) is stronger than the
 companion's setting, as are the project's `.editorconfig` and `.gitattributes` before it — they decide only the line
 ends of a file the server creates or finds empty, never those of a file with text, so the page that writes them gains
@@ -376,8 +383,10 @@ D73: the page's menu of branches switches, makes, renames and deletes local bran
 
 ## Local history
 
-The feed merges the server's local history, the companion's own copies and the commits of a file. **What can be
-served** (S6): the server snapshots the *target* of a symlink, so a point — of any source — is listed, read, compared
+The feed merges the companion's own history, the server's local history and the commits of a file. With the
+companion's own watching (the default) a point of the server is served only when it is older than the moment that
+watching of the project began (`snapshots/<project id>/watch.json`, `sinceMs`): one writer for each moment; the later
+points of the server are not listed, read, compared or restored (`not-found`). **What can be served** (S6): the server snapshots the *target* of a symlink, so a point — of any source — is listed, read, compared
 and restored only while its path is, by `lstat`, a regular file inside the root (a symlink anywhere answers
 `not-found`). For a file that is gone, the companion's copies and commits are served (they never hold a symlink's
 target); the server's points only when the companion itself saw a regular file at that path — at a baseline, a
@@ -386,24 +395,98 @@ seconds after it last saw a regular file (or with the same content as such a poi
 snapshotted by the server stays out. `history.content` checks that a server point's id is in that path's own history.
 
 **The companion's copies** (`snapshots/<project id>/`, 0700/0600, compressed, by SHA-256) are taken before each write
-from the page, of the uncommitted files when a project is added or made writable, of what changed while the companion
-did not run, and of what the server's history leaves out (a batch of more than 400 paths, files above 2 MiB or not
-UTF-8). A file is read with `O_NOFOLLOW` through the system boundary, only when every folder on its way is the folder
+from the page and after it ("Saved"), of every change on disk its own watching sees (below), of the uncommitted files
+when a project is added or made writable, of what changed while the companion did not run, and — only with
+`[history] watch = "server"` — of what the server's history leaves out (a batch of more than 400 paths, files above
+2 MiB or not UTF-8). A file is read with `O_NOFOLLOW` through the system boundary, only when every folder on its way is the folder
 itself and the file opened is the one `lstat` saw. They never hold secrets, `.git`, ignored files, binary files or
-files above 5 MiB, nor what the person excluded (`devtab history exclude`; a copy before a write is always kept). The
-list of files looked at comes from the server's restricted status and its file events: the companion runs no git of
-its own for history. The work runs on a thread of its own, never on the thread that reads the server.
+files above 5 MiB (a binary or larger file gets a point without content), nor the names the server's history left out
+(`node_modules`, `target`, `*.pyc`, `.DS_Store`, … — `snapshots/exclude.rs`), nor what the person excluded (`devtab
+history exclude`; a copy before a write is always kept). A path a rule leaves out is decided before its file is
+opened: a secret is never read, not even into memory. The uncommitted files come from the server's restricted status:
+the companion runs no git of its own for history. The work runs on a thread of its own, never on the thread that reads
+the server.
+
+**The companion's own watching** (`crates/devtab-watch`, derived from the server's, and
+`crates/devtabd/src/snapshots/watch.rs`) watches the folder of every added project while the companion runs: the
+system's file events (FSEvents, inotify, `ReadDirectoryChangesW`), or a poll of the folder every 2 seconds when the
+system's watch is exhausted. *What it reads:* the names and `lstat` of the project's files, and a file's bytes only
+through `read_for_copy` (no symlink followed, every folder on the way checked, a regular file only — never a FIFO or a
+device); nothing outside the root, nothing under `.git`, nothing git ignores, no secret, no excluded or built-in name.
+To know what git ignores it reads the project's `.gitignore` files, the repository's `info/exclude` and the person's
+global excludes file of git (its path from the person's git configuration) — rule files, as the server reads them in
+the same process; `.ignore` files are not read. A symlink is never followed by the watch, the walk or a copy. A
+project on a network volume is neither watched nor polled. *What it writes:* `snapshots/<project id>/tree.json` (each
+file's path relative to the root, size, modification time and, once read, the SHA-256 of its content — as sensitive as
+`points.jsonl`) and `watch.json` (when its watching began and when the whole folder was last checked), 0600 in the
+project's 0700 folder; points in `points.jsonl` as any copy. Neither file is signed or encrypted: only the person
+writes the state folder, and a damaged index costs at most a point too many or one checked again. *What the page can
+do:* nothing — no method, no parameter turns the watching on or off or names a path to it; only the person chooses
+`[history] watch` (`devtab history watch`), the patterns and a purge, from the terminal. *What a hostile repository
+can do:* a huge tree is bounded by the index (200,000 files, then only known files are checked); a storm of events by
+the queue of the watcher (100,000 events) and the paths waiting (100,000), each of which, when full, ends in a check
+of the whole folder against the index instead of a silent loss; a file written without end by one point every
+2 seconds (without content: one every 10 minutes), an early retention of the project after 64 MiB more, and a reserve:
+automatic copies stop 256 MiB below the hard budget, so they never bring the page's writes to `disk-low`. No event
+is dropped silently: a full queue, a full set of paths and events the system said it lost end in a check of the whole
+project and a gap with the cause `lost-events` (`history.gap`). The debug log has counts and project ids only — never
+a path, a file's name, a pattern or a content, in the lines of the derived code too; the journal has one line for a
+change of `[history] watch` (its value), no path; `devtab history report --json` has ids and numbers. `devtab pause`
+stops the page's writes, not the watching. No network.
 
 **Budgets** (S16): the copies of all projects share the hard budget of 2 GiB, and less than 2 GiB free on the volume
 of the state or of the project stops them: an automatic copy is skipped (the problems list says so) and a write from
-the page refused (`disk-low`) — older copies are never dropped to make room. Retention keeps five working days and
-512 MiB per project; a copy taken before a write from the page lives at least a day, never above the hard budget.
+the page refused (`disk-low`) — older copies are never dropped to make room. These two are not settings. Retention
+keeps by default five working days and 512 MiB per project in each store; only the person changes them, with
+`devtab history keep` (or by editing `config.toml` while the companion is stopped) — the page has no method for it,
+and a project's settings layer cannot change them for the server (S8 above). A shorter term removes versions, so the
+command asks on the terminal (the folder's name, or `all`) or needs `--yes`, as a purge does. A copy taken before a
+write from the page lives at least a day whatever the term, never above the hard budget. Retention judges a record
+of the index only by its time, label, content and group, and writes every record it keeps back as it was; the copies
+of one action (a group) are kept or removed together.
 
 **Restore** (`history.restore`) needs a writable project and goes through the write policy of a save (secrets,
 `.git`, symlinks, read-only files, the check after the write); the file must still be the version the page showed
 (`conflict`); a copy "Before restore" of what is there is kept first, always. It writes through the server's document
 layer like `file.save` (and `file.create` for a file that is gone); the server's `history_restore` is not in the
 command enum — it would not keep what it overwrites.
+
+**Labels** (`snapshots/<project id>/marks.jsonl`, 0600 in the project's 0700 folder) name moments of a project's
+history; a label holds no file. The page puts, renames and deletes them in a writable project only and not while
+writing is paused, at most `limits.writesPerSecond` writes a second and `limits.maxMarks` labels a project; it cannot
+choose a label's time or kind, nor rename one the companion put. A name is at most `limits.maxMarkNameChars`
+characters without control, invisible or bidirectional characters, and the page shows it as text. The person may put
+labels from the terminal (`devtab history label`) in any added project, read-only ones too: the companion knows no
+edition of the page. Whatever a name says — a path, a password — stays on this machine: the journal records only the
+method, the project, the outcome and the kind of the mark, never its name, and `history.changed` carries nothing.
+Labels go with the versions of their day and with a purge; a previous version of the companion never opens the file.
+
+**Groups and the marks of git operations.** The copies the companion keeps for one action of the page that writes
+several files — a folder deleted (`file.delete`), changes discarded (`git.rollback`), Smart or Force Checkout — carry
+one group: a name the companion writes (`Before deleting the folder <path>`, `Before discarding changes`, `Before
+switching <from> → <to>`) and one time, the project's own for that group. The page cannot name a group or choose its
+time; `history.group` only reads a group's points, by the same rules (S6) as the project's feed, and asks the server
+nothing. A group copies nothing the single copies did not: a folder holding a secret is not deleted and a secret is
+not rolled back, before any copy; Smart and Force Checkout keep no copy of a secret. After a commit, an undone commit,
+a push, a pull that brought commits and a switch of branch made from the page — never what is done in a terminal —
+the companion puts a mark of kind `system` in that project's history: the operation, the commit, the branch, the branch
+it came from, the remote and the number of commits. The page has no method that puts one. Group names hold a folder's
+path and marks hold branch and remote names: both stay in the project's 0700 folder on this machine; the journal adds
+nothing for them (the operation's own line is as before, without names), a mark that could not be written is logged
+without names, and `history.changed` carries nothing. A mark beyond the project's limit (`limits.maxMarks`) is not
+written, and the operation goes on.
+
+**Renames from the page** (`snapshots/<project id>/renames.jsonl`, 0600 in the project's 0700 folder) link an old
+path to a new one: one line each, written only by `file.rename` after the rename happened and checked inside the
+project — never from the server's events, git or a guess about a rename made elsewhere — with the regular files of a
+renamed folder. A file's history across them (`renames: true`) serves each point of an earlier path by S6 of that
+point's own path; the link stands for the companion having seen a regular file at the old path when it renamed it (it
+checked that itself, without following a symlink), and the symlinks of a renamed folder are noted as symlinks, whose
+server points are never served. `diff.sides` and `history.restore` take such a point only for the file it belongs to
+and inside its stretch of time, and a restore writes into the path asked for, through the write policy; nothing is
+restored to the old path. The answers asked without `renames` are as before but for one hint (`renamedFrom`). The
+companion knows no edition: what a page asks for is the page's. A link goes with its copy "Before rename" and with a
+purge, and the journal never names it.
 
 **Purge** removes exactly three folders: the server's history folder of the project (`server-home/data/history/<16 hex
 characters>/`, a folder, not a symlink, whose `project-root` file holds exactly the project's canonical root), the
@@ -950,7 +1033,7 @@ as before.
 
 `~/Library/Application Support/DevTab.Dev/` (0700): `config.toml` (projects and their classes, trusted folders, the
 captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
-address, the browser settings, whether Open With is on and its file
+address, the local history's term and size for every project and per project, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects, the scratches' folder when the person chose
 one, the update's mode, channel and source when the person set them), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
@@ -958,13 +1041,17 @@ stopped links), `pause.json` (only while writing is paused: since when, and whet
 `terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
 `terminal-lost.json` (after how long a session of the page without a view ends, since when and who set it),
 `server-failures.json` (only once the server failed: how many times in a row, and when last),
+`history-report.json` (the counts of `devtab history report` by project id and day — batches, versions kept, gaps
+by cause, large and dropped batches — and when the companion last started and how it ended: no paths, no names, no
+contents; never sent anywhere),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
 profile folder each was found in; the profile a page opened in after the companion started the browser there), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
-included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — before each write, baseline, while away, top-up — never secrets,
-and `known.json`: when the companion last watched a project, the gaps, the paths it saw as regular files or as
-symlinks), `journal/` (actions: time, method,
+included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — its own watching's points, before and after each write, baseline, while
+away, top-up — never secrets, `known.json`: when the companion last watched a project, the gaps, the paths it saw as
+regular files or as symlinks, `tree.json`: each file's path, size, time and content hash as the companion last saw
+it, and `watch.json`: when its own watching began and last checked the whole folder), `journal/` (actions: time, method,
 project id, outcome; for a change of class: before, after, how it was confirmed; for a trusted folder: its id; for a
 write: how many files and the rule that marks a file as running code; for a push: the branch, the remote's name and
 how many commits — no paths, no addresses, no names, no contents), `logging.toml` (the debug log's setting, edited by the person; a mistake in it is named and never stops the

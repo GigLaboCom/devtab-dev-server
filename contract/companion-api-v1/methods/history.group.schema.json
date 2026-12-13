@@ -1,0 +1,161 @@
+{
+  "method": "history.group",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`history.group` parameters: a group by its key, as `history.project` (`groups`) or the answer of the action named\nit.",
+    "properties": {
+      "cursor": {
+        "default": null,
+        "description": "`next` of the previous page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "group": {
+        "description": "The group's name, at most 8192 bytes.",
+        "type": "string"
+      },
+      "groupTimeMs": {
+        "description": "The time of the group's points.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "limit": {
+        "default": null,
+        "description": "At most 500; 500 when absent.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "group",
+      "groupTimeMs"
+    ],
+    "title": "HistoryGroupParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "PointSource": {
+        "oneOf": [
+          {
+            "const": "server",
+            "description": "The server's local history.",
+            "type": "string"
+          },
+          {
+            "const": "companion",
+            "description": "The companion's own copies: before each write from the page, the baseline, the reconciliation after a stop,\nthe top-up beyond the server's limits.",
+            "type": "string"
+          },
+          {
+            "const": "commit",
+            "description": "A commit that changed the file.",
+            "type": "string"
+          }
+        ]
+      },
+      "ProjectPoint": {
+        "additionalProperties": false,
+        "description": "One point of `history.project`.",
+        "properties": {
+          "content": {
+            "description": "As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the\npoint's text (true) or answer `not-found` (false).",
+            "type": "boolean"
+          },
+          "group": {
+            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),\n`External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed\nwhile away` (what changed while the companion was not running). The points of one action have the same\n`group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its\nown and for the server's and the commits'.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "As `history.file`'s `label`: the server's `External change`, `Saved`, `Deleted`; the companion's `Before …`\ncopies, `Uncommitted when added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while\naway`, `External change`, `Deleted`, `Saved`; a commit's summary.",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "point": {
+            "type": "string"
+          },
+          "renamedTo": {
+            "description": "With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to\n(`file.rename`). Absent elsewhere.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/$defs/PointSource"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "point",
+          "path",
+          "label",
+          "source",
+          "size",
+          "timeMs",
+          "content"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`history.group`.",
+    "properties": {
+      "files": {
+        "description": "How many points the group serves in all.",
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "next": {
+        "description": "The cursor of the next page (the `point` of the last one of this page); null on the last one.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "points": {
+        "description": "The group's points served now, as `history.project` serves them, by `path` and then by `point`.",
+        "items": {
+          "$ref": "#/$defs/ProjectPoint"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "points",
+      "files"
+    ],
+    "title": "HistoryGroup",
+    "type": "object"
+  },
+  "scope": "project",
+  "summary": "The points of one group of the companion's copies (one action of the page), page by page."
+}

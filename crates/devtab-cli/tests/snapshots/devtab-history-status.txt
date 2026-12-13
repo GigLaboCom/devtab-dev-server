@@ -1,0 +1,24 @@
+Prints the term and size in effect for every project without its own, the room all the companion's
+copies take of their hard budget and the free disk space (neither is a setting), and for each
+project — added first, then removed ones whose id is remembered — its term and size with where each
+comes from (its own, all projects, the default) and the room its copies and its server's history
+take. With a project, also how many versions its copies hold, the oldest one's date (UTC), its
+folders, and whether its .openidea/settings.toml names another term or size.
+
+Changes nothing.
+
+Usage: devtab history status [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          One project: its folder or its id from `devtab list` (default: every project)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history status
+  $ devtab history status ~/code/app
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.

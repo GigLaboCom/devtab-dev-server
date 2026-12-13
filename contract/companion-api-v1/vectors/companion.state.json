@@ -15,6 +15,11 @@
           "capturedAt": null,
           "path": []
         },
+        "history": {
+          "days": 5,
+          "maxBytes": 536870912,
+          "ownProjects": 0
+        },
         "log": {
           "browser": "off"
         },
@@ -47,6 +52,11 @@
           "capturedAt": null,
           "path": []
         },
+        "history": {
+          "days": 5,
+          "maxBytes": 536870912,
+          "ownProjects": 0
+        },
         "log": {
           "browser": "off"
         },
@@ -78,6 +88,11 @@
         "env": {
           "capturedAt": null,
           "path": []
+        },
+        "history": {
+          "days": 5,
+          "maxBytes": 536870912,
+          "ownProjects": 0
         },
         "log": {
           "browser": "warn"

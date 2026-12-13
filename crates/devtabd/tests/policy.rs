@@ -2353,7 +2353,7 @@ mod writes {
 
     #[test]
     fn every_write_keeps_a_copy_of_what_was_there_first() {
-        let h = Harness::mine("w-copies");
+        let h = Harness::mine_server("w-copies");
         with_trash(&h);
         let old = std::fs::read(h.root.join("src/app.txt")).unwrap();
         let base = hash(&h, "src/app.txt");
@@ -2420,7 +2420,7 @@ mod writes {
 
     #[test]
     fn a_hundred_saves_with_new_sessions_keep_one_copy_and_one_journal_count() {
-        let h = Harness::mine("w-sessions");
+        let h = Harness::mine_server("w-sessions");
         for i in 0..100 {
             h.clock.advance(600);
             let base = hash(&h, "src/app.txt");
@@ -2450,7 +2450,7 @@ mod writes {
 
     #[test]
     fn a_stale_base_is_a_conflict_and_keeping_mine_keeps_theirs_in_a_copy() {
-        let h = Harness::mine("w-conflict");
+        let h = Harness::mine_server("w-conflict");
         let base = hash(&h, "src/app.txt");
         assert_eq!(code_of(&save(&h, "src/app.txt", &base, "mine 1\n")), "ok");
         std::fs::write(h.root.join("src/app.txt"), "theirs\n").unwrap();
@@ -2666,9 +2666,10 @@ mod writes {
         assert_eq!(deleted, json!({"trashed": true, "files": 1}));
         assert!(!h.root.join("src/new.txt").exists());
         assert!(bin.join("new.txt").exists());
+        let folder = h.result("file.delete", params("docs"));
         assert_eq!(
-            h.result("file.delete", params("docs")),
-            json!({"trashed": true, "files": 1})
+            (&folder["trashed"], &folder["files"]),
+            (&json!(true), &json!(1))
         );
         let labels: Vec<String> = h
             .sup
@@ -2696,6 +2697,92 @@ mod writes {
             "too-many-files"
         );
         assert!(h.root.join("docs/f0.txt").exists());
+    }
+
+    #[test]
+    fn deleting_a_folder_keeps_its_copies_as_one_group_and_names_it() {
+        let h = Harness::mine("w-delete-group");
+        with_trash(&h);
+        // A folder of three files, one of them binary.
+        std::fs::write(h.root.join("docs/b.txt"), "b\n").unwrap();
+        std::fs::write(h.root.join("docs/logo.bin"), b"PNG\x00\x01\x02").unwrap();
+        let deleted = h.result("file.delete", params("docs"));
+        let time = deleted["groupTimeMs"].as_u64().unwrap();
+        assert_eq!(
+            deleted,
+            json!({"trashed": true, "files": 3, "group": "Before deleting the folder docs", "groupTimeMs": time})
+        );
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut kept: Vec<(String, String, bool)> = points
+            .iter()
+            .map(|p| {
+                assert_eq!(p.group.as_deref(), Some("Before deleting the folder docs"));
+                assert_eq!((p.time_ms, p.label.as_str()), (time, "Before delete"));
+                (p.path.clone(), p.kind.clone(), p.sha256.is_some())
+            })
+            .collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                ("docs".to_owned(), "folder".to_owned(), false),
+                ("docs/b.txt".to_owned(), "file".to_owned(), true),
+                ("docs/logo.bin".to_owned(), "file".to_owned(), false),
+                ("docs/readme.md".to_owned(), "file".to_owned(), true),
+            ]
+        );
+        // The project's history serves the copies of the folder's files though the folder is gone: one entry folded,
+        // its files among the deleted ones, its hidden point of the folder never listed.
+        let feed = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(
+            feed["groups"],
+            json!([{"group": "Before deleting the folder docs", "timeMs": time, "label": "Before delete",
+                    "action": "file.delete", "files": 3, "withText": 2,
+                    "paths": ["docs/b.txt", "docs/logo.bin", "docs/readme.md"]}])
+        );
+        assert_eq!(
+            feed["deleted"],
+            json!(["docs/b.txt", "docs/logo.bin", "docs/readme.md"])
+        );
+        assert_eq!(
+            h.result(
+                "history.group",
+                json!({"project": PROJECT, "group": "Before deleting the folder docs", "groupTimeMs": time}),
+            )["files"],
+            3
+        );
+        // A copy of such a file is read; its path, whose folder is gone, has no file history and takes no restore
+        // (`not-found`) until the folder is there again.
+        let listed = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": "Before deleting the folder docs", "groupTimeMs": time}),
+        );
+        let b = listed["points"][0].clone();
+        assert_eq!(b["path"], "docs/b.txt");
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": b["point"]})
+            )["text"],
+            "b\n"
+        );
+        assert_eq!(h.code("history.file", params("docs/b.txt")), "not-found");
+        let restore = json!({"project": PROJECT, "path": "docs/b.txt", "point": b["point"], "currentHash": null});
+        assert_eq!(h.code("history.restore", restore), "not-found");
+        // A file: one copy, no group, and the answer names none.
+        let one = h.result("file.delete", params("src/new.txt"));
+        assert_eq!(one, json!({"trashed": true, "files": 1}));
+        let last = h.sup.snapshots.points(PROJECT).pop().unwrap();
+        assert_eq!((last.path.as_str(), last.group), ("src/new.txt", None));
+        // The next folder's group has a time of its own, even with the clock standing.
+        std::fs::create_dir_all(h.root.join("more")).unwrap();
+        std::fs::write(h.root.join("more/c.txt"), "c\n").unwrap();
+        let next = h.result("file.delete", params("more"));
+        assert_eq!(next["group"], "Before deleting the folder more");
+        assert!(next["groupTimeMs"].as_u64().unwrap() > time, "{next}");
     }
 
     #[test]
@@ -3136,7 +3223,7 @@ mod history {
     #[test]
     fn a_gone_file_is_served_from_its_copies_and_from_the_server_only_as_long_as_it_was_seen_regular()
      {
-        let h = Harness::mine("h-gone");
+        let h = Harness::mine_server("h-gone");
         // The clock near the real time: what the companion sees, it sees now.
         let real = devtabd::clock::SystemClock.now_ms();
         h.clock.advance(real - 1_000_000);
@@ -3203,7 +3290,7 @@ mod history {
     /// `Deleted while away` and commits is in `history.project.deleted` and is restored from its commit.
     #[test]
     fn content_says_exactly_what_history_content_and_restore_answer_for_every_source() {
-        let h = Harness::mine("h-content");
+        let h = Harness::mine_server("h-content");
         let wall_ms = devtabd::clock::SystemClock.now_ms();
         h.clock.advance(wall_ms - 1_000_000 - 120_000);
         let root = h.root.clone();
@@ -3455,7 +3542,7 @@ mod history {
 
     #[test]
     fn the_top_up_copies_what_the_server_leaves_out_and_never_a_secret_or_an_excluded_path() {
-        let h = Harness::mine("h-topup");
+        let h = Harness::mine_server("h-topup");
         std::fs::create_dir_all(h.root.join("many")).unwrap();
         let mut rels: Vec<String> = (0..450).map(|i| format!("many/f{i:03}.txt")).collect();
         for r in &rels {
@@ -3526,8 +3613,151 @@ mod history {
     }
 
     #[test]
+    fn automatic_copies_leave_out_the_server_s_names_and_never_open_a_file_a_rule_leaves_out() {
+        let h = Harness::mine_server("h-left-out");
+        let real = devtabd::clock::SystemClock.now_ms();
+        h.clock.advance(real - 1_000_000 - 120_000);
+        // Files the server's status names, none of them UTF-8: the top-up copies each one it may.
+        let left_out = [
+            "node_modules/m.js",
+            "web/target/out.txt",
+            "a.pyc",
+            "pkg/__pycache__/m.txt",
+            ".a.txt.openidea-tmp-1-0",
+        ];
+        let kept = ["targets/t.txt", "a.pyc.txt"];
+        let write_all = |h: &Harness, prefix: &[u8]| {
+            for rel in left_out.iter().chain(&kept) {
+                let path = h.root.join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, [prefix, rel.as_bytes()].concat()).unwrap();
+            }
+        };
+        write_all(&h, b"caf\xe9 ");
+        // A secret nobody may read: had it been opened, it would be noted as no regular file.
+        std::fs::write(h.root.join(".env"), "TOKEN=x\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(h.root.join(".env"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+        }
+        let named: Vec<String> = left_out
+            .iter()
+            .chain(&kept)
+            .chain(&[".env"])
+            .map(|r| (*r).to_owned())
+            .collect();
+        let root = h.root.clone();
+        let status = named.clone();
+        with_answers(&h, move |c| match c {
+            Command::VcsStatus => Some(Value::Array(
+                status
+                    .iter()
+                    .map(|r| json!({"path": root.join(r), "unstaged": "untracked"}))
+                    .collect(),
+            )),
+            _ => None,
+        });
+        let copied = |h: &Harness, label: &str| -> Vec<String> {
+            let mut paths: Vec<String> = h
+                .sup
+                .snapshots
+                .points(PROJECT)
+                .into_iter()
+                .filter(|p| p.label == label)
+                .map(|p| p.path)
+                .collect();
+            paths.sort_unstable();
+            paths
+        };
+        let unread = |h: &Harness| {
+            let known = h.sup.history.known(PROJECT);
+            assert!(known.regular.contains_key(".env"), "{known:?}");
+            assert!(!known.tainted.contains(".env"), "{known:?}");
+        };
+        // The baseline.
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "Uncommitted when added"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+        // The top-up.
+        write_all(&h, b"th\xe9 ");
+        let batch: Vec<&str> = named.iter().map(String::as_str).collect();
+        created(&h, &batch);
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "External change"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+        // The reconciliation after a stop.
+        h.sup.history_watching();
+        h.clock.advance(120_000);
+        write_all(&h, b"away ");
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        assert_eq!(
+            copied(&h, "Changed while away"),
+            ["a.pyc.txt", "targets/t.txt"]
+        );
+        unread(&h);
+    }
+
+    #[test]
+    fn a_baseline_of_more_than_5000_files_keeps_every_one_in_parts() {
+        use devtabd::snapshots::baseline::PART_FILES;
+        let h = Harness::mine("h-baseline-all");
+        let n: usize = 5_200;
+        std::fs::create_dir_all(h.root.join("many")).unwrap();
+        let rels: Vec<String> = (0..n).map(|i| format!("many/f{i:04}.txt")).collect();
+        for r in &rels {
+            std::fs::write(h.root.join(r), format!("{r}\n")).unwrap();
+        }
+        let root = h.root.clone();
+        let status = rels.clone();
+        with_answers(&h, move |c| match c {
+            Command::VcsStatus => Some(Value::Array(
+                status
+                    .iter()
+                    .map(|r| json!({"path": root.join(r), "unstaged": "untracked"}))
+                    .collect(),
+            )),
+            _ => None,
+        });
+        let writes = h.sup.snapshots.index_writes();
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut paths: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, rels);
+        assert!(
+            points
+                .iter()
+                .all(|p| p.label == "Uncommitted when added" && p.method == "baseline")
+        );
+        // One write of the index a part.
+        assert_eq!(
+            h.sup.snapshots.index_writes() - writes,
+            n.div_ceil(PART_FILES) as u64
+        );
+        assert_eq!(
+            h.sup.history.known(PROJECT).regular.len(),
+            n,
+            "every file is noted as seen"
+        );
+    }
+
+    #[test]
     fn automatic_copies_stop_at_the_budget_and_say_so() {
-        let h = Harness::mine_with("h-budget", |c| c.limits.snapshot_budget_bytes = 1);
+        let h = Harness::mine_with("h-budget", |c| {
+            c.history.watch = devtab_companion_api::admin::HistoryWatch::Server;
+            c.limits.snapshot_budget_bytes = 1;
+        });
         std::fs::write(h.root.join("big-enough.txt"), b"caf\xe9\n").unwrap();
         created(&h, &["big-enough.txt"]);
         h.sup.run_history_jobs();
@@ -3746,6 +3976,1693 @@ mod history {
             assert_eq!(labels, ["Grandchild", "Child", "Parent"]);
         }
     }
+
+    /// A mark of the project's history, put in the store now (`h.clock`), of `kind` (`user`, or `system` after a
+    /// commit); its id.
+    fn put_mark(h: &Harness, name: &str, kind: &str) -> String {
+        let time_ms = h.clock.now_ms();
+        h.sup
+            .snapshots
+            .put_mark(
+                PROJECT,
+                &|id| devtabd::snapshots::marks::StoredMark {
+                    id,
+                    time_ms,
+                    kind: kind.into(),
+                    name: name.into(),
+                    operation: (kind == "system").then(|| "commit".to_owned()),
+                    sha: None,
+                    branch: None,
+                    from: None,
+                    remote: None,
+                    commits: None,
+                },
+                1000,
+            )
+            .unwrap()
+            .id
+    }
+
+    /// A copy of `src/app.txt` kept at `time_ms`.
+    fn copy_at(h: &Harness, text: &str, time_ms: u64) {
+        h.sup
+            .snapshots
+            .record(
+                PROJECT,
+                "src/app.txt",
+                "Before save",
+                "file.save",
+                &devtabd::snapshots::store::Before::Bytes(text.as_bytes()),
+                time_ms,
+            )
+            .unwrap();
+    }
+
+    /// The names of `marks` in an answer of `history.project`.
+    fn mark_names(page: &Value) -> Vec<String> {
+        page["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn marks_come_with_the_page_of_the_project_s_history_they_fall_in() {
+        let h = Harness::new("h-marks-page");
+        let base = h.clock.now_ms();
+        for (t, text) in [(800, "a\n"), (900, "b\n"), (1000, "c\n")] {
+            copy_at(&h, text, base + t);
+        }
+        // Marks at 100, 850, 900, 950 and 1000 after the start; the one at 900 is the companion's.
+        let mut last = 0;
+        for (t, kind) in [
+            (100, "user"),
+            (850, "user"),
+            (900, "system"),
+            (950, "user"),
+            (1000, "user"),
+        ] {
+            h.clock.advance(t - last);
+            last = t;
+            put_mark(&h, &format!("at {t}"), kind);
+        }
+        // A line of a newer version is never answered.
+        let file = devtab_companion_api::layout::Layout::for_home(&h.home())
+            .snapshots()
+            .join(PROJECT)
+            .join("marks.jsonl");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let newer = format!(
+            "{{\"id\":\"m_aaaaaaaaaa\",\"timeMs\":{},\"kind\":\"pin\",\"name\":\"x\"}}\n",
+            base + 960
+        );
+        std::fs::write(&file, text + &newer).unwrap();
+        // One point a page: each mark on exactly one page, the last page takes every older one.
+        let page = |cursor: &Value| {
+            h.result(
+                "history.project",
+                json!({"project": PROJECT, "limit": 1, "cursor": cursor, "marks": true}),
+            )
+        };
+        let first = page(&Value::Null);
+        assert_eq!(mark_names(&first), ["at 1000"]);
+        let second = page(&first["next"]);
+        assert_eq!(mark_names(&second), ["at 950", "at 900"]);
+        assert_eq!(second["marks"][1]["kind"], "system");
+        assert_eq!(second["marks"][1]["operation"], "commit");
+        assert_eq!(second["marks"][0]["kind"], "user");
+        assert!(second["marks"][0].get("operation").is_none());
+        let third = page(&second["next"]);
+        assert!(third["next"].is_null());
+        assert_eq!(mark_names(&third), ["at 850", "at 100"]);
+        // `since` keeps the marks at or after it; the marks do not count against `limit`.
+        let since = h.result(
+            "history.project",
+            json!({"project": PROJECT, "since": base + 900, "marks": true}),
+        );
+        assert_eq!(mark_names(&since), ["at 1000", "at 950", "at 900"]);
+        assert_eq!(since["points"].as_array().unwrap().len(), 2);
+        // A history without points: every mark on the one page.
+        let h = Harness::new("h-marks-only");
+        put_mark(&h, "only", "user");
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["only"]);
+        assert!(page["points"].as_array().unwrap().is_empty());
+        assert!(h.server.calls().iter().all(|c| c == "history_list_dir"));
+    }
+
+    #[test]
+    fn marks_come_only_when_asked_for() {
+        let h = Harness::new("h-marks-asked");
+        copy_at(&h, "a\n", h.clock.now_ms());
+        put_mark(&h, "kept", "user");
+        for params in [
+            json!({"project": PROJECT}),
+            json!({"project": PROJECT, "marks": false}),
+        ] {
+            let page = h.result("history.project", params);
+            assert!(page.get("marks").is_none(), "{page}");
+            assert_eq!(page["points"].as_array().unwrap().len(), 1);
+        }
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["kept"]);
+        assert_eq!(
+            h.code(
+                "history.project",
+                json!({"project": PROJECT, "marks": "yes"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    /// A copy of `path` kept by the action `group` at `time_ms` (a folder deleted from the page), with its text or
+    /// without (a binary file).
+    fn group_copy(h: &Harness, path: &str, time_ms: u64, group: &str, text: Option<&str>) {
+        use devtabd::snapshots::store::Before;
+        let before = match text {
+            Some(t) => Before::Bytes(t.as_bytes()),
+            None => Before::NotKept { size: 9 },
+        };
+        h.sup
+            .snapshots
+            .record_in(
+                PROJECT,
+                path,
+                "Before delete",
+                "file.delete",
+                &before,
+                time_ms,
+                Some(group),
+            )
+            .unwrap();
+    }
+
+    /// `history.group` of `group` at `time_ms`, with `more` parameters.
+    fn group_page(h: &Harness, group: &str, time_ms: u64, more: &Value) -> ServerFrame {
+        let mut p = json!({"project": PROJECT, "group": group, "groupTimeMs": time_ms});
+        for (k, v) in more.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        h.call("history.group", p)
+    }
+
+    fn page_paths(page: &Value) -> Vec<String> {
+        page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["path"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_project_s_history_folds_each_group_and_history_group_lists_it_page_by_page() {
+        let h = Harness::new("h-groups");
+        let folder = "Before deleting the folder notes";
+        let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+        group_copy(&h, "src/app.txt", t, folder, Some("app\n"));
+        group_copy(&h, "crlf.txt", t, folder, Some("crlf\n"));
+        group_copy(&h, "image.bin", t, folder, None);
+        // The hidden point of the folder itself.
+        h.sup
+            .snapshots
+            .record_in(
+                PROJECT,
+                "notes",
+                "Before delete",
+                "file.delete",
+                &devtabd::snapshots::store::Before::Folder,
+                t,
+                Some(folder),
+            )
+            .unwrap();
+        h.clock.advance(100);
+        copy_at(&h, "later\n", h.clock.now_ms());
+        // Folded: one entry, none of its points.
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(
+            page["groups"],
+            json!([{"group": folder, "timeMs": t, "label": "Before delete", "action": "file.delete", "files": 3,
+                    "withText": 2, "paths": ["crlf.txt", "image.bin", "src/app.txt"]}])
+        );
+        let labels: Vec<&str> = page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["Before save"]);
+        // The folded points do not count against `limit`; the group comes in the window its time falls in.
+        let first = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true, "limit": 1, "since": t}),
+        );
+        assert_eq!(first["groups"].as_array().unwrap().len(), 1);
+        assert!(first["next"].is_null());
+        let later = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true, "since": t + 1}),
+        );
+        assert_eq!(later["groups"], json!([]));
+        // Without `groups`: every point as before, with its group, and no `groups`.
+        let plain = h.result("history.project", json!({"project": PROJECT}));
+        assert!(plain.get("groups").is_none(), "{plain}");
+        let grouped = plain["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["group"] == folder)
+            .count();
+        assert_eq!(grouped, 3);
+        // history.group, two a page, by path; the server is not asked.
+        h.server.clear();
+        let one = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": folder, "groupTimeMs": t, "limit": 2}),
+        );
+        assert_eq!(page_paths(&one), ["crlf.txt", "image.bin"]);
+        assert_eq!(one["files"], 3);
+        assert_eq!(one["points"][1]["content"], false);
+        assert_eq!(one["points"][0]["group"], folder);
+        assert_eq!(one["next"], one["points"][1]["point"]);
+        let two = match group_page(&h, folder, t, &json!({"limit": 2, "cursor": one["next"]})) {
+            ServerFrame::Result { result, .. } => result,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(page_paths(&two), ["src/app.txt"]);
+        assert!(two["next"].is_null());
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+        // Refusals: a cursor of another group, a group that is not there, a limit and a name out of bounds.
+        let save = plain["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["label"] == "Before save")
+            .unwrap()["point"]
+            .clone();
+        let refused = |more: Value| match group_page(&h, folder, t, &more) {
+            ServerFrame::Error { error, .. } => (
+                error.code.as_str().to_owned(),
+                error.data.unwrap_or_default()["field"].clone(),
+            ),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(json!({"cursor": save})),
+            ("invalid-params".to_owned(), json!("cursor"))
+        );
+        assert_eq!(
+            refused(json!({"limit": 0})),
+            ("invalid-params".to_owned(), json!("limit"))
+        );
+        assert_eq!(
+            refused(json!({"limit": 501})),
+            ("invalid-params".to_owned(), json!("limit"))
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": folder, "groupTimeMs": t + 1})
+            ),
+            "not-found"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": "x".repeat(8193), "groupTimeMs": t})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": "p_zzzzzzzzzz", "group": folder, "groupTimeMs": t})
+            ),
+            "not-found"
+        );
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": folder, "groupTimeMs": t, "path": "x"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn two_groups_of_one_name_stay_two() {
+        let h = Harness::new("h-groups-two");
+        let name = "Before discarding changes";
+        // Two actions one after the other, the clock standing.
+        let mut times = Vec::new();
+        for _ in 0..2 {
+            let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+            group_copy(&h, "src/app.txt", t, name, Some("app\n"));
+            group_copy(&h, "crlf.txt", t, name, Some("crlf\n"));
+            times.push(t);
+        }
+        assert_eq!(times[1], times[0] + 1);
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        let keys: Vec<(String, u64)> = page["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                (
+                    g["group"].as_str().unwrap().to_owned(),
+                    g["timeMs"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [(name.to_owned(), times[1]), (name.to_owned(), times[0])]
+        );
+        assert!(page["points"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_group_folds_only_the_points_s6_serves() {
+        let h = Harness::new("h-groups-s6");
+        let name = "Before deleting the folder x";
+        let t = h.sup.snapshots.begin_group(PROJECT, h.clock.now_ms());
+        group_copy(&h, "crlf.txt", t, name, Some("crlf\n"));
+        group_copy(&h, "bom.txt", t, name, Some("bom\n"));
+        // bom.txt is a symlink now: its point is not served, and one point is left.
+        std::fs::remove_file(h.root.join("bom.txt")).unwrap();
+        common::symlink("crlf.txt", h.root.join("bom.txt")).unwrap();
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "groups": true}),
+        );
+        assert_eq!(page["groups"], json!([]));
+        let points = page["points"].as_array().unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!(
+            (&points[0]["path"], &points[0]["group"]),
+            (&json!("crlf.txt"), &json!(name))
+        );
+        let listed = h.result(
+            "history.group",
+            json!({"project": PROJECT, "group": name, "groupTimeMs": t}),
+        );
+        assert_eq!(page_paths(&listed), ["crlf.txt"]);
+        assert_eq!(listed["files"], 1);
+        // Not one point served: not found.
+        std::fs::remove_file(h.root.join("crlf.txt")).unwrap();
+        common::symlink("bom.txt", h.root.join("crlf.txt")).unwrap();
+        assert_eq!(
+            h.code(
+                "history.group",
+                json!({"project": PROJECT, "group": name, "groupTimeMs": t})
+            ),
+            "not-found"
+        );
+    }
+
+    #[test]
+    fn a_purge_removes_the_marks_and_a_removal_keeps_them() {
+        let h = Harness::mine("h-marks-purge");
+        put_mark(&h, "before refactoring", "user");
+        let removed = h.admin_no_tty(
+            AdminRequest::Remove {
+                project: PROJECT.into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&removed), "ok", "{removed:?}");
+        let kept: Vec<String> = h
+            .sup
+            .snapshots
+            .marks(PROJECT)
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(kept, ["before refactoring"]);
+        // Added again: the same id, and its marks with it.
+        let added = h.admin_no_tty(
+            AdminRequest::Add {
+                path: h.root.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&h.root),
+        );
+        assert_eq!(h.admin_code(&added), "ok", "{added:?}");
+        assert_eq!(h.id_of(&h.root).as_deref(), Some(PROJECT));
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert_eq!(mark_names(&page), ["before refactoring"]);
+        // A purge removes them with the copies.
+        let purged = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&purged), "ok", "{purged:?}");
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "marks": true}),
+        );
+        assert!(mark_names(&page).is_empty());
+    }
+
+    /// The file of the project's marks.
+    fn marks_file(h: &Harness) -> std::path::PathBuf {
+        devtab_companion_api::layout::Layout::for_home(&h.home())
+            .snapshots()
+            .join(PROJECT)
+            .join("marks.jsonl")
+    }
+
+    fn field_of(e: &devtab_companion_api::errors::ErrorBody) -> Value {
+        e.data.as_ref().map_or(Value::Null, |d| d["field"].clone())
+    }
+
+    #[test]
+    fn labels_are_put_renamed_and_deleted_in_a_writable_project_only() {
+        use devtab_companion_api::methods::{Mark, MarkKind};
+        let view = Harness::new("h-labels-view");
+        let id = put_mark(&view, "kept", "user");
+        let before = std::fs::read(marks_file(&view)).unwrap();
+        for (method, params) in [
+            ("history.putMark", json!({"project": PROJECT, "name": "x"})),
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": id, "name": "x"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id}),
+            ),
+        ] {
+            assert_eq!(view.code(method, params), "not-mine", "{method}");
+        }
+        assert_eq!(std::fs::read(marks_file(&view)).unwrap(), before);
+        assert!(view.server.calls().is_empty());
+
+        let h = Harness::mine("h-labels");
+        let put = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "  before refactoring \t"}),
+        );
+        let mark: Mark = serde_json::from_value(put.clone()).unwrap();
+        assert!(devtabd::snapshots::marks::valid_id(&mark.id), "{put}");
+        assert_eq!(mark.kind, MarkKind::User);
+        assert_eq!(mark.name, "before refactoring");
+        assert_eq!(mark.time_ms, h.clock.now_ms());
+        assert!(mark.operation.is_none());
+        h.clock.advance(1000);
+        let renamed: Mark = serde_json::from_value(h.result(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": mark.id, "name": "before the parser rewrite"}),
+        ))
+        .unwrap();
+        assert_eq!(
+            (renamed.id.as_str(), renamed.time_ms, renamed.name.as_str()),
+            (mark.id.as_str(), mark.time_ms, "before the parser rewrite")
+        );
+        // The same name twice is allowed.
+        let twice = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "before the parser rewrite"}),
+        );
+        assert_ne!(twice["id"], put["id"]);
+        assert_eq!(
+            h.result(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": mark.id})
+            ),
+            json!({})
+        );
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1);
+        // Refusals: the name, the id, a mark that is not there; nothing is written.
+        let before = std::fs::read(marks_file(&h)).unwrap();
+        for name in ["", "   ", "a\nb", "a\tb", "a\u{202E}b", &"x".repeat(101)] {
+            let e = h.error("history.putMark", json!({"project": PROJECT, "name": name}));
+            assert_eq!(
+                (e.code, field_of(&e)),
+                (ErrorCode::InvalidParams, json!("name")),
+                "{name:?}"
+            );
+            let e = h.error(
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": twice["id"], "name": name}),
+            );
+            assert_eq!(field_of(&e), json!("name"), "{name:?}");
+        }
+        for bad in ["", "m_", "m_ABCDEFGHIJ", "s_aaaaaaaaaa", "m_aaaaaaaaaaa"] {
+            let e = h.error(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": bad}),
+            );
+            assert_eq!(
+                (e.code, field_of(&e)),
+                (ErrorCode::InvalidParams, json!("mark")),
+                "{bad:?}"
+            );
+        }
+        for (method, params) in [
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": mark.id, "name": "x"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": mark.id}),
+            ),
+        ] {
+            assert_eq!(h.code(method, params), "not-found", "{method}");
+        }
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "x", "kind": "system"})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "x", "timeMs": 5})
+            ),
+            "invalid-params"
+        );
+        assert_eq!(std::fs::read(marks_file(&h)).unwrap(), before);
+        // The server is never asked.
+        assert!(h.server.calls().is_empty(), "{:?}", h.server.calls());
+    }
+
+    #[test]
+    fn labels_wait_while_writing_is_paused_and_count_against_the_write_rate() {
+        let h = Harness::mine_with("h-labels-rate", |c| c.limits.writes_per_second = 10);
+        let put = |name: &str| h.code("history.putMark", json!({"project": PROJECT, "name": name}));
+        h.admin_no_tty(AdminRequest::Pause, None);
+        assert_eq!(put("paused"), "paused");
+        let id = put_mark(&h, "kept", "user");
+        assert_eq!(
+            h.code(
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": id, "name": "x"})
+            ),
+            "paused"
+        );
+        assert_eq!(
+            h.code(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id})
+            ),
+            "paused"
+        );
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1);
+        h.admin_no_tty(AdminRequest::Resume, None);
+        // The clock stands: ten writes in its second, the eleventh is refused.
+        for i in 0..10 {
+            assert_eq!(put(&format!("label {i}")), "ok", "{i}");
+        }
+        let e = h.error(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "one more"}),
+        );
+        assert_eq!(e.code, ErrorCode::RateLimited);
+        assert!(e.data.unwrap()["retryAfterMs"].as_u64().is_some());
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 11);
+    }
+
+    #[test]
+    fn a_label_beyond_the_limit_is_refused_and_nothing_is_written() {
+        use std::fmt::Write as _;
+        let h = Harness::mine("h-labels-limit");
+        put_mark(&h, "first", "user");
+        // The rest of the 1000 written as the store writes them.
+        let alphabet = b"abcdefghijklmnopqrstuvwxyz234567";
+        let mut text = std::fs::read_to_string(marks_file(&h)).unwrap();
+        for i in 1..1000usize {
+            let id: String = (0..10)
+                .map(|k| char::from(alphabet[(i >> (5 * (k % 2))) % 32]))
+                .collect();
+            let _ = writeln!(
+                text,
+                "{{\"id\":\"m_{id}\",\"timeMs\":{},\"kind\":\"user\",\"name\":\"label {i}\"}}",
+                h.clock.now_ms()
+            );
+        }
+        std::fs::write(marks_file(&h), &text).unwrap();
+        assert_eq!(h.sup.snapshots.marks(PROJECT).len(), 1000);
+        let e = h.error(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "one more"}),
+        );
+        assert_eq!(e.code, ErrorCode::TooManyMarks);
+        assert_eq!(e.data, Some(json!({"limit": 1000})));
+        assert_eq!(std::fs::read_to_string(marks_file(&h)).unwrap(), text);
+        // Deleting one makes room.
+        let first = h.sup.snapshots.marks(PROJECT)[0].id.clone();
+        h.result(
+            "history.deleteMark",
+            json!({"project": PROJECT, "mark": first}),
+        );
+        assert_eq!(
+            h.code(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "one more"})
+            ),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn a_system_mark_is_not_renamed_but_is_deleted() {
+        let h = Harness::mine("h-labels-system");
+        let id = put_mark(&h, "Commit 3f9a1c2 to main", "system");
+        let e = h.error(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": id, "name": "mine now"}),
+        );
+        assert_eq!(
+            (e.code, field_of(&e)),
+            (ErrorCode::InvalidParams, json!("mark"))
+        );
+        assert_eq!(
+            h.sup.snapshots.marks(PROJECT)[0].name,
+            "Commit 3f9a1c2 to main"
+        );
+        assert_eq!(
+            h.result(
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": id})
+            ),
+            json!({})
+        );
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+    }
+
+    /// The marks of `history.file {marks: true}`: (name, `at`).
+    fn file_marks(h: &Harness, path: &str) -> Vec<(String, Value)> {
+        h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": path, "marks": true}),
+        )["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["mark"]["name"].as_str().unwrap().to_owned(),
+                    m["at"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_s_history_carries_its_labels_with_the_file_at_each() {
+        use devtabd::snapshots::store::Before;
+        let h = Harness::new("h-labels-file");
+        let base = h.clock.now_ms();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("docs/readme.md") => {
+                Some(json!([
+                    {"id": "a".repeat(64), "path": path.as_path(), "timestampMs": base + 60, "label": "Saved", "size": 4},
+                ]))
+            }
+            _ => None,
+        });
+        let copy = |path: &str, label: &str, method: &str, before: &Before, t: u64| {
+            h.sup
+                .snapshots
+                .record(PROJECT, path, label, method, before, base + t)
+                .unwrap()
+        };
+        let at = |t: u64, name: &str, kind: &str| {
+            h.clock.advance(base + t - h.clock.now_ms());
+            put_mark(&h, name, kind);
+        };
+        at(0, "too early", "user");
+        copy(
+            "src/app.txt",
+            "Before save",
+            "file.save",
+            &Before::Bytes(b"one\n"),
+            10,
+        );
+        at(20, "between", "user");
+        let second = copy(
+            "src/app.txt",
+            "Before save",
+            "file.save",
+            &Before::Bytes(b"two\n"),
+            30,
+        );
+        at(40, "after", "user");
+        at(45, "Commit 3f9a1c2 to main", "system");
+        at(70, "saved", "user");
+        copy(
+            "docs/readme.md",
+            "Changed while away",
+            "reconcile",
+            &Before::NotKept { size: 9 },
+            80,
+        );
+        at(90, "binary", "user");
+        copy(
+            "src/new.txt",
+            "Deleted while away",
+            "reconcile",
+            &Before::Nothing,
+            100,
+        );
+        std::fs::remove_file(h.root.join("src/new.txt")).unwrap();
+        at(110, "gone", "user");
+        let feed_point = |path: &str, source: &str, t: u64| {
+            h.result("history.file", params(path))["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["source"] == source && p["timeMs"] == base + t)
+                .unwrap()["point"]
+                .clone()
+        };
+        // A copy before a write holds the file as it was until then; after the last point, the file as it is.
+        let c30 = feed_point("src/app.txt", "companion", 30);
+        assert!(
+            c30.as_str()
+                .unwrap()
+                .contains(second.sha256.as_deref().unwrap())
+        );
+        let now = json!({"state": "now"});
+        assert_eq!(
+            file_marks(&h, "src/app.txt"),
+            [
+                ("gone".to_owned(), now.clone()),
+                ("binary".to_owned(), now.clone()),
+                ("saved".to_owned(), now.clone()),
+                ("after".to_owned(), now.clone()),
+                (
+                    "between".to_owned(),
+                    json!({"state": "version", "point": c30})
+                ),
+            ]
+        );
+        // The server's point holds the file after the save; a copy without a text says nothing kept.
+        let s60 = feed_point("docs/readme.md", "server", 60);
+        assert_eq!(
+            file_marks(&h, "docs/readme.md"),
+            [
+                ("gone".to_owned(), json!({"state": "unknown"})),
+                ("binary".to_owned(), json!({"state": "unknown"})),
+                (
+                    "saved".to_owned(),
+                    json!({"state": "version", "point": s60})
+                ),
+            ]
+        );
+        // A file that is gone: none before its last point; `absent` after it went.
+        assert_eq!(
+            file_marks(&h, "src/new.txt"),
+            [("gone".to_owned(), json!({"state": "absent"}))]
+        );
+        // Each `at` parses into the contract's type.
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "marks": true}),
+        );
+        serde_json::from_value::<devtab_companion_api::methods::HistoryFile>(file).unwrap();
+    }
+
+    #[test]
+    fn a_file_s_history_without_the_flag_has_no_marks() {
+        let h = Harness::new("h-labels-file-flag");
+        copy_at(&h, "a\n", h.clock.now_ms());
+        put_mark(&h, "kept", "user");
+        for p in [
+            params("src/app.txt"),
+            json!({"project": PROJECT, "path": "src/app.txt", "marks": false}),
+        ] {
+            let file = h.result("history.file", p);
+            assert!(file.get("marks").is_none(), "{file}");
+            assert_eq!(file["points"].as_array().unwrap().len(), 1);
+        }
+        assert_eq!(file_marks(&h, "src/app.txt").len(), 1);
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "src/app.txt", "marks": 1})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn the_terminal_labels_any_project_even_while_writing_is_paused() {
+        let h = Harness::new("h-labels-terminal");
+        let page = h.page(
+            7,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        page.result("events.subscribe", json!({"project": PROJECT}));
+        let ask = |request| h.admin_no_tty(request, None);
+        let ok = |answer: AdminResponse| match answer {
+            AdminResponse::Ok { result } => result,
+            other => panic!("{other:?}"),
+        };
+        h.admin_no_tty(AdminRequest::Pause, None);
+        while page.waiting().is_some() {}
+        // A read-only project, writing paused: the person at the terminal labels it all the same.
+        let put = ok(ask(AdminRequest::HistoryLabel {
+            project: PROJECT.into(),
+            name: " from the terminal ".into(),
+        }));
+        assert_eq!(put["id"], PROJECT);
+        assert_eq!(put["mark"]["name"], "from the terminal");
+        assert_eq!(put["mark"]["kind"], "user");
+        assert!(put["displayPath"].as_str().is_some());
+        match page.waiting() {
+            Some(ServerFrame::Event { name, data, .. }) => {
+                assert_eq!((name.as_str(), data), ("history.changed", json!({})));
+            }
+            other => panic!("{other:?}"),
+        }
+        let label = put["mark"]["id"].as_str().unwrap().to_owned();
+        h.clock.advance(1000);
+        let system = put_mark(&h, "Commit 3f9a1c2 to main", "system");
+        // Both kinds, newest first.
+        let listed = ok(ask(AdminRequest::HistoryLabels {
+            project: PROJECT.into(),
+        }));
+        let kinds: Vec<(&str, &str)> = listed["marks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["kind"].as_str().unwrap(), m["name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("system", "Commit 3f9a1c2 to main"),
+                ("user", "from the terminal")
+            ]
+        );
+        // A system mark is not renamed; a person's is, and the answer names the name before.
+        let relabel = |mark: &str, name: &str| AdminRequest::HistoryRelabel {
+            project: PROJECT.into(),
+            mark: mark.into(),
+            name: name.into(),
+        };
+        assert_eq!(h.admin_code(&ask(relabel(&system, "mine"))), "refused");
+        let renamed = ok(ask(relabel(&label, "renamed")));
+        assert_eq!(renamed["mark"]["name"], "renamed");
+        assert_eq!(renamed["previousName"], "from the terminal");
+        // Refusals: the name, no such label, no such project.
+        for name in ["", "a\nb"] {
+            let answer = ask(AdminRequest::HistoryLabel {
+                project: PROJECT.into(),
+                name: name.into(),
+            });
+            assert_eq!(h.admin_code(&answer), "refused", "{name:?}");
+        }
+        for mark in ["m_zzzzzzzzzz", "nonsense"] {
+            let answer = ask(AdminRequest::HistoryUnlabel {
+                project: PROJECT.into(),
+                mark: mark.into(),
+            });
+            assert_eq!(h.admin_code(&answer), "not-found", "{mark}");
+        }
+        let answer = ask(AdminRequest::HistoryLabels {
+            project: "p_k2m4n6p7q2".into(),
+        });
+        assert_eq!(h.admin_code(&answer), "not-found");
+        // Deleted, of either kind: the answer is the mark that went.
+        for mark in [&label, &system] {
+            let gone = ok(ask(AdminRequest::HistoryUnlabel {
+                project: PROJECT.into(),
+                mark: mark.clone(),
+            }));
+            assert_eq!(gone["mark"]["id"], mark.as_str());
+        }
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
+        // The journal names the project and the kind, never a label's name.
+        let lines: Vec<String> = h
+            .journal()
+            .into_iter()
+            .filter(|l| l.contains("label"))
+            .collect();
+        assert!(
+            lines.iter().any(|l| l.contains("history-label")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|l| !l.contains("from the terminal") && !l.contains("renamed")),
+            "{lines:?}"
+        );
+        assert!(h.journal_has_detail(&json!({"kind": "system"})));
+    }
+
+    #[test]
+    fn a_label_tells_the_subscribed_pages_and_names_nothing() {
+        let h = Harness::mine("h-labels-event");
+        let page = h.page(
+            7,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        page.result("events.subscribe", json!({"project": PROJECT}));
+        let other = h.page(
+            8,
+            Some("chrome-extension://abcdefghijklmnopabcdefghijklmnop/"),
+        );
+        let event = |page: &common::Page| match page.waiting() {
+            Some(ServerFrame::Event {
+                name,
+                project,
+                data,
+                ..
+            }) => Some((name, project, data)),
+            None => None,
+            other => panic!("{other:?}"),
+        };
+        let mark = h.result(
+            "history.putMark",
+            json!({"project": PROJECT, "name": "secret plan"}),
+        );
+        let told = Some((
+            "history.changed".to_owned(),
+            Some(PROJECT.to_owned()),
+            json!({}),
+        ));
+        assert_eq!(event(&page), told);
+        h.result(
+            "history.renameMark",
+            json!({"project": PROJECT, "mark": mark["id"], "name": "secret plan 2"}),
+        );
+        assert_eq!(event(&page), told);
+        h.result(
+            "history.deleteMark",
+            json!({"project": PROJECT, "mark": mark["id"]}),
+        );
+        assert_eq!(event(&page), told);
+        assert_eq!(event(&page), None);
+        // A page not subscribed to the project hears nothing.
+        assert_eq!(event(&other), None);
+        // The journal: a line for each, with the kind, never the name.
+        let lines: Vec<String> = h
+            .journal()
+            .into_iter()
+            .filter(|l| l.contains("Mark"))
+            .collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("secret")), "{lines:?}");
+        assert!(h.journal_has_detail(&json!({"kind": "user"})));
+    }
+
+    /// The links of the renames the page made in the project, as (from, to, kind).
+    fn links(h: &Harness) -> Vec<(String, String, String)> {
+        h.sup
+            .snapshots
+            .renames(PROJECT)
+            .into_iter()
+            .map(|l| (l.from, l.to, l.kind))
+            .collect()
+    }
+
+    fn rename(h: &Harness, from: &str, to: &str) -> String {
+        h.code(
+            "file.rename",
+            json!({"project": PROJECT, "from": from, "to": to}),
+        )
+    }
+
+    #[test]
+    fn a_rename_that_failed_keeps_no_link() {
+        let h = Harness::mine("h-rename-refused");
+        let server = h.server.clone();
+        h.server.set_answer(move |c| match c {
+            Command::FsRename { .. } => Err(devtab_server_client::ServerError::Ide {
+                kind: "permissionDenied".into(),
+                message: "refused".into(),
+            }),
+            _ => server
+                .write_answer(c)
+                .unwrap_or_else(|| FakeServer::default_answer(c)),
+        });
+        assert_ne!(rename(&h, "src/app.txt", "lib/app.txt"), "ok");
+        assert!(h.root.join("src/app.txt").is_file());
+        // The copy before it was kept, as before; no link.
+        companion_point(&h, "src/app.txt", "Before rename");
+        assert!(links(&h).is_empty());
+        // A rename into itself writes nothing to follow either.
+        let h = Harness::mine("h-rename-itself");
+        assert_eq!(rename(&h, "src/app.txt", "src/app.txt"), "ok");
+        assert!(links(&h).is_empty());
+        // Nor one the write policy refuses before anything is done.
+        assert_eq!(rename(&h, "src/app.txt", ".env"), "secret-file");
+        assert_eq!(rename(&h, "src/app.txt", "link-out/x"), "outside-project");
+        assert!(links(&h).is_empty());
+    }
+
+    #[test]
+    fn a_rename_made_outside_is_not_followed() {
+        let h = Harness::mine("h-rename-outside");
+        // The file goes and another comes, as the server's events tell it: nothing links them.
+        std::fs::rename(h.root.join("src/app.txt"), h.root.join("src/moved.txt")).unwrap();
+        let paths = |rels: &[&str]| -> Vec<String> {
+            rels.iter()
+                .map(|r| h.root.join(r).to_string_lossy().into_owned())
+                .collect()
+        };
+        devtabd::api::events::on_server_event(
+            &h.sup,
+            Some(PROJECT),
+            &json!({"type": "fsChanged", "created": paths(&["src/moved.txt"]), "modified": [],
+                    "removed": paths(&["src/app.txt"])}),
+        );
+        h.sup.run_history_jobs();
+        assert!(links(&h).is_empty());
+        assert!(
+            !devtab_companion_api::layout::Layout::for_home(&h.home())
+                .snapshots()
+                .join(PROJECT)
+                .join("renames.jsonl")
+                .exists()
+        );
+    }
+
+    /// A file with a history, renamed on the page: `src/app.txt` saved (a copy "Before save"), then renamed to
+    /// `lib/app.txt` a second later. The server holds a "Saved" of `src/app.txt` before the rename and its "Deleted"
+    /// after it, and an "External change" of `lib/app.txt` after it. The companion never saw `src/app.txt` in a batch
+    /// of events. The times of the save and of the rename.
+    fn renamed_on_the_page(h: &Harness) -> (u64, u64) {
+        let saved = h.clock.now_ms();
+        let renamed = saved + 1000;
+        let root = h.root.clone();
+        let entry = |id: char, rel: &str, t: u64, label: &str| json!({"id": id.to_string().repeat(64), "path": root.join(rel), "timestampMs": t, "label": label, "size": 5});
+        let old = vec![
+            entry('a', "src/app.txt", saved + 10, "Saved"),
+            entry('a', "src/app.txt", renamed + 50, "Deleted"),
+        ];
+        let new = vec![entry('b', "lib/app.txt", renamed + 100, "External change")];
+        let dir =
+            json!({"entries": [old[0], old[1], new[0]], "deleted": [root.join("src/app.txt")]});
+        with_answers(h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("src/app.txt") => {
+                Some(json!(old))
+            }
+            Command::HistoryList { path } if path.as_path().ends_with("lib/app.txt") => {
+                Some(json!(new))
+            }
+            Command::HistoryListDir { .. } => Some(dir.clone()),
+            Command::HistoryContent { id } if id.starts_with('a') => Some(json!("saved before\n")),
+            Command::HistoryContent { .. } => Some(json!("mine\n")),
+            Command::VcsDiffHunks { .. } => {
+                Some(json!([{"oldStart": 0, "oldLines": 1, "start": 0, "lines": 1}]))
+            }
+            _ => None,
+        });
+        let base = hash(h, "src/app.txt");
+        assert_eq!(
+            h.code(
+                "file.save",
+                json!({"project": PROJECT, "path": "src/app.txt", "baseHash": base, "text": "mine\n"}),
+            ),
+            "ok"
+        );
+        h.clock.advance(1000);
+        assert_eq!(rename(h, "src/app.txt", "lib/app.txt"), "ok");
+        (saved, renamed)
+    }
+
+    /// (label, source, oldPath) of each point of an answer of `history.file`.
+    fn rows(file: &Value) -> Vec<(String, String, Option<String>)> {
+        file["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["source"].as_str().unwrap().to_owned(),
+                    p.get("oldPath").map(|o| o.as_str().unwrap().to_owned()),
+                )
+            })
+            .collect()
+    }
+
+    fn row(label: &str, source: &str, old: Option<&str>) -> (String, String, Option<String>) {
+        (label.into(), source.into(), old.map(str::to_owned))
+    }
+
+    #[test]
+    fn without_being_asked_the_feeds_answer_as_before_and_a_file_names_only_where_it_came_from() {
+        let h = Harness::mine_server("h-rename-unasked");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let ask = |path: &str, renames: Option<bool>| {
+            let mut params = json!({"project": PROJECT, "path": path});
+            if let Some(r) = renames {
+                params["renames"] = json!(r);
+            }
+            h.result("history.file", params)
+        };
+        // The new path: its own points, and the hint where it came from.
+        let new = ask("lib/app.txt", None);
+        assert_eq!(rows(&new), [row("External change", "server", None)]);
+        assert_eq!(
+            new["renamedFrom"],
+            json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"})
+        );
+        for absent in ["renames", "renamedAway", "marks"] {
+            assert!(new.get(absent).is_none(), "{absent}: {new}");
+        }
+        // The old path: every point of its own, as before (the server's only as S6 allowed before: the companion
+        // never saw it in a batch of events), and no hint.
+        let old = ask("src/app.txt", None);
+        assert_eq!(
+            rows(&old),
+            [
+                row("Before rename", "companion", None),
+                row("Before save", "companion", None)
+            ]
+        );
+        for absent in ["renames", "renamedAway", "renamedFrom"] {
+            assert!(old.get(absent).is_none(), "{absent}: {old}");
+        }
+        // `renames: false` is the same as no field.
+        assert_eq!(ask("lib/app.txt", Some(false)), new);
+        assert_eq!(ask("src/app.txt", Some(false)), old);
+        // The project's feed: each point under its own path, the old path among the deleted ones.
+        let project = h.result("history.project", json!({"project": PROJECT}));
+        assert_eq!(project["deleted"], json!(["src/app.txt"]));
+        let points = project["points"].as_array().unwrap();
+        assert_eq!(points.len(), 3, "{project}");
+        assert!(
+            points.iter().all(|p| p.get("renamedTo").is_none()),
+            "{project}"
+        );
+        // The parameters stay strict.
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "lib/app.txt", "renames": "yes"})
+            ),
+            "invalid-params"
+        );
+    }
+
+    #[test]
+    fn the_history_goes_on_after_a_rename_from_the_page() {
+        let h = Harness::mine_server("h-rename-follow");
+        let (saved, renamed) = renamed_on_the_page(&h);
+        // A label between the save and the rename: the file's state at it is a point of the old path.
+        let label_at = saved + 500;
+        h.sup
+            .snapshots
+            .put_mark(
+                PROJECT,
+                &|id| devtabd::snapshots::marks::StoredMark {
+                    id,
+                    time_ms: label_at,
+                    kind: "user".into(),
+                    name: "before the move".into(),
+                    operation: None,
+                    sha: None,
+                    branch: None,
+                    from: None,
+                    remote: None,
+                    commits: None,
+                },
+                1000,
+            )
+            .unwrap();
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "lib/app.txt", "renames": true, "marks": true}),
+        );
+        // Newest first: the new path's points, then the old path's up to the rename, each with its old path; the
+        // server's "Deleted" of the old path, after the rename, is not the file's.
+        assert_eq!(
+            rows(&file),
+            [
+                row("External change", "server", None),
+                row("Before rename", "companion", Some("src/app.txt")),
+                row("Saved", "server", Some("src/app.txt")),
+                row("Before save", "companion", Some("src/app.txt")),
+            ],
+            "{file}"
+        );
+        let times: Vec<u64> = file["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["timeMs"].as_u64().unwrap())
+            .collect();
+        assert_eq!(times, [renamed + 100, renamed, saved + 10, saved]);
+        let junction = json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"});
+        assert_eq!(file["renames"], json!([junction]));
+        assert_eq!(file["renamedFrom"], junction);
+        assert!(file.get("renamedAway").is_none());
+        // The point's own path is in its id: history.content reads a copy of the old path (the fixture's text).
+        let text = h.result(
+            "history.content",
+            json!({"project": PROJECT, "point": file["points"][3]["point"]}),
+        )["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.starts_with("line 01 of the app\n"), "{text}");
+        // The label is reached through the rename: the file at it is the server's "Saved" of the old path.
+        assert_eq!(file["marks"][0]["at"]["state"], "version");
+        assert_eq!(file["marks"][0]["at"]["point"], file["points"][2]["point"]);
+        // The old path asked with `renames: true`: its points went with the file renamed away.
+        let old = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "renames": true}),
+        );
+        assert!(old["points"].as_array().unwrap().is_empty(), "{old}");
+        assert_eq!(old["renames"], json!([]));
+        assert_eq!(
+            old["renamedAway"],
+            json!({"timeMs": renamed, "from": "src/app.txt", "to": "lib/app.txt"})
+        );
+        // A new file at the freed path starts its own history there (after the server's "Deleted" of the file that
+        // went: the path's own point, after the rename).
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "src/app.txt", "text": "another\n"}),
+            ),
+            "ok"
+        );
+        let freed = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "src/app.txt", "renames": true}),
+        );
+        assert_eq!(
+            rows(&freed),
+            [
+                row("Before create", "companion", None),
+                row("Deleted", "server", None)
+            ],
+            "{freed}"
+        );
+        assert!(
+            freed["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["timeMs"].as_u64().unwrap() > renamed)
+        );
+        assert_eq!(freed["renamedAway"]["to"], "lib/app.txt");
+        // A path never renamed: no junction.
+        let plain = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "docs/readme.md", "renames": true}),
+        );
+        assert_eq!(plain["renames"], json!([]));
+        assert!(plain.get("renamedFrom").is_none() && plain.get("renamedAway").is_none());
+    }
+
+    #[test]
+    fn a_folder_rename_lets_its_old_paths_be_served_and_never_a_link_inside() {
+        let h = Harness::mine_server("h-rename-folder");
+        common::symlink("app.txt", h.root.join("src/inner-link")).unwrap();
+        let before = h.clock.now_ms() - 500;
+        let root = h.root.clone();
+        with_answers(&h, move |c| match c {
+            Command::HistoryList { path } if path.as_path().ends_with("src/app.txt") => {
+                Some(json!([
+                    {"id": "c".repeat(64), "path": root.join("src/app.txt"), "timestampMs": before, "label": "Saved", "size": 5},
+                ]))
+            }
+            Command::HistoryList { path } if path.as_path().ends_with("src/inner-link") => {
+                Some(json!([
+                    {"id": "d".repeat(64), "path": root.join("src/inner-link"), "timestampMs": before, "label": "Saved", "size": 5},
+                ]))
+            }
+            Command::HistoryContent { .. } => Some(json!("outside\n")),
+            _ => None,
+        });
+        let at = h.clock.now_ms();
+        assert_eq!(rename(&h, "src", "code"), "ok");
+        // One link for the folder, with its regular files; its symlink noted as one.
+        let links = h.sup.snapshots.renames(PROJECT);
+        assert_eq!(links.len(), 1);
+        assert_eq!((links[0].kind.as_str(), links[0].time_ms), ("folder", at));
+        let mut files = links[0].files.clone();
+        files.sort();
+        assert_eq!(files, ["app.txt", "new.txt"]);
+        assert!(
+            h.sup
+                .history
+                .known(PROJECT)
+                .tainted
+                .contains("src/inner-link")
+        );
+        // A file of the folder goes on with its old path, though the old folder is gone.
+        let file = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/app.txt", "renames": true}),
+        );
+        assert_eq!(
+            rows(&file),
+            [row("Saved", "server", Some("src/app.txt"))],
+            "{file}"
+        );
+        let junction = json!({"timeMs": at, "from": "src/app.txt", "to": "code/app.txt",
+                              "folder": {"from": "src", "to": "code"}});
+        assert_eq!(file["renames"], json!([junction]));
+        // Unasked: its own points, and the hint with the folder.
+        let unasked = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/app.txt"}),
+        );
+        assert!(
+            unasked["points"].as_array().unwrap().is_empty(),
+            "{unasked}"
+        );
+        assert_eq!(unasked["renamedFrom"], junction);
+        // The symlink: never served, under its new path or its old one.
+        assert_eq!(
+            h.code(
+                "history.file",
+                json!({"project": PROJECT, "path": "code/inner-link", "renames": true}),
+            ),
+            "not-found"
+        );
+        let forged = format!(
+            "s:{}@{before}:{}",
+            "d".repeat(64),
+            devtab_server_client::pin::hex(b"src/inner-link")
+        );
+        assert_eq!(
+            h.code(
+                "history.content",
+                json!({"project": PROJECT, "point": forged})
+            ),
+            "not-found"
+        );
+        // A file made in the folder later has no past there.
+        h.clock.advance(1000);
+        assert_eq!(
+            h.code(
+                "file.create",
+                json!({"project": PROJECT, "path": "code/later.txt", "text": "later\n"}),
+            ),
+            "ok"
+        );
+        let later = h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "code/later.txt", "renames": true}),
+        );
+        assert_eq!(later["renames"], json!([]));
+        assert_eq!(rows(&later), [row("Before create", "companion", None)]);
+    }
+
+    /// The points of `lib/app.txt` across its rename, by label.
+    fn across(h: &Harness) -> std::collections::HashMap<String, String> {
+        h.result(
+            "history.file",
+            json!({"project": PROJECT, "path": "lib/app.txt", "renames": true}),
+        )["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p["point"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_point_from_before_the_rename_is_compared_with_the_file_now() {
+        let h = Harness::mine_server("h-rename-compare");
+        renamed_on_the_page(&h);
+        let points = across(&h);
+        // The server's point of the old path: read, and compared with the file as it is named now.
+        let saved = &points["Saved"];
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": saved})
+            )["text"],
+            "saved before\n"
+        );
+        let sides = h.result(
+            "diff.sides",
+            json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": saved}}),
+        );
+        assert_eq!(sides["old"]["text"], "saved before\n");
+        assert_eq!(sides["new"]["text"], "mine\n");
+        // The companion's copies of the old path, the copy before the rename too.
+        for label in ["Before save", "Before rename"] {
+            let sides = h.result(
+                "diff.sides",
+                json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": points[label]}}),
+            );
+            assert_eq!(sides["new"]["text"], "mine\n", "{label}");
+            assert!(sides["old"]["text"].is_string(), "{label}: {sides}");
+        }
+        assert_eq!(
+            h.result(
+                "diff.sides",
+                json!({"project": PROJECT, "path": "lib/app.txt", "base": {"point": points["Before rename"]}}),
+            )["old"]["text"],
+            "mine\n"
+        );
+    }
+
+    #[test]
+    fn a_point_from_before_the_rename_is_restored_into_the_file_now() {
+        let h = Harness::mine_server("h-rename-restore");
+        renamed_on_the_page(&h);
+        let points = across(&h);
+        let original = h.result(
+            "history.content",
+            json!({"project": PROJECT, "point": points["Before save"]}),
+        )["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        h.clock.advance(1000);
+        let current = hash(&h, "lib/app.txt");
+        let r = h.result(
+            "history.restore",
+            json!({"project": PROJECT, "path": "lib/app.txt", "point": points["Before save"], "currentHash": current}),
+        );
+        // Written into the file as it is named now; the name stays; the old path is not made again.
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            original
+        );
+        assert!(!h.root.join("src/app.txt").exists());
+        // "Before restore" is of the file now, and restoring it undoes the restore.
+        let before = r["before"].as_str().unwrap().to_owned();
+        assert_eq!(before, companion_point(&h, "lib/app.txt", "Before restore"));
+        assert_eq!(
+            h.result(
+                "history.content",
+                json!({"project": PROJECT, "point": before})
+            )["text"],
+            "mine\n"
+        );
+        // The server's point of the old path too.
+        h.clock.advance(1000);
+        let current = hash(&h, "lib/app.txt");
+        assert_eq!(
+            code_of(&restore(
+                &h,
+                "lib/app.txt",
+                &points["Saved"],
+                Some(&current)
+            )),
+            "ok"
+        );
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            "saved before\n"
+        );
+        assert!(!h.root.join("src/app.txt").exists());
+    }
+
+    #[test]
+    fn a_point_of_another_file_is_still_refused() {
+        let h = Harness::mine("h-rename-another");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let point = |id: char, rel: &str, t: u64| {
+            format!(
+                "s:{}@{t}:{}",
+                id.to_string().repeat(64),
+                devtab_server_client::pin::hex(rel.as_bytes())
+            )
+        };
+        let base_field = |path: &str, point: &str| {
+            let e = h.error(
+                "diff.sides",
+                json!({"project": PROJECT, "path": path, "base": {"point": point}}),
+            );
+            (
+                e.code.as_str().to_owned(),
+                e.data.map_or(Value::Null, |d| d["field"].clone()),
+            )
+        };
+        let refused = ("invalid-params".to_owned(), json!("base"));
+        let current = hash(&h, "lib/app.txt");
+        // A point of a file the history never crossed to.
+        let readme = point('a', "docs/readme.md", renamed - 500);
+        assert_eq!(base_field("lib/app.txt", &readme), refused);
+        assert_eq!(
+            code_of(&restore(&h, "lib/app.txt", &readme, Some(&current))),
+            "not-found"
+        );
+        // A point of the old path after the rename (the server's "Deleted"): not the file's any more.
+        let after = point('a', "src/app.txt", renamed + 50);
+        assert_eq!(base_field("lib/app.txt", &after), refused);
+        assert_eq!(
+            code_of(&restore(&h, "lib/app.txt", &after, Some(&current))),
+            "not-found"
+        );
+        // The old path's point, for a file that did not come from it.
+        let before = point('a', "src/app.txt", renamed - 990);
+        let readme_hash = hash(&h, "docs/readme.md");
+        assert_eq!(base_field("docs/readme.md", &before), refused);
+        assert_eq!(
+            code_of(&restore(&h, "docs/readme.md", &before, Some(&readme_hash))),
+            "not-found"
+        );
+        assert_eq!(
+            std::fs::read_to_string(h.root.join("lib/app.txt")).unwrap(),
+            "mine\n"
+        );
+    }
+
+    #[test]
+    fn the_project_feed_names_where_a_file_went_and_does_not_list_it_as_deleted() {
+        let h = Harness::mine_server("h-rename-project");
+        let (_, renamed) = renamed_on_the_page(&h);
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true}),
+        );
+        // The copy before the rename says where the file went; no other point does.
+        let named: Vec<(String, Value)> = page["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["label"].as_str().unwrap().to_owned(),
+                    p.get("renamedTo").cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("External change".to_owned(), Value::Null),
+                ("Before rename".to_owned(), json!("lib/app.txt")),
+                ("Before save".to_owned(), Value::Null),
+            ],
+            "{page}"
+        );
+        assert_eq!(page["points"][1]["path"], "src/app.txt");
+        assert_eq!(page["points"][1]["timeMs"], renamed);
+        // The old path is not among the deleted files, whatever `since` keeps.
+        assert_eq!(page["deleted"], json!([]));
+        let later = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true, "since": renamed + 60_000}),
+        );
+        assert_eq!(later["deleted"], json!([]));
+        // Not asked: as before.
+        let unasked = h.result("history.project", json!({"project": PROJECT}));
+        assert_eq!(unasked["deleted"], json!(["src/app.txt"]));
+        assert!(
+            unasked["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p.get("renamedTo").is_none())
+        );
+        // A file deleted without a rename stays among the deleted ones.
+        std::fs::remove_file(h.root.join("crlf.txt")).unwrap();
+        h.sup
+            .snapshots
+            .record(
+                PROJECT,
+                "crlf.txt",
+                "Deleted while away",
+                "reconcile",
+                &devtabd::snapshots::store::Before::Nothing,
+                h.clock.now_ms(),
+            )
+            .unwrap();
+        let page = h.result(
+            "history.project",
+            json!({"project": PROJECT, "renames": true}),
+        );
+        assert_eq!(page["deleted"], json!(["crlf.txt"]));
+    }
+
+    #[test]
+    fn a_purge_removes_the_links() {
+        let h = Harness::mine("h-rename-purge");
+        let at = h.clock.now_ms();
+        assert_eq!(rename(&h, "src/app.txt", "lib/app.txt"), "ok");
+        assert_eq!(
+            links(&h),
+            [("src/app.txt".into(), "lib/app.txt".into(), "file".into())]
+        );
+        // The link has the time of its copy "Before rename" (its anchor); the known state is not told the old path
+        // was a regular file (the link says it, for the history across the rename only).
+        let link = &h.sup.snapshots.renames(PROJECT)[0];
+        assert_eq!(link.time_ms, at);
+        assert_eq!(link.method, "file.rename");
+        assert!(
+            h.sup
+                .snapshots
+                .points(PROJECT)
+                .iter()
+                .any(|p| p.path == "src/app.txt" && p.label == "Before rename" && p.time_ms == at)
+        );
+        assert_eq!(
+            h.sup.history.known(PROJECT).regular.get("src/app.txt"),
+            None
+        );
+        // Removed and added again: the same id, the links with it.
+        let removed = h.admin_no_tty(
+            AdminRequest::Remove {
+                project: PROJECT.into(),
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&removed), "ok", "{removed:?}");
+        let added = h.admin_no_tty(
+            AdminRequest::Add {
+                path: h.root.to_string_lossy().into_owned(),
+                write: false,
+                tty: false,
+            },
+            Some(&h.root),
+        );
+        assert_eq!(h.admin_code(&added), "ok", "{added:?}");
+        assert_eq!(links(&h).len(), 1);
+        // A purge takes them with the copies.
+        let purged = h.admin_no_tty(
+            AdminRequest::HistoryPurge {
+                project: PROJECT.into(),
+                yes: true,
+                tty: false,
+            },
+            None,
+        );
+        assert_eq!(h.admin_code(&purged), "ok", "{purged:?}");
+        assert!(links(&h).is_empty());
+        // The journal names the rename's method and count, never a path.
+        assert!(h.journal().iter().all(|l| !l.contains("lib/app.txt")));
+    }
 }
 
 /// The pause of writing (§3, §9.1): one row per write method — `paused` while paused, nothing reaches the server or
@@ -3875,6 +5792,18 @@ mod pause {
                 "history.restore",
                 json!({"project": PROJECT, "path": "src/app.txt", "point": "s:zz@1:61", "currentHash": app}),
             ),
+            (
+                "history.putMark",
+                json!({"project": PROJECT, "name": "paused"}),
+            ),
+            (
+                "history.renameMark",
+                json!({"project": PROJECT, "mark": "m_aaaaaaaaaa", "name": "paused"}),
+            ),
+            (
+                "history.deleteMark",
+                json!({"project": PROJECT, "mark": "m_aaaaaaaaaa"}),
+            ),
         ]
     }
 
@@ -3938,6 +5867,7 @@ mod pause {
         assert!(!h.root.join("n.txt").exists() && !h.root.join("n").exists());
         assert_eq!(std::fs::read(&note).unwrap(), b"a\n");
         assert!(h.sup.snapshots.points(PROJECT).is_empty());
+        assert!(h.sup.snapshots.marks(PROJECT).is_empty());
         assert_eq!(page.result("scratch.list", json!({})), json!([]));
         // Each refusal has its line, without a path.
         let refused: Vec<String> = h

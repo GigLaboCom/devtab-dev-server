@@ -1,0 +1,24 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-status 1  "devtab-history-status " 
+.SH NAME
+devtab\-history\-status \- Show how long and how much local history is kept, and the room it takes
+.SH SYNOPSIS
+\fBdevtab history status\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
+.SH DESCRIPTION
+Prints the term and size in effect for every project without its own, the room all the companion\*(Aqs copies take of their hard budget and the free disk space (neither is a setting), and for each project — added first, then removed ones whose id is remembered — its term and size with where each comes from (its own, all projects, the default) and the room its copies and its server\*(Aqs history take. With a project, also how many versions its copies hold, the oldest one\*(Aqs date (UTC), its folders, and whether its .openidea/settings.toml names another term or size.
+.PP
+Changes nothing.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fIPATH|ID\fR]
+One project: its folder or its id from `devtab list` (default: every project)
+.SH EXTRA
+Examples:
+  $ devtab history status
+  $ devtab history status ~/code/app
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.

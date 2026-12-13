@@ -43,6 +43,14 @@ pub fn open(root: &Path) -> Option<gix::Repository> {
     gix::open_opts(work_tree.unwrap_or(git_dir), gix::open::Options::isolated()).ok()
 }
 
+/// The short name of the branch HEAD is on in the repository of the project at `root` ([`open`]); `None` on a detached
+/// HEAD or when it cannot be read this way. Nothing runs.
+pub fn current_branch(root: &Path) -> Option<String> {
+    let repo = open(root)?;
+    let head = repo.head_name().ok()??;
+    Some(head.as_ref().shorten().to_string())
+}
+
 /// What the repository of the project at `root` ([`open`]) says; `None` when it cannot be read this way (the caller
 /// keeps the server's answer).
 pub fn read(root: &Path) -> Option<Tracking> {

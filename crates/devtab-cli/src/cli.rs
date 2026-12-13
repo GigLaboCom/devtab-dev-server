@@ -418,6 +418,54 @@ pub enum HistoryCommand {
         after_long_help = h::HISTORY_INCLUDE_AFTER
     )]
     Include(HistoryPatternArgs),
+    #[command(
+        about = h::HISTORY_KEEP_ABOUT,
+        long_about = h::HISTORY_KEEP_LONG,
+        after_long_help = h::HISTORY_KEEP_AFTER
+    )]
+    Keep(HistoryKeepArgs),
+    #[command(
+        about = h::HISTORY_STATUS_ABOUT,
+        long_about = h::HISTORY_STATUS_LONG,
+        after_long_help = h::HISTORY_STATUS_AFTER
+    )]
+    Status(HistoryStatusArgs),
+    #[command(
+        about = h::HISTORY_WATCH_ABOUT,
+        long_about = h::HISTORY_WATCH_LONG,
+        after_long_help = h::HISTORY_WATCH_AFTER
+    )]
+    Watch(HistoryWatchArgs),
+    #[command(
+        about = h::HISTORY_LABEL_ABOUT,
+        long_about = h::HISTORY_LABEL_LONG,
+        after_long_help = h::HISTORY_LABEL_AFTER
+    )]
+    Label(HistoryLabelArgs),
+    #[command(
+        about = h::HISTORY_LABELS_ABOUT,
+        long_about = h::HISTORY_LABELS_LONG,
+        after_long_help = h::HISTORY_LABELS_AFTER
+    )]
+    Labels(HistoryLabelsArgs),
+    #[command(
+        about = h::HISTORY_RELABEL_ABOUT,
+        long_about = h::HISTORY_RELABEL_LONG,
+        after_long_help = h::HISTORY_RELABEL_AFTER
+    )]
+    Relabel(HistoryRelabelArgs),
+    #[command(
+        about = h::HISTORY_UNLABEL_ABOUT,
+        long_about = h::HISTORY_UNLABEL_LONG,
+        after_long_help = h::HISTORY_UNLABEL_AFTER
+    )]
+    Unlabel(HistoryUnlabelArgs),
+    #[command(
+        about = h::HISTORY_REPORT_ABOUT,
+        long_about = h::HISTORY_REPORT_LONG,
+        after_long_help = h::HISTORY_REPORT_AFTER
+    )]
+    Report(HistoryReportArgs),
 }
 
 #[derive(Debug, Args)]
@@ -428,6 +476,117 @@ pub struct HistoryPurgeArgs {
     /// Delete without asking (for scripts and sessions without a terminal)
     #[arg(long)]
     pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)] // command-line flags
+pub struct HistoryKeepArgs {
+    /// The project: its folder or its id from `devtab list`; also a removed project (default: the current folder)
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Every project without a term or size of its own (and open files)
+    #[arg(long)]
+    pub all: bool,
+    /// Working days to keep: days on which something was kept (1 to 365)
+    #[arg(long, value_name = "N")]
+    pub days: Option<u32>,
+    /// Per project, in each of the two stores: 64 MiB to 2 GiB (512 MiB, 1 GiB)
+    #[arg(long, value_name = "SIZE")]
+    pub size: Option<String>,
+    /// Take the project's own values back (with --all: back to 5 days and 512 MiB)
+    #[arg(long)]
+    pub reset: bool,
+    /// Do not ask, even when versions would be removed (scripts)
+    #[arg(long)]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryStatusArgs {
+    /// One project: its folder or its id from `devtab list` (default: every project)
+    #[arg(value_name = "PATH|ID")]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum HistoryWatchMode {
+    /// The companion's own watching of each project's files
+    Own,
+    /// The server's own history, as before
+    Server,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryWatchArgs {
+    /// own: the companion's own watching (the default); server: the server's own history, as before — kept for one
+    /// release. Without it, print who records and how each project is watched
+    #[arg(value_enum, value_name = "own|server", hide_possible_values = true)]
+    pub mode: Option<HistoryWatchMode>,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryLabelArgs {
+    /// The label's name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+    #[arg(value_name = "NAME")]
+    pub name: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryLabelsArgs {
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryRelabelArgs {
+    /// The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+    #[arg(value_name = "ID")]
+    pub mark: String,
+    /// The new name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+    #[arg(value_name = "NAME")]
+    pub name: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryUnlabelArgs {
+    /// The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+    #[arg(value_name = "ID")]
+    pub mark: String,
+    /// The project: its folder or its id from `devtab list` (default: the current folder)
+    #[arg(long, value_name = "PATH|ID", default_value = ".")]
+    pub project: String,
+    /// Print the companion's answer as one line of JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryReportArgs {
+    /// One project: its folder or its id from `devtab list`; also a removed one (default: all)
+    #[arg(long, value_name = "PATH|ID")]
+    pub project: Option<String>,
+    /// Print the report as one JSON object, with project ids and numbers only (no paths)
+    #[arg(long)]
+    pub json: bool,
+    /// Start counting again for every project (takes no --project)
+    #[arg(long)]
+    pub reset: bool,
 }
 
 #[derive(Debug, Args)]

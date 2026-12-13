@@ -21,7 +21,8 @@ pub const MAX_GAPS: usize = 100;
 /// A server point of a deleted path is served up to this long after the companion last saw a regular file there.
 pub const SEEN_SLACK_MS: u64 = 2_000;
 
-/// A stretch of time in which the companion did not watch the project.
+/// A stretch of time in which the companion did not watch the project, or — with `cause` — watched it while the
+/// system did not report every change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEntry {
@@ -29,6 +30,10 @@ pub struct GapEntry {
     pub to: u64,
     /// Files the reconciliation found changed or gone in it.
     pub paths: u64,
+    /// Why, when the companion was running (`lost-events`); absent for a stretch it did not watch. An earlier
+    /// version reads the entry without it, and drops it when it writes the file again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<devtab_companion_api::methods::GapCause>,
 }
 
 /// The known state of one project.
@@ -201,6 +206,7 @@ mod tests {
                         from: i as u64,
                         to: i as u64 + 1,
                         paths: 0,
+                        cause: None,
                     });
                 }
             })
@@ -216,5 +222,53 @@ mod tests {
         assert_eq!(mode(&dir.join(p)), 0o700);
         assert!(store.update("../x", |_| ()).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_gap_says_its_cause_only_when_it_has_one() {
+        use devtab_companion_api::methods::GapCause;
+        let away = GapEntry {
+            from: 1,
+            to: 2,
+            paths: 3,
+            cause: None,
+        };
+        let lost = GapEntry {
+            cause: Some(GapCause::LostEvents),
+            ..away
+        };
+        assert_eq!(
+            serde_json::to_string(&away).unwrap(),
+            "{\"from\":1,\"to\":2,\"paths\":3}"
+        );
+        assert_eq!(
+            serde_json::to_string(&lost).unwrap(),
+            "{\"from\":1,\"to\":2,\"paths\":3,\"cause\":\"lost-events\"}"
+        );
+        // A file of an earlier version reads as it was; the cause round-trips.
+        let read: GapEntry = serde_json::from_str("{\"from\":1,\"to\":2,\"paths\":3}").unwrap();
+        assert_eq!(read, away);
+        let read: GapEntry = serde_json::from_str(&serde_json::to_string(&lost).unwrap()).unwrap();
+        assert_eq!(read, lost);
+        // The API's gap and event say it the same way, and only when there is one.
+        let gap = devtab_companion_api::methods::Gap {
+            from: 1,
+            to: 2,
+            cause: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&gap).unwrap(),
+            serde_json::json!({"from": 1, "to": 2})
+        );
+        let event = devtab_companion_api::events::HistoryGap {
+            from: 1,
+            to: 2,
+            paths: 3,
+            cause: Some(GapCause::LostEvents),
+        };
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            serde_json::json!({"from": 1, "to": 2, "paths": 3, "cause": "lost-events"})
+        );
     }
 }

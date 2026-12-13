@@ -41,8 +41,27 @@ impl NewLineEnds {
     }
 }
 
-/// The server's own settings (`<server home>/config/settings.toml`), written before every start; the companion owns
-/// that folder, and a change made there by hand is overwritten.
+/// How long and how much local history the server keeps for a project, in its own units: working days
+/// (`files.localHistoryDays`) and MiB of contents (`files.localHistoryMaxMb`, which the server multiplies by
+/// 1024 × 1024). The companion's values in effect for the project (`[history]`, `devtab history keep`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerKeep {
+    pub days: u32,
+    pub max_mb: u32,
+}
+
+impl Default for ServerKeep {
+    /// The server's own defaults, which are the companion's: five working days, 512 MiB.
+    fn default() -> Self {
+        Self {
+            days: 5,
+            max_mb: 512,
+        }
+    }
+}
+
+/// The server's own settings (`<server home>/config/settings.toml`), written before every start and before every
+/// opening of a project; the companion owns that folder, and a change made there by hand is overwritten.
 ///
 /// `EditorConfig` is off. With it on, the pinned server resolves `.editorconfig` files on every `doc_open` — in the
 /// project and in every folder above it, up to `/` — and takes `end_of_line` as the document's line ends: a CRLF
@@ -56,23 +75,52 @@ impl NewLineEnds {
 /// project's settings layer (`.openidea/settings.toml`) naming `lineSeparator` is stronger, as the server merges it
 /// over these; the supervisor decides each new file's line ends itself (`.editorconfig` and `.gitattributes` first,
 /// `devtabd::line_ends`) and tells the server when they differ.
-pub fn server_settings(line_ends: NewLineEnds) -> String {
+///
+/// The history's term and size are always named (`keep`), the defaults too: the server reads this file whenever it
+/// opens a project and prunes that project's history by them, so the companion writes each project's values right
+/// before it opens the project.
+pub fn server_settings(line_ends: NewLineEnds, keep: ServerKeep) -> String {
     format!(
         "\
-# Written by the DevTab.Dev companion before it starts the server; changes here are overwritten.
+# Written by the DevTab.Dev companion before it starts the server and before it opens each project; changes here \
+are overwritten.
 [editor.codeStyle]
 editorconfig = false
 lineSeparator = \"{}\"
+
+[files]
+localHistoryDays = {}
+localHistoryMaxMb = {}
 ",
-        line_ends.as_str()
+        line_ends.as_str(),
+        keep.days,
+        keep.max_mb
     )
 }
 
-/// Writes [`server_settings`] with `line_ends` into the server's state folder (created as needed).
-pub fn prepare_home(server_home: &Path, line_ends: NewLineEnds) -> std::io::Result<()> {
+/// Writes [`server_settings`] into the server's state folder (created as needed): before the server starts.
+pub fn prepare_home(
+    server_home: &Path,
+    line_ends: NewLineEnds,
+    keep: ServerKeep,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(server_home.join("config"))?;
+    write_settings(server_home, line_ends, keep)
+}
+
+/// Writes [`server_settings`] over the server's settings file, through a temporary file renamed over it: before the
+/// companion opens a project. Only the `config` folder is made when it is missing, never the state folder itself.
+pub fn write_settings(
+    server_home: &Path,
+    line_ends: NewLineEnds,
+    keep: ServerKeep,
+) -> std::io::Result<()> {
     use std::io::Write as _;
     let config = server_home.join("config");
-    std::fs::create_dir_all(&config)?;
+    match std::fs::create_dir(&config) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
     let file = config.join("settings.toml");
     let tmp = config.join("settings.toml.devtab-tmp");
     {
@@ -83,7 +131,7 @@ pub fn prepare_home(server_home: &Path, line_ends: NewLineEnds) -> std::io::Resu
                 .truncate(true),
         )
         .open(&tmp)?;
-        f.write_all(server_settings(line_ends).as_bytes())?;
+        f.write_all(server_settings(line_ends, keep).as_bytes())?;
     }
     std::fs::rename(tmp, file)
 }
@@ -138,14 +186,14 @@ mod tests {
         let file = dir.join("config/settings.toml");
         let read =
             || -> toml::Table { toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
-        prepare_home(&dir, NewLineEnds::Lf).unwrap();
+        prepare_home(&dir, NewLineEnds::Lf, ServerKeep::default()).unwrap();
         std::fs::write(
             &file,
             "[editor.codeStyle]\neditorconfig = true\nlineSeparator = \"system\"\n",
         )
         .unwrap();
         for (ends, value) in [(NewLineEnds::Crlf, "crlf"), (NewLineEnds::Lf, "lf")] {
-            prepare_home(&dir, ends).unwrap();
+            prepare_home(&dir, ends, ServerKeep::default()).unwrap();
             let table = read();
             assert_eq!(
                 table["editor"]["codeStyle"]["editorconfig"],
@@ -162,6 +210,56 @@ mod tests {
             (NewLineEnds::Crlf, NewLineEnds::Lf)
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_server_s_settings_name_the_history_term_and_size() {
+        let dir = std::env::temp_dir().join(format!("devtab-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("config/settings.toml");
+        let read =
+            || -> toml::Table { toml::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+        let int = |v: i64| toml::Value::Integer(v);
+        // Named at the defaults too.
+        prepare_home(&dir, NewLineEnds::Crlf, ServerKeep::default()).unwrap();
+        let table = read();
+        assert_eq!(table["files"]["localHistoryDays"], int(5));
+        assert_eq!(table["files"]["localHistoryMaxMb"], int(512));
+        assert_eq!(
+            table["editor"]["codeStyle"]["lineSeparator"],
+            toml::Value::String("crlf".into())
+        );
+        // Before an opening: another project's values, the other keys as they were; nothing else is left.
+        write_settings(
+            &dir,
+            NewLineEnds::Crlf,
+            ServerKeep {
+                days: 30,
+                max_mb: 1024,
+            },
+        )
+        .unwrap();
+        let table = read();
+        assert_eq!(table["files"]["localHistoryDays"], int(30));
+        assert_eq!(table["files"]["localHistoryMaxMb"], int(1024));
+        assert_eq!(
+            table["editor"]["codeStyle"]["editorconfig"],
+            toml::Value::Boolean(false)
+        );
+        assert_eq!(
+            table["editor"]["codeStyle"]["lineSeparator"],
+            toml::Value::String("crlf".into())
+        );
+        let names: Vec<_> = std::fs::read_dir(dir.join("config"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names, ["settings.toml"]);
+        // The state folder is not made by a write before an opening.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(write_settings(&dir, NewLineEnds::Lf, ServerKeep::default()).is_err());
+        assert!(!dir.exists());
     }
 
     #[test]

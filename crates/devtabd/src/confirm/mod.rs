@@ -58,6 +58,8 @@ pub enum Asked {
     ChangeEnv,
     /// Delete a project's local history (`history.requestPurge`, `devtab history purge`).
     PurgeHistory,
+    /// Keep less local history, removing versions now (`devtab history keep`).
+    ShortenHistory,
     /// Show a file outside the added projects that a link names, read-only.
     OpenLink,
     /// Let the page push a project to a remote for the first time (§6.9).

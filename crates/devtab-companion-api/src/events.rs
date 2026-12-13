@@ -1,7 +1,7 @@
 //! Events (§4.7): sent as `event` frames, for projects the connection subscribed to (`events.subscribe`), or
 //! about the companion itself (`project` null).
 
-use crate::methods::{ProjectClass, ProjectRunState, RelPath, SymbolsStatus, Via};
+use crate::methods::{GapCause, ProjectClass, ProjectRunState, RelPath, SymbolsStatus, Via};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -49,18 +49,28 @@ pub struct ProjectChanged {
 pub struct ProjectsChanged {}
 
 /// `history.gap`: the companion did not watch the project from `from` to `to` (it was stopped, also when its server
-/// failed, or the project was removed); on its return it reconciled the files and kept copies of `paths` files
-/// changed or gone meanwhile. The history may miss versions in between.
+/// failed, or the project was removed), or — with `cause` — it watched but the system did not report every change;
+/// then it checked the files and kept copies of `paths` files changed or gone meanwhile. The history may miss
+/// versions in between.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HistoryGap {
-    /// When the companion last watched the project (ms since the epoch).
+    /// When the companion last watched the project (ms since the epoch), or last checked it whole.
     pub from: u64,
-    /// When it watched again.
+    /// When it watched again, or checked it whole again.
     pub to: u64,
     /// Files changed or gone in between that the companion kept a point of.
     pub paths: u64,
+    /// As the `cause` of a gap in `history.file`: absent when the companion did not watch the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<GapCause>,
 }
+
+/// `history.changed`: the project's marks changed — put, renamed, deleted, or put by the companion after its git
+/// operation; read the feeds again if they are shown. No data.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryChanged {}
 
 /// `open.requested`: a person opened a file (`devtab open`), or made or opened a scratch (`devtab scratch new`, the
 /// menu bar's New Scratch…, `devtab scratch open`; only to a page that named `scratch` in `page.activity.opens`), and
@@ -186,6 +196,12 @@ pub const EVENTS: &[EventInfo] = &[
         schema: || schemars::schema_for!(HistoryGap),
     },
     EventInfo {
+        name: "history.changed",
+        summary: "The project's marks changed (put, renamed, deleted, or put by the companion after its git \
+                  operation); read the feeds again if they are shown. No data: the event names no mark.",
+        schema: || schemars::schema_for!(HistoryChanged),
+    },
+    EventInfo {
         name: "projects.changed",
         summary: "Sent to every connection (`project` null): a project was added or removed, a class changed, or a \
                   trusted folder changed; read `projects.list` and `locations.list` again.",
@@ -259,4 +275,23 @@ pub const EVENTS: &[EventInfo] = &[
 /// The names of [`EVENTS`], as `welcome.events` gives them.
 pub fn event_names() -> Vec<String> {
     EVENTS.iter().map(|e| e.name.to_owned()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_of_the_marks_is_told_without_data() {
+        assert!(event_names().contains(&"history.changed".to_owned()));
+        let schema = serde_json::to_value(schemars::schema_for!(HistoryChanged)).unwrap();
+        assert!(
+            schema
+                .get("properties")
+                .is_none_or(|p| p.as_object().is_some_and(serde_json::Map::is_empty)),
+            "{schema}"
+        );
+        assert_eq!(schema["additionalProperties"], false, "{schema}");
+        assert!(serde_json::from_str::<HistoryChanged>(r#"{"mark":"m_aaaaaaaaaa"}"#).is_err());
+    }
 }

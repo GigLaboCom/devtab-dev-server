@@ -21,6 +21,17 @@
         "additionalProperties": false,
         "description": "A stretch of time without history.",
         "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GapCause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the history may miss changes in the stretch. Absent: the companion did not watch the project (it was\nstopped, or the project was removed). `lost-events`: the companion was running, and the system did not report\nsome changes of files; the companion checked the whole project then and kept what it found changed."
+          },
           "from": {
             "format": "uint64",
             "minimum": 0,
@@ -37,6 +48,16 @@
           "to"
         ],
         "type": "object"
+      },
+      "GapCause": {
+        "description": "Why a stretch of a project's history may miss changes while the companion was running.",
+        "oneOf": [
+          {
+            "const": "lost-events",
+            "description": "The system did not report some changes of files (it said it lost events, or the companion's queue of them\nwas full); the companion checked the whole project and kept what it found changed.",
+            "type": "string"
+          }
+        ]
       },
       "ProjectClass": {
         "oneOf": [

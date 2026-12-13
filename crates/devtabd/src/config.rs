@@ -4,11 +4,12 @@
 //! longer used), how the server runs git (`[server] git`) and the line ends of new files (`[server] line_separator`),
 //! the deletion policy, the permissions to push
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
-//! (`[secrets]`), the scratches' folder (`[scratches]`), how the companion updates itself (`[update]`). Versioned. The open files themselves are kept apart, in
-//! `open-files.json` (`crate::open_files`).
+//! (`[secrets]`), the scratches' folder (`[scratches]`), how the companion updates itself (`[update]`), the local
+//! history's term and size and who records the changes made outside the page (`[history]`). Versioned. The open
+//! files themselves are kept apart, in `open-files.json` (`crate::open_files`).
 
 use devtab_companion_api::admin::{
-    BrowserKind, ExtensionChannel, LineSeparator, LinkOutside, ServerGit, WhenClosed,
+    BrowserKind, ExtensionChannel, HistoryWatch, LineSeparator, LinkOutside, ServerGit, WhenClosed,
 };
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
@@ -77,6 +78,94 @@ pub struct Config {
         skip_serializing_if = "devtab_update::settings::Section::is_empty"
     )]
     pub update: devtab_update::settings::Section,
+    /// How long and how much local history is kept, for every project and per project (`devtab history keep`).
+    #[serde(default, skip_serializing_if = "HistorySection::is_default")]
+    pub history: HistorySection,
+}
+
+/// `[history]`: the local history's term and size per project, for every project and per project
+/// (`devtab history keep`); absent values follow the next level, then the defaults (5 working days, 512 MiB). And who
+/// records the changes made outside the page (`devtab history watch`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySection {
+    /// Working days kept for every project without its own (1–365).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    /// MiB kept per project in each store for every project without its own (64–2048).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mib: Option<u32>,
+    /// Who records the changes made outside the page (`devtab history watch`): the companion's own watching (`own`,
+    /// the default) or the server's own history (`server`, kept for one release). Not written while it is the default.
+    #[serde(default, skip_serializing_if = "is_default_watch")]
+    pub watch: HistoryWatch,
+    /// A project's own values, by id; kept while the id is remembered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, HistoryKeep>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_default_watch(watch: &HistoryWatch) -> bool {
+    *watch == HistoryWatch::default()
+}
+
+/// `[history.projects.<id>]`: a project's own term and size; absent values follow `[history]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryKeep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mib: Option<u32>,
+}
+
+impl HistoryKeep {
+    pub fn is_empty(&self) -> bool {
+        self.days.is_none() && self.max_mib.is_none()
+    }
+}
+
+impl HistorySection {
+    pub fn is_default(&self) -> bool {
+        self.days.is_none()
+            && self.max_mib.is_none()
+            && is_default_watch(&self.watch)
+            && self.projects.is_empty()
+    }
+
+    /// Why the section is not used: a value out of its bounds, or a key that is not a project id.
+    fn check(&self) -> Result<(), ConfigError> {
+        use crate::snapshots::retention::{MAX_DAYS, MAX_MAX_MIB, MIN_DAYS, MIN_MAX_MIB};
+        let check = |table: &str, days: Option<u32>, max_mib: Option<u32>| {
+            if let Some(n) = days.filter(|n| !(MIN_DAYS..=MAX_DAYS).contains(n)) {
+                return Err(ConfigError(format!(
+                    "config.toml: {table} days = {n}: a whole number of working days from {MIN_DAYS} to {MAX_DAYS}"
+                )));
+            }
+            if let Some(n) = max_mib.filter(|n| !(MIN_MAX_MIB..=MAX_MAX_MIB).contains(n)) {
+                return Err(ConfigError(format!(
+                    "config.toml: {table} max_mib = {n}: a whole number of MiB from {MIN_MAX_MIB} to {MAX_MAX_MIB}"
+                )));
+            }
+            Ok(())
+        };
+        check("[history]", self.days, self.max_mib)?;
+        for (id, keep) in &self.projects {
+            if devtab_server_client::Window::for_project(id).is_none() {
+                return Err(ConfigError(format!(
+                    "config.toml: [history.projects] {id} is not a project id"
+                )));
+            }
+            check(&format!("[history.projects.{id}]"), keep.days, keep.max_mib)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the values of projects that are neither added nor remembered as removed.
+    pub fn forget_unknown(&mut self, known: &dyn Fn(&str) -> bool) {
+        self.projects
+            .retain(|id, keep| known(id) && !keep.is_empty());
+    }
 }
 
 /// `[scratches]`: `dir`, the scratches' folder the person chose (absolute; `crate::scratches::check_dir` decided
@@ -387,6 +476,7 @@ impl Default for Config {
             integration: IntegrationSection::default(),
             scratches: ScratchesSection::default(),
             update: devtab_update::settings::Section::default(),
+            history: HistorySection::default(),
         }
     }
 }
@@ -492,7 +582,19 @@ impl Config {
                 }
             }
         }
+        config.history.check()?;
         Ok(config)
+    }
+
+    /// Forgets the history's values of ids that are neither added nor remembered as removed (a hand edit).
+    pub fn forget_unknown_history(&mut self) {
+        let known: std::collections::HashSet<String> = self
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .chain(self.removed.iter().map(|r| r.id.clone()))
+            .collect();
+        self.history.forget_unknown(&|id| known.contains(id));
     }
 
     /// Reads `config.toml`; a missing file is the default configuration.
@@ -545,6 +647,11 @@ pub fn new_file_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
 /// A new scratch id: `s_` and 10 base32 characters.
 pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("s_", taken)
+}
+
+/// A new id of a mark of a project's history: `m_` and 10 base32 characters.
+pub fn new_mark_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("m_", taken)
 }
 
 /// A new graph snapshot id: `g_` and 10 base32 characters.
@@ -926,6 +1033,135 @@ mod tests {
             "version = 1\n[secrets]\nadd = [\"*.vault\"]\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_history_section_round_trips_is_left_out_at_its_defaults_and_is_checked() {
+        // Not written while nothing is set: an older companion reads the file.
+        assert!(
+            !toml::to_string_pretty(&Config::default())
+                .unwrap()
+                .contains("history")
+        );
+        assert!(Config::parse("version = 1\n").unwrap().history.is_default());
+        let mut c = Config::default();
+        c.history.days = Some(10);
+        c.history.projects.insert(
+            "p_abcdefgh23".into(),
+            HistoryKeep {
+                days: Some(30),
+                max_mib: None,
+            },
+        );
+        c.history.projects.insert(
+            "p_k2m4n6p7q2".into(),
+            HistoryKeep {
+                days: None,
+                max_mib: Some(256),
+            },
+        );
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[history]\ndays = 10\n")
+                && text.contains("[history.projects.p_abcdefgh23]\ndays = 30\n")
+                && text.contains("[history.projects.p_k2m4n6p7q2]\nmax_mib = 256\n")
+                && !text.contains("max_mib = 512"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Every bound, in [history] and in a project's own table.
+        for (key, value, ok) in [
+            ("days", 0, false),
+            ("days", 1, true),
+            ("days", 365, true),
+            ("days", 366, false),
+            ("max_mib", 63, false),
+            ("max_mib", 64, true),
+            ("max_mib", 2048, true),
+            ("max_mib", 2049, false),
+        ] {
+            for table in ["history", "history.projects.p_abcdefgh23"] {
+                let parsed = Config::parse(&format!("version = 1\n[{table}]\n{key} = {value}\n"));
+                assert_eq!(parsed.is_ok(), ok, "[{table}] {key} = {value}");
+                if let Err(e) = parsed {
+                    assert!(
+                        e.0.contains(&format!("[{table}] {key} = {value}: a whole number of")),
+                        "{e}"
+                    );
+                }
+            }
+        }
+        for (bad, says) in [
+            (
+                "version = 1\n[history.projects.app]\ndays = 3\n",
+                "[history.projects] app is not a project id",
+            ),
+            ("version = 1\n[history]\ndays = -1\n", "does not parse"),
+            ("version = 1\n[history]\nmax_mb = 100\n", "does not parse"),
+            (
+                "version = 1\n[history.projects.p_abcdefgh23]\nterm = 3\n",
+                "does not parse",
+            ),
+        ] {
+            let e = Config::parse(bad).unwrap_err();
+            assert!(e.0.contains(says), "{bad}: {e}");
+        }
+        // A project's values are forgotten with its id, and an empty table is not kept.
+        let mut c = Config::parse(
+            "version = 1\n[[removed]]\nid = \"p_abcdefgh23\"\nroot = \"/r/a\"\n\
+             [history.projects.p_abcdefgh23]\ndays = 3\n[history.projects.p_k2m4n6p7q2]\ndays = 4\n",
+        )
+        .unwrap();
+        c.history
+            .projects
+            .insert("p_z7y6x5w4v3".into(), HistoryKeep::default());
+        c.forget_unknown_history();
+        assert_eq!(
+            c.history.projects.keys().collect::<Vec<_>>(),
+            ["p_abcdefgh23"]
+        );
+    }
+
+    #[test]
+    fn who_records_outside_changes_is_written_only_when_it_is_not_the_default() {
+        assert_eq!(HistoryWatch::default(), HistoryWatch::Own);
+        let parsed = Config::parse("version = 1\n").unwrap();
+        assert_eq!(parsed.history.watch, HistoryWatch::Own);
+        // The default is not written, whether it was named or not.
+        let named = Config::parse("version = 1\n[history]\nwatch = \"own\"\n").unwrap();
+        assert!(named.history.is_default());
+        assert!(!toml::to_string_pretty(&named).unwrap().contains("history"));
+        // The other value is, beside the term, before a project's own table.
+        let mut c = Config::default();
+        c.history.watch = HistoryWatch::Server;
+        assert!(!c.history.is_default());
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("[history]\nwatch = \"server\"\n"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        c.history.days = Some(7);
+        c.history.projects.insert(
+            "p_abcdefgh23".into(),
+            HistoryKeep {
+                days: Some(30),
+                max_mib: None,
+            },
+        );
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("[history]\ndays = 7\nwatch = \"server\"\n")
+                && text.contains("[history.projects.p_abcdefgh23]\ndays = 30\n"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Any other word, or a project's own value, does not parse.
+        for bad in [
+            "version = 1\n[history]\nwatch = \"off\"\n",
+            "version = 1\n[history]\nwatch = true\n",
+            "version = 1\n[history.projects.p_abcdefgh23]\nwatch = \"own\"\n",
+        ] {
+            let e = Config::parse(bad).unwrap_err();
+            assert!(e.0.contains("does not parse"), "{bad}: {e}");
         }
     }
 

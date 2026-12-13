@@ -172,6 +172,7 @@ fn main() {
         devtabd::server::in_process(
             layout.server_home(),
             devtab_server_client::setup::NewLineEnds::Lf,
+            devtab_server_client::setup::ServerKeep::default(),
             Arc::new(devtabd::clock::SystemClock),
         ),
         Arc::new(|_, _| {}),

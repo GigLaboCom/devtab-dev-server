@@ -1,0 +1,4 @@
+# The width of the server the two files derived from it come from (src/watch.rs, src/rules.rs), so that they stay
+# close to upstream and its later fixes carry over line for line; the rest of the repository keeps the default.
+max_width = 120
+use_small_heuristics = "Max"

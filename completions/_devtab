@@ -221,6 +221,78 @@ _arguments "${_arguments_options[@]}" : \
 ':pattern -- The pattern\: `*` any characters in a name, `?` one, `**` any folders; without / a name anywhere, with / from the project'\''s root; a trailing / matches folders only:_default' \
 && ret=0
 ;;
+(keep)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\`; also a removed project (default\: the current folder)]:PATH|ID:_default' \
+'--days=[Working days to keep\: days on which something was kept (1 to 365)]:N:_default' \
+'--size=[Per project, in each of the two stores\: 64 MiB to 2 GiB (512 MiB, 1 GiB)]:SIZE:_default' \
+'--all[Every project without a term or size of its own (and open files)]' \
+'--reset[Take the project'\''s own values back (with --all\: back to 5 days and 512 MiB)]' \
+'--yes[Do not ask, even when versions would be removed (scripts)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::project -- One project\: its folder or its id from `devtab list` (default\: every project):_default' \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::mode -- own\: the companion'\''s own watching (the default); server\: the server'\''s own history, as before — kept for one release. Without it, print who records and how each project is watched:((own\:"The companion'\''s own watching of each project'\''s files"
+server\:"The server'\''s own history, as before"))' \
+&& ret=0
+;;
+(label)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'--json[Print the companion'\''s answer as one line of JSON]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':name -- The label'\''s name\: 1 to 100 characters, without a line end, a tab or an invisible character (quote it):_default' \
+&& ret=0
+;;
+(labels)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'--json[Print the companion'\''s answer as one line of JSON]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(relabel)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'--json[Print the companion'\''s answer as one line of JSON]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':mark -- The label'\''s id, as `devtab history labels` shows it (m_ and 10 characters):_default' \
+':name -- The new name\: 1 to 100 characters, without a line end, a tab or an invisible character (quote it):_default' \
+&& ret=0
+;;
+(unlabel)
+_arguments "${_arguments_options[@]}" : \
+'--project=[The project\: its folder or its id from \`devtab list\` (default\: the current folder)]:PATH|ID:_default' \
+'--json[Print the companion'\''s answer as one line of JSON]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':mark -- The label'\''s id, as `devtab history labels` shows it (m_ and 10 characters):_default' \
+&& ret=0
+;;
+(report)
+_arguments "${_arguments_options[@]}" : \
+'--project=[One project\: its folder or its id from \`devtab list\`; also a removed one (default\: all)]:PATH|ID:_default' \
+'--json[Print the report as one JSON object, with project ids and numbers only (no paths)]' \
+'--reset[Start counting again for every project (takes no --project)]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (help)
 _arguments "${_arguments_options[@]}" : \
 ":: :_devtab__subcmd__history__subcmd__help_commands" \
@@ -242,6 +314,38 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (include)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(keep)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(label)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(labels)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(relabel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(unlabel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(report)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -1354,6 +1458,38 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(keep)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(status)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(watch)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(label)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(labels)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(relabel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(unlabel)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(report)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
         esac
     ;;
 esac
@@ -1776,7 +1912,7 @@ _devtab_commands() {
 'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
 'push-forget:Forget the page'\''s permissions to push the project of the current folder' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
-'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
+'history:The local history of your projects\: how long it is kept, delete a project'\''s, choose what the companion'\''s copies leave out, put labels' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find or change their folder' \
@@ -2027,7 +2163,7 @@ _devtab__subcmd__help_commands() {
 'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
 'push-forget:Forget the page'\''s permissions to push the project of the current folder' \
 'env:The environment git and its hooks run with\: capture it, show it, add folders and variables' \
-'history:The local history of your projects\: delete a project'\''s, choose what the companion'\''s copies leave out' \
+'history:The local history of your projects\: how long it is kept, delete a project'\''s, choose what the companion'\''s copies leave out, put labels' \
 'open:Open one file on the extension'\''s Projects page, writable unless a rule makes it read-only' \
 'files:The files you opened with \`devtab open\`\: list them, forget them, choose whether files that run by themselves are writable' \
 'scratch:The scratches the page keeps on disk\: make one and open the page on it, list them, find or change their folder' \
@@ -2171,6 +2307,14 @@ _devtab__subcmd__help__subcmd__history_commands() {
 'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
 'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
 'include:Take back a pattern excluded from a project'\''s automatic copies' \
+'keep:Set how long and how much local history the companion keeps, for a project or for all' \
+'status:Show how long and how much local history is kept, and the room it takes' \
+'watch:Show or choose who records the changes made outside the page\: the companion'\''s own watching, or the server'\''s history as before' \
+'label:Put a label — a name for this moment — in a project'\''s local history' \
+'labels:List the labels in a project'\''s local history, newest first' \
+'relabel:Rename a label in a project'\''s local history' \
+'unlabel:Delete a label from a project'\''s local history' \
+'report:Count how complete the local history is\: working sessions, gaps, lost events, changes kept without their version' \
     )
     _describe -t commands 'devtab help history commands' commands "$@"
 }
@@ -2184,10 +2328,50 @@ _devtab__subcmd__help__subcmd__history__subcmd__include_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help history include commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__keep_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__label_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__label_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history label commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__labels_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__labels_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history labels commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__purge_commands] )) ||
 _devtab__subcmd__help__subcmd__history__subcmd__purge_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help history purge commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__relabel_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__relabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history relabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__report_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__report_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history report commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__status_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__unlabel_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__unlabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history unlabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__history__subcmd__watch_commands] )) ||
+_devtab__subcmd__help__subcmd__history__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help history watch commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__init_commands] )) ||
 _devtab__subcmd__help__subcmd__init_commands() {
@@ -2560,6 +2744,14 @@ _devtab__subcmd__history_commands() {
 'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
 'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
 'include:Take back a pattern excluded from a project'\''s automatic copies' \
+'keep:Set how long and how much local history the companion keeps, for a project or for all' \
+'status:Show how long and how much local history is kept, and the room it takes' \
+'watch:Show or choose who records the changes made outside the page\: the companion'\''s own watching, or the server'\''s history as before' \
+'label:Put a label — a name for this moment — in a project'\''s local history' \
+'labels:List the labels in a project'\''s local history, newest first' \
+'relabel:Rename a label in a project'\''s local history' \
+'unlabel:Delete a label from a project'\''s local history' \
+'report:Count how complete the local history is\: working sessions, gaps, lost events, changes kept without their version' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab history commands' commands "$@"
@@ -2575,6 +2767,14 @@ _devtab__subcmd__history__subcmd__help_commands() {
 'purge:Delete a project'\''s local history\: the server'\''s and the companion'\''s copies of its files' \
 'exclude:Leave paths matching a pattern out of a project'\''s automatic copies' \
 'include:Take back a pattern excluded from a project'\''s automatic copies' \
+'keep:Set how long and how much local history the companion keeps, for a project or for all' \
+'status:Show how long and how much local history is kept, and the room it takes' \
+'watch:Show or choose who records the changes made outside the page\: the companion'\''s own watching, or the server'\''s history as before' \
+'label:Put a label — a name for this moment — in a project'\''s local history' \
+'labels:List the labels in a project'\''s local history, newest first' \
+'relabel:Rename a label in a project'\''s local history' \
+'unlabel:Delete a label from a project'\''s local history' \
+'report:Count how complete the local history is\: working sessions, gaps, lost events, changes kept without their version' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
     _describe -t commands 'devtab history help commands' commands "$@"
@@ -2594,20 +2794,100 @@ _devtab__subcmd__history__subcmd__help__subcmd__include_commands() {
     local commands; commands=()
     _describe -t commands 'devtab history help include commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__keep_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__label_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__label_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help label commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__labels_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__labels_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help labels commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__purge_commands] )) ||
 _devtab__subcmd__history__subcmd__help__subcmd__purge_commands() {
     local commands; commands=()
     _describe -t commands 'devtab history help purge commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__relabel_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__relabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help relabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__report_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__report_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help report commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__status_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__unlabel_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__unlabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help unlabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__help__subcmd__watch_commands] )) ||
+_devtab__subcmd__history__subcmd__help__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history help watch commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__history__subcmd__include_commands] )) ||
 _devtab__subcmd__history__subcmd__include_commands() {
     local commands; commands=()
     _describe -t commands 'devtab history include commands' commands "$@"
 }
+(( $+functions[_devtab__subcmd__history__subcmd__keep_commands] )) ||
+_devtab__subcmd__history__subcmd__keep_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history keep commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__label_commands] )) ||
+_devtab__subcmd__history__subcmd__label_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history label commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__labels_commands] )) ||
+_devtab__subcmd__history__subcmd__labels_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history labels commands' commands "$@"
+}
 (( $+functions[_devtab__subcmd__history__subcmd__purge_commands] )) ||
 _devtab__subcmd__history__subcmd__purge_commands() {
     local commands; commands=()
     _describe -t commands 'devtab history purge commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__relabel_commands] )) ||
+_devtab__subcmd__history__subcmd__relabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history relabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__report_commands] )) ||
+_devtab__subcmd__history__subcmd__report_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history report commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__status_commands] )) ||
+_devtab__subcmd__history__subcmd__status_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history status commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__unlabel_commands] )) ||
+_devtab__subcmd__history__subcmd__unlabel_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history unlabel commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__history__subcmd__watch_commands] )) ||
+_devtab__subcmd__history__subcmd__watch_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab history watch commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__init_commands] )) ||
 _devtab__subcmd__init_commands() {

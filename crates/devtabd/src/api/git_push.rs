@@ -4,7 +4,8 @@
 //! goes (`push-detached`, `push-remote-ambiguous`) against what the page saw (`stale-selection`); the person's
 //! permission for this remote's address (the companion's window, or `confirmation-unavailable` naming
 //! `devtab push-allow`); then the person's git, its output redacted (credentials, the home folder). The journal gets the branch, the remote's
-//! name, the number of commits and the outcome — never an address or an output.
+//! name, the number of commits and the outcome — never an address or an output. A push that went leaves a mark of the
+//! companion's own in the project's history (`history::mark_operation`).
 
 use super::conn::Cancel;
 use super::{Call, invalid_field, params, to_value};
@@ -351,6 +352,17 @@ pub fn push(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
         .classify());
     }
+    super::history::mark_operation(
+        call,
+        project,
+        &super::history::SystemMark::push(
+            t.head.clone(),
+            &t.remote,
+            &t.target,
+            &t.branch,
+            pending.count,
+        ),
+    );
     to_value(&Pushed {
         pushed: pending.count,
         remote: t.remote.clone(),

@@ -1,0 +1,34 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-relabel 1  "devtab-history-relabel " 
+.SH NAME
+devtab\-history\-relabel \- Rename a label in a project\*(Aqs local history
+.SH SYNOPSIS
+\fBdevtab history relabel\fR [\fB\-\-project\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIID\fR> <\fINAME\fR> 
+.SH DESCRIPTION
+Gives a label another name, by the label\*(Aqs id (`devtab history labels` lists them). Its time and id stay. The name follows the rule of `devtab history label`. Only a label a person put is renamed; one the companion put for its git operation is not.
+.PP
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+.PP
+To undo: `devtab history relabel` with the old name, which the command prints.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-\-json\fR
+Print the companion\*(Aqs answer as one line of JSON
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIID\fR>
+The label\*(Aqs id, as `devtab history labels` shows it (m_ and 10 characters)
+.TP
+<\fINAME\fR>
+The new name: 1 to 100 characters, without a line end, a tab or an invisible character (quote it)
+.SH EXTRA
+Examples:
+  $ devtab history relabel \-\-project p_abcdefgh23 m_k3j5h7g9a2 "before the parser rewrite"
+
+Exit codes: 0 done; 1 no such project or label; 3 refused: the name breaks the rule, or the label is the companion\*(Aqs; 4 the companion is not running.

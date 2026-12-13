@@ -12,6 +12,7 @@
 //! companion does). It touches only files the server creates or finds empty, never the line ends of a file with
 //! text. Any other value (`cr`, a typo the server would read as `system`) is refused.
 
+use crate::snapshots::retention::Keep;
 use std::path::Path;
 use toml::Value;
 
@@ -26,14 +27,6 @@ struct Watched {
 
 /// The keys of the layer that change what the server keeps or how it writes files.
 const WATCHED: &[Watched] = &[
-    Watched {
-        path: &["files", "localHistoryDays"],
-        default: Some(|v| v.as_integer() == Some(5)),
-    },
-    Watched {
-        path: &["files", "localHistoryMaxMb"],
-        default: Some(|v| v.as_integer() == Some(512)),
-    },
     Watched {
         path: &["files", "exclude"],
         default: None,
@@ -86,8 +79,12 @@ fn empty(v: &Value) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerRefused(pub String);
 
-/// Checks the settings layer of the project at `root` (canonical).
-pub fn check(root: &Path) -> Result<(), LayerRefused> {
+/// The keys of the history's term and size in the server's settings.
+pub const HISTORY_DAYS_KEY: &str = "files.localHistoryDays";
+pub const HISTORY_MAX_KEY: &str = "files.localHistoryMaxMb";
+
+/// Checks the settings layer of the project at `root` (canonical), whose history keeps `keep`.
+pub fn check(root: &Path, keep: &Keep) -> Result<(), LayerRefused> {
     let dir = root.join(".openidea");
     match std::fs::symlink_metadata(dir.join("workspace.json")) {
         Ok(_) => {
@@ -119,7 +116,38 @@ pub fn check(root: &Path) -> Result<(), LayerRefused> {
             std::io::Read::read_to_string(&mut f, &mut s).map(|_| s)
         })
         .map_err(|_| LayerRefused("its .openidea/settings.toml cannot be read".into()))?;
-    keys_changed(&text)
+    keys_changed(&text, keep)
+}
+
+/// The history's keys the layer of the project at `root` names whose values differ from `keep`, each with the
+/// value as written and the companion's: what `devtab history keep` and `devtab history status` warn of. Nothing
+/// when the layer is missing, cannot be read or does not parse ([`check`] says so).
+pub fn history_differs(root: &Path, keep: &Keep) -> Vec<(&'static str, String, u32)> {
+    let file = root.join(".openidea/settings.toml");
+    let Ok(meta) = std::fs::symlink_metadata(&file) else {
+        return Vec::new();
+    };
+    if !meta.file_type().is_file() || meta.len() > MAX_LAYER_BYTES {
+        return Vec::new();
+    }
+    let mut text = String::new();
+    let read = crate::sys::open_read_nofollow(&file)
+        .and_then(|mut f| std::io::Read::read_to_string(&mut f, &mut text));
+    match (read, text.parse::<toml::Table>()) {
+        (Ok(_), Ok(table)) => history_keys_differ(&Value::Table(table), keep),
+        _ => Vec::new(),
+    }
+}
+
+fn history_keys_differ(root: &Value, keep: &Keep) -> Vec<(&'static str, String, u32)> {
+    let max_mib = u32::try_from(keep.max_bytes / (1024 * 1024)).unwrap_or(u32::MAX);
+    [(HISTORY_DAYS_KEY, keep.days), (HISTORY_MAX_KEY, max_mib)]
+        .into_iter()
+        .filter_map(|(key, ours)| {
+            let value = key.split('.').try_fold(root, |v, k| v.get(k))?;
+            (value.as_integer() != Some(i64::from(ours))).then(|| (key, value.to_string(), ours))
+        })
+        .collect()
 }
 
 /// The line ends of new files the layer of the project at `root` names (`editor.codeStyle.lineSeparator`: `lf`,
@@ -144,8 +172,9 @@ pub fn line_separator(root: &Path) -> Option<devtab_companion_api::admin::LineSe
     LineSeparator::ALL.into_iter().find(|l| l.as_str() == value)
 }
 
-/// The watched keys a layer's text changes; refused when the text does not parse (the server might read it).
-pub fn keys_changed(text: &str) -> Result<(), LayerRefused> {
+/// The watched keys a layer's text changes, and the history's keys it names with other values than `keep`; refused
+/// when the text does not parse (the server might read it).
+pub fn keys_changed(text: &str, keep: &Keep) -> Result<(), LayerRefused> {
     let Ok(table) = text.parse::<toml::Table>() else {
         return Err(LayerRefused(
             "its .openidea/settings.toml does not parse, so the companion cannot tell what it changes".into(),
@@ -160,20 +189,101 @@ pub fn keys_changed(text: &str) -> Result<(), LayerRefused> {
         })
         .map(|w| w.path.join("."))
         .collect();
-    if changed.is_empty() {
-        Ok(())
-    } else {
-        Err(LayerRefused(format!(
+    let mut reasons = Vec::new();
+    if !changed.is_empty() {
+        reasons.push(format!(
             "its .openidea/settings.toml sets {}, which changes what the server keeps in local history or how it \
              writes files",
             changed.join(", ")
-        )))
+        ));
+    }
+    for (key, value, ours) in history_keys_differ(&root, keep) {
+        reasons.push(format!(
+            "its .openidea/settings.toml sets {key} = {value}, but the companion keeps {ours} for this project: \
+             remove the key or set the same value (`devtab history status <folder>`)"
+        ));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(LayerRefused(reasons.join("; ")))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DEFAULT: Keep = Keep {
+        days: 5,
+        max_bytes: 512 * 1024 * 1024,
+    };
+
+    fn keys_changed(text: &str) -> Result<(), LayerRefused> {
+        super::keys_changed(text, &DEFAULT)
+    }
+
+    #[test]
+    fn a_layer_naming_the_term_in_effect_is_allowed_any_other_is_refused() {
+        let ours = Keep {
+            days: 30,
+            max_bytes: 1024 * 1024 * 1024,
+        };
+        let check = |text: &str| super::keys_changed(text, &ours);
+        // Equal, or not named: allowed.
+        assert!(check("").is_ok());
+        assert!(check("[files]\nlocalHistoryDays = 30\nlocalHistoryMaxMb = 1024\n").is_ok());
+        assert!(check("files.localHistoryDays = 30\n").is_ok());
+        // Smaller or larger: refused, naming the key, the layer's value and the companion's.
+        for (text, says) in [
+            (
+                "[files]\nlocalHistoryDays = 5\n",
+                "files.localHistoryDays = 5, but the companion keeps 30",
+            ),
+            (
+                "[files]\nlocalHistoryDays = 31\n",
+                "files.localHistoryDays = 31, but the companion keeps 30",
+            ),
+            (
+                "[files]\nlocalHistoryMaxMb = 512\n",
+                "files.localHistoryMaxMb = 512, but the companion keeps 1024",
+            ),
+            (
+                "[files]\nlocalHistoryMaxMb = 4096\n",
+                "files.localHistoryMaxMb = 4096, but the companion keeps 1024",
+            ),
+            (
+                "[files]\nlocalHistoryDays = \"30\"\n",
+                "files.localHistoryDays = \"30\", but the companion keeps 30",
+            ),
+        ] {
+            let LayerRefused(why) = check(text).unwrap_err();
+            assert!(why.contains(says), "{text:?}: {why}");
+            assert!(
+                why.contains("remove the key or set the same value"),
+                "{why}"
+            );
+        }
+        // The defaults are not special any more: a layer naming them is refused once the term is another.
+        assert!(check("[files]\nlocalHistoryDays = 5\nlocalHistoryMaxMb = 512\n").is_err());
+        assert!(keys_changed("[files]\nlocalHistoryDays = 5\nlocalHistoryMaxMb = 512\n").is_ok());
+        // What the command warns of: the keys that differ, read from the project's layer.
+        let root = std::env::temp_dir().join(format!("devtabd-layer-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".openidea")).unwrap();
+        assert!(history_differs(&root, &ours).is_empty());
+        std::fs::write(
+            root.join(".openidea/settings.toml"),
+            "[files]\nlocalHistoryDays = 5\nlocalHistoryMaxMb = 1024\n",
+        )
+        .unwrap();
+        assert_eq!(
+            history_differs(&root, &ours),
+            [(HISTORY_DAYS_KEY, "5".to_owned(), 30)]
+        );
+        assert_eq!(history_differs(&root, &DEFAULT).len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn layers_that_change_history_or_writing_are_refused() {

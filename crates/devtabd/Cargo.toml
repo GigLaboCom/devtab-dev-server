@@ -31,6 +31,8 @@ gix.workspace = true
 ide-workspace.workspace = true
 notify.workspace = true
 portable-pty.workspace = true
+# The companion's own watching of the projects' files (`snapshots::watch`).
+devtab-watch.workspace = true
 
 # One server inside the test's own process, started as `devtabd` starts it: its own `main`, no other thread.
 

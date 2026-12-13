@@ -67,6 +67,23 @@ pub struct CompanionState {
     /// Whether the companion takes the page's diagnostics (`log.write`), and at what level. Companions older than
     /// `log.write` do not send it.
     pub log: LogState,
+    /// How long and how much local history is kept for every project without its own, and how many projects have
+    /// their own. Companions older than the setting do not send it.
+    pub history: HistoryKeepState,
+}
+
+/// `companion.state.history`: the local history's term and size for every project without its own, and how many
+/// projects have their own. Only the person changes them (`devtab history keep`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryKeepState {
+    /// Working days kept: days (UTC) on which something was kept; 1–365.
+    #[schemars(range(min = 1, max = 365))]
+    pub days: u32,
+    /// Bytes kept per project in each of the two stores (the server's history and the companion's copies).
+    pub max_bytes: u64,
+    /// Added projects with a term or size of their own.
+    pub own_projects: u32,
 }
 
 /// `companion.state.log`.
@@ -207,6 +224,20 @@ pub struct ProjectStateResult {
 pub struct Gap {
     pub from: u64,
     pub to: u64,
+    /// Why the history may miss changes in the stretch. Absent: the companion did not watch the project (it was
+    /// stopped, or the project was removed). `lost-events`: the companion was running, and the system did not report
+    /// some changes of files; the companion checked the whole project then and kept what it found changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<GapCause>,
+}
+
+/// Why a stretch of a project's history may miss changes while the companion was running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GapCause {
+    /// The system did not report some changes of files (it said it lost events, or the companion's queue of them
+    /// was full); the companion checked the whole project and kept what it found changed.
+    LostEvents,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -784,7 +815,8 @@ pub enum DiffBase {
     Named(NamedBase),
     /// A commit: 7 to 64 hexadecimal characters.
     Rev { rev: String },
-    /// A history point from `history.file` / `history.project`.
+    /// A history point from `history.file` / `history.project` of this file, also from before a rename the page
+    /// made (`oldPath`).
     Point { point: String },
 }
 
@@ -1567,25 +1599,35 @@ pub struct HistoryPoint {
     pub point: String,
     /// The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,
     /// `Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when
-    /// added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a
-    /// commit's summary.
+    /// added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`,
+    /// `Deleted`, `Saved` (the last three also from the companion's own watching of the project's files: a change
+    /// on disk, a file gone, a write of the page as it landed on disk); a commit's summary.
     pub label: String,
     pub source: PointSource,
     pub size: u64,
     pub time_ms: u64,
     /// Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and
     /// `history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —
-    /// a moment the companion noted without a text (`Before create`, `Deleted while away`, a write's `Before …`
-    /// of a binary file or of one above the text limit) or a commit that does not hold the file (the commit that
-    /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
-    /// this field do not send it.
+    /// a moment the companion noted without a text (`Before create`, `Deleted while away`, `Deleted`, a write's
+    /// `Before …` or a change of a binary file or of one above the text limit) or a commit that does not hold the
+    /// file (the commit that deleted it). Both while the path stays as it was (a symlink there serves no point).
+    /// Companions older than this field do not send it.
     pub content: bool,
-    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
-    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
-    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
-    /// commits'.
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
+    /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),
+    /// `External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed
+    /// while away` (what changed while the companion was not running). The points of one action have the same
+    /// `group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its
+    /// own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from
+    /// before a rename or move the page made (`renames`). Absent for a point of the path asked for. `history.content`
+    /// reads it; `diff.sides` compares it with the file now and `history.restore` writes it into the file now — both
+    /// with the path asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<RelPath>,
 }
 
 /// `history.file`.
@@ -1596,6 +1638,91 @@ pub struct HistoryFile {
     pub points: Vec<HistoryPoint>,
     /// Stretches of time in which the companion did not watch the project (the history may miss changes there).
     pub gaps: Vec<Gap>,
+    /// With `marks: true`: the user marks the file's history reaches (a served point at or before each), newest
+    /// first, each with the file's state then; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<FileMark>>,
+    /// With `renames: true`: where the history crosses a rename or move the page made through the companion
+    /// (`file.rename`), newest first: the points at or after `timeMs` are of `to`, those at or before it of `from`
+    /// (their `oldPath`); empty when there is none. Absent without `renames: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renames: Option<Vec<RenameJunction>>,
+    /// With `renames: true`: the path's earlier points went with a file the page renamed or moved away from it (`to`,
+    /// at `timeMs`): they are in that file's history, not in this one. Absent when that did not happen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_away: Option<RenamedAway>,
+    /// Whatever was asked: the newest rename or move the page made that brought the file to this path — its earlier
+    /// points are served with `renames: true`. Absent when the path was not renamed to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<RenameJunction>,
+}
+
+/// Where a file's history crosses a rename or move the page made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameJunction {
+    pub time_ms: u64,
+    pub from: RelPath,
+    pub to: RelPath,
+    /// Set when the file moved with its folder: the folder's paths before and after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderRename>,
+}
+
+/// A folder's paths before and after a rename or move the page made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FolderRename {
+    pub from: RelPath,
+    pub to: RelPath,
+}
+
+/// A path whose earlier points went with a file the page renamed or moved away from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenamedAway {
+    pub time_ms: u64,
+    pub from: RelPath,
+    pub to: RelPath,
+}
+
+/// `history.file` parameters. A field added later is optional, as `marks` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryFileParams {
+    pub project: ProjectId,
+    pub path: RelPath,
+    /// Also the user marks the file's history reaches, each with the file's state at it (`HistoryFile.marks`).
+    /// Offered by a companion that announces `limits.maxMarks`.
+    #[serde(default)]
+    pub marks: Option<bool>,
+    /// Also the file's points from before the renames and moves the page made (`oldPath`), with where the history
+    /// crosses each (`renames`, `renamedAway`). Offered by a companion that announces `limits.maxRenameHops`. Absent
+    /// or false: the points of the path asked for, as before.
+    #[serde(default)]
+    pub renames: Option<bool>,
+}
+
+/// A mark in a file's history: the mark and the file's state at its time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileMark {
+    pub mark: Mark,
+    pub at: MarkState,
+}
+
+/// The file at a mark's time, as its history knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MarkState {
+    /// This point of the file's feed holds it.
+    Version { point: String },
+    /// No change of the file is known after the mark: as it is now.
+    Now,
+    /// The file did not exist then.
+    Absent,
+    /// The history keeps no version of it at that time.
+    Unknown,
 }
 
 /// `history.project` parameters.
@@ -1612,6 +1739,41 @@ pub struct HistoryProjectParams {
     /// At most 500; 500 when absent.
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Also the project's marks (`HistoryProject.marks`). Offered by a companion that announces `limits.maxMarks`.
+    #[serde(default)]
+    pub marks: Option<bool>,
+    /// Also where the page renamed or moved a file to (`renamedTo`), and `deleted` without the files it renamed or moved
+    /// away. Offered by a companion that announces `limits.maxRenameHops`. Absent or false: as before.
+    #[serde(default)]
+    pub renames: Option<bool>,
+    /// Fold the companion's points taken by one action together: a group with two served points or more is one entry
+    /// of `HistoryProject.groups` and none of `points` (`history.group` lists them); a group with one stays a point.
+    /// Offered by a companion that offers `history.group`.
+    #[serde(default)]
+    pub groups: Option<bool>,
+}
+
+/// The companion's points taken by one action together (D77), as one entry of the project's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupSummary {
+    /// The group's name, as its points' `group`.
+    pub group: String,
+    /// The time of every point of the group; with `group`, the group's key.
+    pub time_ms: u64,
+    /// The label of its points: `Before delete`, `Before rollback`, `Before checkout`, `External change` (the
+    /// companion's own watching), `Changed while away` (its check after a stop).
+    pub label: String,
+    /// The method that took the copies: `file.delete`, `git.rollback`, `git.checkout`; `watch` and `check` (the
+    /// companion's own watching, and its check of the whole project when events were lost), `reconcile` (its check
+    /// after a stop). A name a page does not know is shown as the group's name.
+    pub action: String,
+    /// The group's points served now (at least 2).
+    pub files: u32,
+    /// Of them, the points that keep a version (`content: true`).
+    pub with_text: u32,
+    /// The first three paths of its points, in the order of `history.group`.
+    pub paths: Vec<RelPath>,
 }
 
 /// One point of `history.project`.
@@ -1620,6 +1782,9 @@ pub struct HistoryProjectParams {
 pub struct ProjectPoint {
     pub point: String,
     pub path: RelPath,
+    /// As `history.file`'s `label`: the server's `External change`, `Saved`, `Deleted`; the companion's `Before …`
+    /// copies, `Uncommitted when added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while
+    /// away`, `External change`, `Deleted`, `Saved`; a commit's summary.
     pub label: String,
     pub source: PointSource,
     pub size: u64,
@@ -1627,12 +1792,19 @@ pub struct ProjectPoint {
     /// As `history.file`'s `content`: whether `history.content`, `diff.sides` and `history.restore` give the
     /// point's text (true) or answer `not-found` (false).
     pub content: bool,
-    /// The companion's points taken by one action together (D77), named as the history shows it: `Before switching
-    /// init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of
-    /// one action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the
-    /// commits'.
+    /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
+    /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),
+    /// `External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed
+    /// while away` (what changed while the companion was not running). The points of one action have the same
+    /// `group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its
+    /// own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to
+    /// (`file.rename`). Absent elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_to: Option<RelPath>,
 }
 
 /// `history.project`.
@@ -1646,8 +1818,45 @@ pub struct HistoryProject {
     /// Files that no longer exist on disk and have at least one point in this feed: the server's (as S6 allows) or
     /// the companion's, with or without content (so also a file whose only point is `Deleted while away`). Listed
     /// whatever `since`, `cursor` and `limit`. `history.file` of such a file adds its commits; `history.restore` of
-    /// a point with `content` creates the file again.
+    /// a point with `content` creates the file again. With `renames: true`, except a file the page renamed or moved
+    /// away through the companion: its points are in the history of its new path (`history.file` `renames`).
     pub deleted: Vec<RelPath>,
+    /// With `marks: true`: the marks of this page's window, newest first; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marks: Option<Vec<Mark>>,
+    /// With `groups: true`: the folded groups of this page's window (the same window as `marks`), newest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<GroupSummary>>,
+}
+
+/// `history.group` parameters: a group by its key, as `history.project` (`groups`) or the answer of the action named
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryGroupParams {
+    pub project: ProjectId,
+    /// The group's name, at most 8192 bytes.
+    pub group: String,
+    /// The time of the group's points.
+    pub group_time_ms: u64,
+    /// `next` of the previous page.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// At most 500; 500 when absent.
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// `history.group`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryGroup {
+    /// The group's points served now, as `history.project` serves them, by `path` and then by `point`.
+    pub points: Vec<ProjectPoint>,
+    /// The cursor of the next page (the `point` of the last one of this page); null on the last one.
+    pub next: Option<String>,
+    /// How many points the group serves in all.
+    pub files: u32,
 }
 
 /// `history.content` parameters.
@@ -1673,7 +1882,8 @@ pub struct HistoryContent {
 pub struct RestoreParams {
     pub project: ProjectId,
     pub path: RelPath,
-    /// A point of this file from `history.file` or `history.project`.
+    /// A point of this file from `history.file` or `history.project`, also one from before a rename the page made;
+    /// it is written into `path`.
     pub point: String,
     /// The hash of the file's text as the page showed it (`file.read.hash`); null when the file does not exist.
     pub current_hash: Option<String>,
@@ -1692,6 +1902,82 @@ pub struct Restored {
     pub hash: String,
     /// The rule that marks the file as running code, if one does.
     pub protected: Option<String>,
+}
+
+/// Who put a mark in a project's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkKind {
+    /// A person: a label put on the page (`history.putMark`) or with `devtab history label`.
+    User,
+    /// The companion, after its own git operation that the page asked for.
+    System,
+}
+
+/// The companion's own git operation a system mark stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkOperation {
+    Commit,
+    UndoCommit,
+    Push,
+    Pull,
+    Checkout,
+}
+
+/// A named moment of a project's history ("label" to the person): one a person put, or the companion's own git
+/// operation. It holds no file; it goes with the points of its day (retention) and with a purge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Mark {
+    /// `m_` and 10 base32 characters.
+    pub id: String,
+    pub time_ms: u64,
+    pub kind: MarkKind,
+    /// The person's name of a user mark; the companion's English description of a system one.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<MarkOperation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commits: Option<u32>,
+}
+
+/// `history.putMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryPutMarkParams {
+    pub project: ProjectId,
+    /// The label's name: kept without the spaces around it, then 1 to `limits.maxMarkNameChars` characters, with no
+    /// control (a line end, a tab) or invisible character; the same name twice is allowed.
+    pub name: String,
+}
+
+/// `history.renameMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRenameMarkParams {
+    pub project: ProjectId,
+    /// The mark's id (`m_` and 10 base32 characters): a label a person put.
+    pub mark: String,
+    /// The new name, by the rule of `history.putMark`.
+    pub name: String,
+}
+
+/// `history.deleteMark` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryMarkParams {
+    pub project: ProjectId,
+    /// The mark's id (`m_` and 10 base32 characters), of either kind.
+    pub mark: String,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1865,6 +2151,13 @@ pub struct Deleted {
     pub trashed: bool,
     /// How many files went to the Trash.
     pub files: u32,
+    /// A folder's: the group of the local history the copies taken before this went into (D77), `Before deleting the
+    /// folder <path>`; with `groupTimeMs`, its key for `history.group`. Absent for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The time of every point of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_time_ms: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1968,6 +2261,13 @@ pub struct RolledBack {
     pub rolled_back: Vec<RelPath>,
     /// New files moved to the Trash.
     pub trashed: Vec<RelPath>,
+    /// The group of the local history the copies taken before this went into (D77), `Before discarding changes`;
+    /// with `groupTimeMs`, its key for `history.group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The time of every point of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_time_ms: Option<u64>,
 }
 
 /// `git.undoCommit` parameters.

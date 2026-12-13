@@ -1,0 +1,123 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "history.group",
+      "params": {
+        "group": "Before deleting the folder grouped",
+        "groupTimeMs": 0,
+        "limit": 2,
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "files": 3,
+        "next": "<CURSOR>",
+        "points": [
+          {
+            "content": true,
+            "group": "Before deleting the folder grouped",
+            "label": "Before delete",
+            "path": "grouped/a.txt",
+            "point": "c:87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7@0:67726f757065642f612e747874",
+            "size": 2,
+            "source": "companion",
+            "timeMs": 0
+          },
+          {
+            "content": true,
+            "group": "Before deleting the folder grouped",
+            "label": "Before delete",
+            "path": "grouped/deep/b.txt",
+            "point": "c:0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f@0:67726f757065642f646565702f622e747874",
+            "size": 2,
+            "source": "companion",
+            "timeMs": 0
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "history.group",
+      "params": {
+        "cursor": "c:0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f@0:67726f757065642f646565702f622e747874",
+        "group": "Before deleting the folder grouped",
+        "groupTimeMs": 0,
+        "limit": 2,
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "files": 3,
+        "next": null,
+        "points": [
+          {
+            "content": false,
+            "group": "Before deleting the folder grouped",
+            "label": "Before delete",
+            "path": "grouped/logo.bin",
+            "point": "c:none@0:67726f757065642f6c6f676f2e62696e",
+            "size": 6,
+            "source": "companion",
+            "timeMs": 0
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "history.group",
+      "params": {
+        "group": "Before deleting the folder nowhere",
+        "groupTimeMs": 0,
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such group of copies in the project's history"
+      },
+      "id": 5,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "history.group",
+      "params": {
+        "cursor": "c:none@0:61",
+        "group": "Before deleting the folder grouped",
+        "groupTimeMs": 0,
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "cursor"
+        },
+        "message": "not a cursor of this group"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  }
+]

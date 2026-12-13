@@ -17,5 +17,26 @@
       "id": 51,
       "type": "error"
     }
+  },
+  {
+    "request": {
+      "id": 1,
+      "method": "file.delete",
+      "params": {
+        "path": "grouped",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "files": 3,
+        "group": "Before deleting the folder grouped",
+        "groupTimeMs": 0,
+        "trashed": true
+      },
+      "type": "result"
+    }
   }
 ]

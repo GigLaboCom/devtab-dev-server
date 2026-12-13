@@ -31,6 +31,67 @@
   },
   {
     "request": {
+      "id": 1,
+      "method": "history.project",
+      "params": {
+        "limit": 10,
+        "marks": true,
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "deleted": [],
+        "marks": [
+          {
+            "id": "m_<ID>",
+            "kind": "user",
+            "name": "before refactoring",
+            "timeMs": 0
+          }
+        ],
+        "next": null,
+        "points": [
+          {
+            "content": true,
+            "label": "External change",
+            "path": "docs/readme.md",
+            "point": "s:<ID>@0:646f63732f726561646d652e6d64",
+            "size": 26,
+            "source": "server",
+            "timeMs": 0
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "history.project",
+      "params": {
+        "marks": true,
+        "project": "p_abcdefgh23",
+        "since": 4102444800000
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "deleted": [],
+        "marks": [],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
       "id": 59,
       "method": "history.project",
       "params": {
@@ -44,6 +105,135 @@
       "result": {
         "deleted": [
           "notes/new.txt"
+        ],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "history.project",
+      "params": {
+        "project": "p_abcdefgh23",
+        "renames": true,
+        "since": 4102444800000
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 4,
+      "result": {
+        "deleted": [],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "history.project",
+      "params": {
+        "cursor": "<CURSOR>",
+        "groups": true,
+        "project": "p_abcdefgh23",
+        "since": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "deleted": [
+          "grouped/a.txt",
+          "grouped/deep/b.txt",
+          "grouped/logo.bin",
+          "notes/new.txt"
+        ],
+        "groups": [
+          {
+            "action": "file.delete",
+            "files": 3,
+            "group": "Before deleting the folder grouped",
+            "label": "Before delete",
+            "paths": [
+              "grouped/a.txt",
+              "grouped/deep/b.txt",
+              "grouped/logo.bin"
+            ],
+            "timeMs": 0,
+            "withText": 2
+          }
+        ],
+        "next": null,
+        "points": []
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "history.project",
+      "params": {
+        "marks": true,
+        "project": "p_abcdefgh23",
+        "since": 0
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 3,
+      "result": {
+        "deleted": [
+          "grouped/a.txt",
+          "grouped/deep/b.txt",
+          "grouped/logo.bin",
+          "notes/new.txt"
+        ],
+        "marks": [
+          {
+            "branch": "main",
+            "from": "marked",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Checkout marked → main",
+            "operation": "checkout",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "timeMs": 0
+          },
+          {
+            "branch": "marked",
+            "from": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Checkout main → marked",
+            "operation": "checkout",
+            "sha": "5b6b5f775097e72d2b9ef3ae399007246d513b99",
+            "timeMs": 0
+          },
+          {
+            "branch": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Undo commit 1816495",
+            "operation": "undo-commit",
+            "sha": "18164950badb5dbbf3f6ed43a694fbc95b0916d1",
+            "timeMs": 0
+          },
+          {
+            "branch": "main",
+            "id": "m_<ID>",
+            "kind": "system",
+            "name": "Commit 1816495 to main",
+            "operation": "commit",
+            "sha": "18164950badb5dbbf3f6ed43a694fbc95b0916d1",
+            "timeMs": 0
+          }
         ],
         "next": null,
         "points": []

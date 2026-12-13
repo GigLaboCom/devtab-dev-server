@@ -19,7 +19,7 @@ use devtab_companion_api::admin::{AdminRequest, AdminResponse};
 use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{ProjectClass, Via};
-use devtab_server_client::setup::{NewLineEnds, ServerEnv, prepare_home};
+use devtab_server_client::setup::{NewLineEnds, ServerEnv, ServerKeep, prepare_home};
 use devtab_server_client::stdio::child_command;
 use devtab_server_client::{Command, ServerError, StreamItem, Window};
 use devtabd::api::conn::Conn;
@@ -196,7 +196,7 @@ pub fn stdio_server_with(
 ) -> Starter {
     let program = program.to_path_buf();
     Box::new(move |on_end| {
-        prepare_home(&env.server_home, line_ends)?;
+        prepare_home(&env.server_home, line_ends, ServerKeep::default())?;
         let stderr = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -681,6 +681,14 @@ impl Harness {
     /// A harness whose project is writable ("mine", from the terminal).
     pub fn mine(label: &str) -> Self {
         Self::mine_with(label, |_| {})
+    }
+
+    /// A writable project whose changes outside the page the server's own history records, as before the companion's
+    /// own watching (`[history] watch = "server"`, kept for one release): for the tests of that way.
+    pub fn mine_server(label: &str) -> Self {
+        Self::mine_with(label, |c| {
+            c.history.watch = devtab_companion_api::admin::HistoryWatch::Server;
+        })
     }
 
     /// The same, with the configuration changed first.

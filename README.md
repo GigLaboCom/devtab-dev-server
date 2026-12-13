@@ -32,7 +32,7 @@ companion gives it what a browser cannot reach on its own:
 
 - **Review before you commit.** The [Projects](https://devtab.dev/docs/projects/) page shows your git repositories:
   the files in a real editor, what changed, side-by-side diffs, commits, branches, the git log, blame and a local
-  history of every file. Commit, push, pull and switch branches from the browser.
+  history of every file, with labels you put on its moments. Commit, push, pull and switch branches from the browser.
 - **A terminal in a browser tab.** Your login shell, next to your tools and projects.
   [More](https://devtab.dev/docs/terminal/).
 - **Safe by design.** It opens no network port, and only the extension can reach it. It sees only the projects you
@@ -83,6 +83,8 @@ What the programs are and what the browser can and cannot ask of them: [docs/ove
 
 The companion runs `openidea-server`, the server of [OpenIDEA](https://github.com/l0ng-ai/openidea) (Apache License
 2.0), built from one pinned commit; its licence and notices are in [licenses/openidea-server/](licenses/openidea-server/).
+The companion's own watching of project files (crates/devtab-watch) is derived from OpenIDEA's, with changes; the
+same licence and notices apply to those files.
 
 ## Licence, privacy, support
 

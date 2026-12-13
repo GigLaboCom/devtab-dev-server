@@ -14,9 +14,11 @@ use super::files::{binary, read_bytes, too_large};
 use super::{Call, internal, invalid_field, params, text_hash, to_value};
 use crate::policy::delete::{DeletePolicy, trash_unavailable};
 use crate::policy::write::{
-    Existing, Kind, New, WriteRules, exists, read_only_refused, written_inside,
+    Existing, FolderScan, Kind, New, WriteRules, exists, read_only_refused, written_inside,
 };
-use crate::snapshots::{check_room, store::Before, store::JournalTurn};
+use crate::snapshots::check_room;
+use crate::snapshots::store::{BEFORE_RENAME, Before, JournalTurn, Rename};
+use crate::snapshots::wrote::Wrote;
 use crate::state::{ProjectCtx, lock};
 use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -127,6 +129,12 @@ pub fn admit(call: &Call, project: &ProjectCtx) -> Result<(), ErrorBody> {
     )
 }
 
+/// Tells the history what a write left, before its guard (`Watching::page_writes`) is dropped: with the companion's
+/// own watching, a point "Saved" of a written file and the index (`snapshots::wrote`).
+fn told(call: &Call, project: &ProjectCtx, what: Wrote<'_>) {
+    call.sup.history.wrote(&call.sup, &project.id, what);
+}
+
 /// The journal's detail of a write: how many files, and the rule that marks one as running code.
 fn detail(call: &Call, files: usize, protected: Option<&str>) {
     let mut d = json!({"files": files});
@@ -232,6 +240,11 @@ pub fn write_text_over(
         return Err(read_only_refused());
     }
     let current = text_hash(&doc.info.text);
+    let _writing = call
+        .sup
+        .history
+        .watch()
+        .page_writes(&project.id, &target.rel);
     doc.replace_and_save(text, || {
         let last = read_bytes(target.abs.as_path(), limit)?;
         let same_file = std::fs::symlink_metadata(target.abs.as_path()).is_ok_and(|m| {
@@ -247,6 +260,14 @@ pub fn write_text_over(
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     call.sup.sessions.forget(&project.id, &target.rel);
     Ok(())
 }
@@ -370,6 +391,7 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let new_ends = before
         .is_empty()
         .then(|| crate::line_ends::for_new_file(sup, project, target.abs.as_path(), &target.rel).0);
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     doc.replace_and_save(&text, || {
         // The last look before the server writes: the file is still what was compared and copied, still a plain
         // file. What changes after this look and before the server's rename is the remaining race (§10.3, п. 6).
@@ -387,6 +409,14 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     let turn = sup.sessions.wrote(
         &project.id,
         &target.rel,
@@ -431,6 +461,7 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             now,
         )
         .map_err(|_| store_failed(call))?;
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     call.invoke_mapping(
         &Command::FsCreateFile {
             path: target.abs.clone(),
@@ -453,6 +484,14 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             return Err(written_outside(call));
         }
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     let hash = text_hash(&text);
     sup.sessions.wrote(
         &project.id,
@@ -547,6 +586,7 @@ pub fn restore_over(
         .map_err(|_| store_failed(call))?;
     let before_point = super::history::Point::of_copy(&point).encode();
     let new_hash = text_hash(&text);
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     if new_hash != current {
         doc.replace_and_save(&text, || {
             let last = read_bytes(target.abs.as_path(), limit)?;
@@ -565,6 +605,17 @@ pub fn restore_over(
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    // Written only when the text differs: a restore of what is there changes nothing on disk.
+    if new_hash != current {
+        told(
+            call,
+            project,
+            Wrote::File {
+                rel: &target.rel,
+                method: call.rule.name,
+            },
+        );
+    }
     sup.sessions.forget(&project.id, &target.rel);
     detail(call, 1, target.protected.as_deref());
     Ok((new_hash, before_point))
@@ -582,6 +633,7 @@ pub fn restore_new(
     admit(call, project)?;
     let text = restore_text(what, "utf-8")?;
     check_text_size(call, &text)?;
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     call.invoke_mapping(
         &Command::FsCreateFile {
             path: target.abs.clone(),
@@ -604,6 +656,14 @@ pub fn restore_new(
             return Err(written_outside(call));
         }
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     sup.sessions.forget(&project.id, &target.rel);
     detail(call, 1, target.protected.as_deref());
     Ok(text_hash(&text))
@@ -655,8 +715,7 @@ fn file_before(call: &Call, abs: &AbsPath) -> Result<(Vec<u8>, bool), ErrorBody>
     Ok((bytes, kept))
 }
 
-/// Keeps a "before" copy of an existing file (its bytes, unless binary or above the text limit). Also used by
-/// `git.rollback`.
+/// Keeps a "before" copy of an existing file (its bytes, unless binary or above the text limit).
 pub fn record_file(
     call: &Call,
     project: &ProjectCtx,
@@ -718,13 +777,13 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     admit(call, project)?;
     let now = sup.clock.now_ms();
     match from.kind {
-        Kind::File => record_file(call, project, &from.rel, &from.abs, "Before rename", now)?,
+        Kind::File => record_file(call, project, &from.rel, &from.abs, BEFORE_RENAME, now)?,
         Kind::Folder => {
             sup.snapshots
                 .record(
                     &project.id,
                     &from.rel,
-                    "Before rename",
+                    BEFORE_RENAME,
                     "file.rename",
                     &Before::Folder,
                     now,
@@ -732,6 +791,11 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 .map_err(|_| store_failed(call))?;
         }
     }
+    let watch = sup.history.watch();
+    let _writing = (
+        watch.page_writes(&project.id, &from.rel),
+        watch.page_writes(&project.id, &to.rel),
+    );
     call.invoke_mapping(
         &Command::FsRename {
             from: from.abs.clone(),
@@ -742,6 +806,17 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if !written_inside(&project.root, &to.abs, from.kind) {
         return Err(written_outside(call));
     }
+    if from.rel != to.rel {
+        keep_rename(call, project, &from, &to, scan.as_ref(), now);
+        told(
+            call,
+            project,
+            Wrote::Renamed {
+                from: &from.rel,
+                to: &to.rel,
+            },
+        );
+    }
     sup.sessions.forget(&project.id, &from.rel);
     sup.encodings.forget_under(from.abs.as_path());
     let protected = to
@@ -751,6 +826,48 @@ pub fn rename(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let files = scan.as_ref().map_or(1, |s| s.files.len());
     detail(call, files, protected.as_deref());
     to_value(&Written { protected })
+}
+
+/// Keeps the link of a rename that happened, with the time of its copy "Before rename" (its anchor): the history of
+/// `to` goes on with the points of `from`. A link that cannot be kept leaves the rename done and the page told so —
+/// the history just does not go on across it.
+fn keep_rename(
+    call: &Call,
+    project: &ProjectCtx,
+    from: &Existing,
+    to: &New,
+    scan: Option<&FolderScan>,
+    now: u64,
+) {
+    let inside = |rel: &String| {
+        rel.strip_prefix(&from.rel)
+            .and_then(|r| r.strip_prefix('/'))
+            .map(str::to_owned)
+    };
+    let (kind, files, symlinks) = match scan {
+        Some(scan) => (
+            "folder",
+            scan.regular.iter().filter_map(inside).collect(),
+            scan.symlinks.iter().filter_map(inside).collect(),
+        ),
+        None => ("file", Vec::new(), Vec::new()),
+    };
+    let link = Rename {
+        time_ms: now,
+        from: from.rel.clone(),
+        to: to.rel.clone(),
+        kind: kind.to_owned(),
+        method: call.rule.name.to_owned(),
+        files,
+    };
+    if call
+        .sup
+        .history
+        .renamed(&call.sup, &project.id, &link, &symlinks)
+        .is_err()
+    {
+        tracing::warn!("file.rename: the rename could not be kept in the history");
+    }
 }
 
 /// `file.delete`: to the Trash through the deletion policy, or nothing (`trash-unavailable`).
@@ -784,6 +901,17 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let policy = DeletePolicy::from_config(&lock(&sup.config).delete).ok_or_else(internal)?;
     admit(call, project)?;
     let now = sup.clock.now_ms();
+    // A folder's copies are one group of the history (D77), with a time of its own; a file's copy is a point alone.
+    let group = scan.as_ref().map(|_| {
+        (
+            format!("Before deleting the folder {}", target.rel),
+            sup.snapshots.begin_group(&project.id, now),
+        )
+    });
+    let (time, in_group) = match &group {
+        Some((name, time)) => (*time, Some(name.as_str())),
+        None => (now, None),
+    };
     let files: Vec<(String, AbsPath)> = match &scan {
         None => vec![(target.rel.clone(), target.abs.clone())],
         Some(scan) => scan
@@ -799,26 +927,29 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         let regular =
             std::fs::symlink_metadata(abs.as_path()).is_ok_and(|m| m.file_type().is_file());
         if regular {
-            record_file(call, project, rel, abs, "Before delete", now)?;
+            record_file_in(call, project, rel, abs, "Before delete", time, in_group)?;
         }
     }
     if scan.is_some() {
         sup.snapshots
-            .record(
+            .record_in(
                 &project.id,
                 &target.rel,
                 "Before delete",
                 "file.delete",
                 &Before::Folder,
-                now,
+                time,
+                in_group,
             )
             .map_err(|_| store_failed(call))?;
     }
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     policy.delete(Some(trash.as_ref()), target.abs.as_path())?;
     if std::fs::symlink_metadata(target.abs.as_path()).is_ok() {
         tracing::warn!("file.delete: the Trash answered, but the path is still there");
         return Err(internal());
     }
+    told(call, project, Wrote::Deleted { rel: &target.rel });
     sup.sessions.forget(&project.id, &target.rel);
     sup.encodings.forget_under(target.abs.as_path());
     let protected = target
@@ -826,8 +957,11 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .clone()
         .or(scan.as_ref().and_then(|s| s.protected.clone()));
     detail(call, files.len(), protected.as_deref());
+    let (group, group_time_ms) = group.map_or((None, None), |(g, t)| (Some(g), Some(t)));
     to_value(&Deleted {
         trashed: true,
         files: u32::try_from(files.len()).unwrap_or(u32::MAX),
+        group,
+        group_time_ms,
     })
 }

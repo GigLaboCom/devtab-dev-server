@@ -319,6 +319,12 @@
       "since": "scratch"
     },
     {
+      "code": "too-many-marks",
+      "data": "{limit}",
+      "description": "A new label while the project keeps `limits.maxMarks` marks already; nothing was put.",
+      "since": "marks"
+    },
+    {
       "code": "stale-snapshot",
       "data": "{reason}",
       "description": "The graph snapshot is unknown (dropped, the companion restarted, another project's), the history changed since it was opened, or the refs kept changing while it was built: open it again.",

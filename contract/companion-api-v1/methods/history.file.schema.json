@@ -3,28 +3,89 @@
   "params": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Parameters naming a path in a project.",
+    "description": "`history.file` parameters. A field added later is optional, as `marks` is.",
     "properties": {
+      "marks": {
+        "default": null,
+        "description": "Also the user marks the file's history reaches, each with the file's state at it (`HistoryFile.marks`).\nOffered by a companion that announces `limits.maxMarks`.",
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
       "path": {
         "type": "string"
       },
       "project": {
         "type": "string"
+      },
+      "renames": {
+        "default": null,
+        "description": "Also the file's points from before the renames and moves the page made (`oldPath`), with where the history\ncrosses each (`renames`, `renamedAway`). Offered by a companion that announces `limits.maxRenameHops`. Absent\nor false: the points of the path asked for, as before.",
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [
       "project",
       "path"
     ],
-    "title": "PathParams",
+    "title": "HistoryFileParams",
     "type": "object"
   },
   "result": {
     "$defs": {
+      "FileMark": {
+        "additionalProperties": false,
+        "description": "A mark in a file's history: the mark and the file's state at its time.",
+        "properties": {
+          "at": {
+            "$ref": "#/$defs/MarkState"
+          },
+          "mark": {
+            "$ref": "#/$defs/Mark"
+          }
+        },
+        "required": [
+          "mark",
+          "at"
+        ],
+        "type": "object"
+      },
+      "FolderRename": {
+        "additionalProperties": false,
+        "description": "A folder's paths before and after a rename or move the page made.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "Gap": {
         "additionalProperties": false,
         "description": "A stretch of time without history.",
         "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GapCause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the history may miss changes in the stretch. Absent: the companion did not watch the project (it was\nstopped, or the project was removed). `lost-events`: the companion was running, and the system did not report\nsome changes of files; the companion checked the whole project then and kept what it found changed."
+          },
           "from": {
             "format": "uint64",
             "minimum": 0,
@@ -42,24 +103,41 @@
         ],
         "type": "object"
       },
+      "GapCause": {
+        "description": "Why a stretch of a project's history may miss changes while the companion was running.",
+        "oneOf": [
+          {
+            "const": "lost-events",
+            "description": "The system did not report some changes of files (it said it lost events, or the companion's queue of them\nwas full); the companion checked the whole project and kept what it found changed.",
+            "type": "string"
+          }
+        ]
+      },
       "HistoryPoint": {
         "additionalProperties": false,
         "description": "One point of `history.file`.",
         "properties": {
           "content": {
-            "description": "Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and\n`history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —\na moment the companion noted without a text (`Before create`, `Deleted while away`, a write's `Before …`\nof a binary file or of one above the text limit) or a commit that does not hold the file (the commit that\ndeleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than\nthis field do not send it.",
+            "description": "Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and\n`history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —\na moment the companion noted without a text (`Before create`, `Deleted while away`, `Deleted`, a write's\n`Before …` or a change of a binary file or of one above the text limit) or a commit that does not hold the\nfile (the commit that deleted it). Both while the path stays as it was (a symlink there serves no point).\nCompanions older than this field do not send it.",
             "type": "boolean"
           },
           "group": {
-            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before switching\ninit → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The points of\none action have the same `group` and `timeMs`; absent for a point of its own and for the server's and the\ncommits'.",
+            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),\n`External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed\nwhile away` (what changed while the companion was not running). The points of one action have the same\n`group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its\nown and for the server's and the commits'.",
             "type": [
               "string",
               "null"
             ]
           },
           "label": {
-            "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a\ncommit's summary.",
+            "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`,\n`Deleted`, `Saved` (the last three also from the companion's own watching of the project's files: a change\non disk, a file gone, a write of the page as it landed on disk); a commit's summary.",
             "type": "string"
+          },
+          "oldPath": {
+            "description": "With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from\nbefore a rename or move the page made (`renames`). Absent for a point of the path asked for. `history.content`\nreads it; `diff.sides` compares it with the file now and `history.restore` writes it into the file now — both\nwith the path asked for.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "point": {
             "description": "Opaque to the extension; pass it to `history.content`, `diff.sides` or `history.restore`.",
@@ -89,6 +167,168 @@
         ],
         "type": "object"
       },
+      "Mark": {
+        "additionalProperties": false,
+        "description": "A named moment of a project's history (\"label\" to the person): one a person put, or the companion's own git\noperation. It holds no file; it goes with the points of its day (retention) and with a purge.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commits": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "`m_` and 10 base32 characters.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/MarkKind"
+          },
+          "name": {
+            "description": "The person's name of a user mark; the companion's English description of a system one.",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MarkOperation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "timeMs",
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "MarkKind": {
+        "description": "Who put a mark in a project's history.",
+        "oneOf": [
+          {
+            "const": "user",
+            "description": "A person: a label put on the page (`history.putMark`) or with `devtab history label`.",
+            "type": "string"
+          },
+          {
+            "const": "system",
+            "description": "The companion, after its own git operation that the page asked for.",
+            "type": "string"
+          }
+        ]
+      },
+      "MarkOperation": {
+        "description": "The companion's own git operation a system mark stands for.",
+        "enum": [
+          "commit",
+          "undo-commit",
+          "push",
+          "pull",
+          "checkout"
+        ],
+        "type": "string"
+      },
+      "MarkState": {
+        "description": "The file at a mark's time, as its history knows it.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "This point of the file's feed holds it.",
+            "properties": {
+              "point": {
+                "type": "string"
+              },
+              "state": {
+                "const": "version",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "point"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No change of the file is known after the mark: as it is now.",
+            "properties": {
+              "state": {
+                "const": "now",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The file did not exist then.",
+            "properties": {
+              "state": {
+                "const": "absent",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The history keeps no version of it at that time.",
+            "properties": {
+              "state": {
+                "const": "unknown",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PointSource": {
         "oneOf": [
           {
@@ -107,6 +347,63 @@
             "type": "string"
           }
         ]
+      },
+      "RenameJunction": {
+        "additionalProperties": false,
+        "description": "Where a file's history crosses a rename or move the page made.",
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FolderRename"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the file moved with its folder: the folder's paths before and after."
+          },
+          "from": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeMs",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "RenamedAway": {
+        "additionalProperties": false,
+        "description": "A path whose earlier points went with a file the page renamed or moved away from it.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "timeMs": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeMs",
+          "from",
+          "to"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -120,12 +417,54 @@
         },
         "type": "array"
       },
+      "marks": {
+        "description": "With `marks: true`: the user marks the file's history reaches (a served point at or before each), newest\nfirst, each with the file's state then; absent otherwise.",
+        "items": {
+          "$ref": "#/$defs/FileMark"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
+      },
       "points": {
         "description": "Newest first.",
         "items": {
           "$ref": "#/$defs/HistoryPoint"
         },
         "type": "array"
+      },
+      "renamedAway": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RenamedAway"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "With `renames: true`: the path's earlier points went with a file the page renamed or moved away from it (`to`,\nat `timeMs`): they are in that file's history, not in this one. Absent when that did not happen."
+      },
+      "renamedFrom": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RenameJunction"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Whatever was asked: the newest rename or move the page made that brought the file to this path — its earlier\npoints are served with `renames: true`. Absent when the path was not renamed to."
+      },
+      "renames": {
+        "description": "With `renames: true`: where the history crosses a rename or move the page made through the companion\n(`file.rename`), newest first: the points at or after `timeMs` are of `to`, those at or before it of `from`\n(their `oldPath`); empty when there is none. Absent without `renames: true`.",
+        "items": {
+          "$ref": "#/$defs/RenameJunction"
+        },
+        "type": [
+          "array",
+          "null"
+        ]
       }
     },
     "required": [
@@ -136,5 +475,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps."
+  "summary": "The history points of one file (regular, inside the project, or gone): the server's, the companion's copies, commits; and the gaps; with `marks`, the labels it reaches and the file at each."
 }

@@ -2,21 +2,29 @@
 .el .ds Aq '
 .TH devtab-history 1  "devtab-history " 
 .SH NAME
-devtab\-history \- The local history of your projects: delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out
+devtab\-history \- The local history of your projects: how long it is kept, delete a project\*(Aqs, choose what the companion\*(Aqs copies leave out, put labels
 .SH SYNOPSIS
 \fBdevtab history\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
 .SH DESCRIPTION
-The Projects page shows every earlier version of a file it can find: the local history of the companion\*(Aqs server (changes on disk and saves, while the companion runs), the companion\*(Aqs own copies (before each write from the page; the files with uncommitted changes when a project is added or made writable; what changed while the companion was not running, found when it starts again; what the server leaves out), and the commits. In a writable project the page can put a version back; a copy of what was there is kept first.
+The Projects page shows every earlier version of a file it can find: the companion\*(Aqs own local history (each change on disk it sees while it runs — by an editor, a script, `git checkout` —, each save from the page, a copy before each write from the page, the files with uncommitted changes when a project is added or made writable, what changed while the companion was not running, found when it starts again), the local history of the companion\*(Aqs server from before the companion watched the project itself (`devtab history watch`), and the commits. In a writable project the page can put a version back; a copy of what was there is kept first.
 .PP
-The companion\*(Aqs copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ (server\-home/data/history/ and snapshots/), readable only by you, for five working days and at most 512 MiB per project, 2 GiB for all copies together.
+The companion\*(Aqs copies leave out .git, files git ignores, secrets (.env, keys, …) and the names the server\*(Aqs history left out (node_modules, target, .DS_Store, …); of a binary file or one above 5 MiB only the moment of a change is kept; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application Support/DevTab.Dev/ (server\-home/data/history/ and snapshots/), readable only by you, by default for five working days and at most 512 MiB per project in each store (`devtab history keep`), 2 GiB for all copies together.
 .PP
   devtab history purge     delete a project\*(Aqs local history (the server\*(Aqs and the companion\*(Aqs copies)
   devtab history exclude   leave paths matching a pattern out of a project\*(Aqs automatic copies
   devtab history include   take such a pattern back
+  devtab history keep      set how long and how much is kept, for a project or for all
+  devtab history status    show how long and how much is kept, and the room it takes
+  devtab history watch     show or choose who records the changes made outside the page
+  devtab history label     put a label — a name for this moment — in a project\*(Aqs history
+  devtab history labels    list a project\*(Aqs labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
+  devtab history report    count how complete the history is: working sessions, gaps, lost events
 .PP
-What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude` and `include` write config.toml.
+What changes on this machine: `purge` deletes the project\*(Aqs history folders and the server\*(Aqs index of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes the versions older than it; `label`, `relabel` and `unlabel` write the project\*(Aqs labels in snapshots/<id>/marks.jsonl; `report \-\-reset` clears history\-report.json.
 .PP
-To undo: `include` takes back an `exclude`; a purge cannot be undone.
+To undo: `include` takes back an `exclude`; `keep \-\-reset` takes back a term, not the versions it removed; `watch` with the other value takes back a `watch`; `unlabel` takes back a `label`; a purge cannot be undone.
 .SH OPTIONS
 .TP
 \fB\-h\fR, \fB\-\-help\fR
@@ -32,6 +40,30 @@ Leave paths matching a pattern out of a project\*(Aqs automatic copies
 devtab\-history\-include(1)
 Take back a pattern excluded from a project\*(Aqs automatic copies
 .TP
+devtab\-history\-keep(1)
+Set how long and how much local history the companion keeps, for a project or for all
+.TP
+devtab\-history\-status(1)
+Show how long and how much local history is kept, and the room it takes
+.TP
+devtab\-history\-watch(1)
+Show or choose who records the changes made outside the page: the companion\*(Aqs own watching, or the server\*(Aqs history as before
+.TP
+devtab\-history\-label(1)
+Put a label — a name for this moment — in a project\*(Aqs local history
+.TP
+devtab\-history\-labels(1)
+List the labels in a project\*(Aqs local history, newest first
+.TP
+devtab\-history\-relabel(1)
+Rename a label in a project\*(Aqs local history
+.TP
+devtab\-history\-unlabel(1)
+Delete a label from a project\*(Aqs local history
+.TP
+devtab\-history\-report(1)
+Count how complete the local history is: working sessions, gaps, lost events, changes kept without their version
+.TP
 devtab\-history\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
@@ -39,5 +71,10 @@ Examples:
   $ cd ~/code/app && devtab history purge
   $ devtab history exclude \-\-project ~/code/app \*(Aqlogs/\*(Aq
   $ devtab history include \-\-project ~/code/app \*(Aqlogs/\*(Aq
+  $ devtab history keep \-\-all \-\-days 10
+  $ devtab history status
+  $ devtab history watch
+  $ devtab history label "before refactoring"
+  $ devtab history report
 
-Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not confirmed; 4 the companion is not running.
+Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2 wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.

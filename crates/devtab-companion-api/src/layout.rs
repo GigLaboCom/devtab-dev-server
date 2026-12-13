@@ -149,6 +149,11 @@ impl Layout {
     pub fn server_failures(&self) -> PathBuf {
         self.root.join("server-failures.json")
     }
+    /// `history-report.json`: the counts of the history's report (`devtab history report`) by project id and day —
+    /// working sessions, gaps by cause, large and dropped batches — and how the last run ended; no path, 0600.
+    pub fn history_report(&self) -> PathBuf {
+        self.root.join("history-report.json")
+    }
     /// `messages/`: the recent commit messages of each project, for the page's message history (0700, files 0600).
     pub fn messages(&self) -> PathBuf {
         self.root.join("messages")

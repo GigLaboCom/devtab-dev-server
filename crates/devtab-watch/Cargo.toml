@@ -1,0 +1,23 @@
+[package]
+name = "devtab-watch"
+description = "The companion's own watching of a project's folder: the system's file events filtered by the rules of git, coalesced into batches of paths"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+dunce.workspace = true
+gix.workspace = true
+globset.workspace = true
+ignore.workspace = true
+notify.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

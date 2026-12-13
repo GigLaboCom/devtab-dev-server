@@ -67,8 +67,8 @@ Commands:
   push-forget        Forget the page's permissions to push the project of the current folder
   env                The environment git and its hooks run with: capture it, show it, add folders
                      and variables
-  history            The local history of your projects: delete a project's, choose what the
-                     companion's copies leave out
+  history            The local history of your projects: how long it is kept, delete a project's,
+                     choose what the companion's copies leave out, put labels
   open               Open one file on the extension's Projects page, writable unless a rule makes it
                      read-only
   files              The files you opened with `devtab open`: list them, forget them, choose whether

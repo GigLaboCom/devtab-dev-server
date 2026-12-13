@@ -1,0 +1,47 @@
+[
+  {
+    "request": {
+      "id": 6,
+      "method": "history.renameMark",
+      "params": {
+        "mark": "m_<ID>",
+        "name": "tests pass again",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 6,
+      "result": {
+        "id": "m_<ID>",
+        "kind": "user",
+        "name": "tests pass again",
+        "timeMs": 0
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "history.renameMark",
+      "params": {
+        "mark": "m_<ID>",
+        "name": "mine",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "mark"
+        },
+        "message": "only a label a person put can be renamed"
+      },
+      "id": 7,
+      "type": "error"
+    }
+  }
+]

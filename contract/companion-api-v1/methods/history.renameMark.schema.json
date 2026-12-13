@@ -1,0 +1,131 @@
+{
+  "method": "history.renameMark",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`history.renameMark` parameters.",
+    "properties": {
+      "mark": {
+        "description": "The mark's id (`m_` and 10 base32 characters): a label a person put.",
+        "type": "string"
+      },
+      "name": {
+        "description": "The new name, by the rule of `history.putMark`.",
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "mark",
+      "name"
+    ],
+    "title": "HistoryRenameMarkParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "MarkKind": {
+        "description": "Who put a mark in a project's history.",
+        "oneOf": [
+          {
+            "const": "user",
+            "description": "A person: a label put on the page (`history.putMark`) or with `devtab history label`.",
+            "type": "string"
+          },
+          {
+            "const": "system",
+            "description": "The companion, after its own git operation that the page asked for.",
+            "type": "string"
+          }
+        ]
+      },
+      "MarkOperation": {
+        "description": "The companion's own git operation a system mark stands for.",
+        "enum": [
+          "commit",
+          "undo-commit",
+          "push",
+          "pull",
+          "checkout"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "A named moment of a project's history (\"label\" to the person): one a person put, or the companion's own git\noperation. It holds no file; it goes with the points of its day (retention) and with a purge.",
+    "properties": {
+      "branch": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "commits": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "id": {
+        "description": "`m_` and 10 base32 characters.",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/$defs/MarkKind"
+      },
+      "name": {
+        "description": "The person's name of a user mark; the companion's English description of a system one.",
+        "type": "string"
+      },
+      "operation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/MarkOperation"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "remote": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "sha": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "timeMs": {
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "timeMs",
+      "kind",
+      "name"
+    ],
+    "title": "Mark",
+    "type": "object"
+  },
+  "scope": "mine",
+  "summary": "Renames a label a person put; its time and id stay."
+}

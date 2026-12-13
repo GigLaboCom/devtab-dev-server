@@ -29,5 +29,42 @@
       },
       "type": "result"
     }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "project.state",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {
+        "ahead": 0,
+        "behind": 0,
+        "branch": "main",
+        "class": "mine",
+        "detached": false,
+        "historyGaps": [
+          {
+            "cause": "lost-events",
+            "from": 0,
+            "to": 0
+          }
+        ],
+        "hooks": [
+          "pre-commit"
+        ],
+        "hooksPath": false,
+        "lastFetchMs": 0,
+        "location": "~/fx",
+        "locationName": "fx",
+        "upstream": "origin/main",
+        "via": "location"
+      },
+      "type": "result"
+    }
   }
 ]

@@ -2246,6 +2246,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "devtab-watch"
+version = "0.1.2"
+dependencies = [
+ "dunce",
+ "gix",
+ "globset",
+ "ignore",
+ "notify",
+ "parking_lot",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "devtabd"
 version = "0.1.2"
 dependencies = [
@@ -2255,6 +2269,7 @@ dependencies = [
  "devtab-server",
  "devtab-server-client",
  "devtab-update",
+ "devtab-watch",
  "gix",
  "ide-terminal",
  "ide-workspace",

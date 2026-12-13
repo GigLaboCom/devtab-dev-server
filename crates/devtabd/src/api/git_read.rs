@@ -282,7 +282,14 @@ pub fn sides(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         }
         DiffBase::Point { .. } => {
             let point = point.ok_or_else(super::internal)?;
-            if point.rel != resolved.canonical_rel {
+            // The file's own point, or one of an earlier path of it, from before a rename the page made.
+            let links = call.sup.history.renames(&call.sup, &project.id);
+            if !crate::snapshots::renames::belongs(
+                &links,
+                &resolved.canonical_rel,
+                &point.rel,
+                point.time_ms,
+            ) {
                 return Err(invalid_field("base", "the point belongs to another file"));
             }
             Some(point_text(call, &point)?)

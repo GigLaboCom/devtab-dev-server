@@ -18,17 +18,19 @@ use crate::methods::{
     GitGraphCompare, GitGraphCompareParams, GitGraphContaining, GitGraphContainingParams,
     GitGraphFind, GitGraphFindParams, GitGraphOpen, GitGraphOpenParams, GitGraphRows,
     GitGraphRowsParams, GitHunks, GitIdentity, GitLog, GitLogParams, GitRefs, GitShow,
-    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryProject, HistoryProjectParams,
-    LocationSummary, LogWriteParams, LogWriteResult, NoParams, OpenFileSummary, Outgoing,
-    PageActivityParams, PathParams, PendingOpens, PointParams, ProjectParams, ProjectStateResult,
-    ProjectSummary, Pulled, PushOutput, PushParams, Pushed, RenameBranchParams, RenameParams,
-    RequestAddParams, RequestAdded, RestoreParams, Restored, RollbackParams, RolledBack,
-    SaveParams, Saved, SearchDone, SearchFile, SearchParams, SymbolsFindParams, SymbolsFound,
-    SymbolsOutline, SymbolsStatus, TerminalAckParams, TerminalAttachEnd, TerminalAttachParams,
-    TerminalAttachPart, TerminalEndParams, TerminalInputParams, TerminalNotified,
-    TerminalNotifyParams, TerminalOpenParams, TerminalOpened, TerminalPositionSet,
-    TerminalResizeParams, TerminalResized, TerminalSessionEnded, TerminalSetPositionParams,
-    TerminalState, TreeList, UndoParams, UndoneCommit, Written,
+    GitShowParams, GitStatus, HistoryContent, HistoryFile, HistoryFileParams, HistoryGroup,
+    HistoryGroupParams, HistoryMarkParams, HistoryProject, HistoryProjectParams,
+    HistoryPutMarkParams, HistoryRenameMarkParams, LocationSummary, LogWriteParams, LogWriteResult,
+    Mark, NoParams, OpenFileSummary, Outgoing, PageActivityParams, PathParams, PendingOpens,
+    PointParams, ProjectParams, ProjectStateResult, ProjectSummary, Pulled, PushOutput, PushParams,
+    Pushed, RenameBranchParams, RenameParams, RequestAddParams, RequestAdded, RestoreParams,
+    Restored, RollbackParams, RolledBack, SaveParams, Saved, SearchDone, SearchFile, SearchParams,
+    SymbolsFindParams, SymbolsFound, SymbolsOutline, SymbolsStatus, TerminalAckParams,
+    TerminalAttachEnd, TerminalAttachParams, TerminalAttachPart, TerminalEndParams,
+    TerminalInputParams, TerminalNotified, TerminalNotifyParams, TerminalOpenParams,
+    TerminalOpened, TerminalPositionSet, TerminalResizeParams, TerminalResized,
+    TerminalSessionEnded, TerminalSetPositionParams, TerminalState, TreeList, UndoParams,
+    UndoneCommit, Written,
 };
 use crate::methods::{
     TerminalAddressOpened, TerminalFindPathParams, TerminalImage, TerminalOpenAddressParams,
@@ -400,17 +402,26 @@ pub const METHODS: &[MethodInfo] = &[
         name: "history.file",
         scope: Scope::AnyProject,
         summary: "The history points of one file (regular, inside the project, or gone): the server's, the \
-                  companion's copies, commits; and the gaps.",
-        params: || schema_for!(PathParams),
+                  companion's copies, commits; and the gaps; with `marks`, the labels it reaches and the file at each.",
+        params: || schema_for!(HistoryFileParams),
         result: || schema_for!(HistoryFile),
         stream: None,
     },
     MethodInfo {
         name: "history.project",
         scope: Scope::AnyProject,
-        summary: "The history points of the whole project, newest first, page by page; the files that are gone.",
+        summary: "The history points of the whole project, newest first, page by page; the files that are gone; with \
+                  `marks`, the marks of the page; with `groups`, the companion's copies of one action as one entry.",
         params: || schema_for!(HistoryProjectParams),
         result: || schema_for!(HistoryProject),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.group",
+        scope: Scope::AnyProject,
+        summary: "The points of one group of the companion's copies (one action of the page), page by page.",
+        params: || schema_for!(HistoryGroupParams),
+        result: || schema_for!(HistoryGroup),
         stream: None,
     },
     MethodInfo {
@@ -428,6 +439,31 @@ pub const METHODS: &[MethodInfo] = &[
                   restore\" of what is there.",
         params: || schema_for!(RestoreParams),
         result: || schema_for!(Restored),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.putMark",
+        scope: Scope::MineProject,
+        summary: "Puts a label — a named moment — in the project's history now; only the companion keeps it, the \
+                  server is not asked.",
+        params: || schema_for!(HistoryPutMarkParams),
+        result: || schema_for!(Mark),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.renameMark",
+        scope: Scope::MineProject,
+        summary: "Renames a label a person put; its time and id stay.",
+        params: || schema_for!(HistoryRenameMarkParams),
+        result: || schema_for!(Mark),
+        stream: None,
+    },
+    MethodInfo {
+        name: "history.deleteMark",
+        scope: Scope::MineProject,
+        summary: "Deletes a mark of the project's history, of either kind; no version of a file goes with it.",
+        params: || schema_for!(HistoryMarkParams),
+        result: || schema_for!(Empty),
         stream: None,
     },
     MethodInfo {
@@ -981,9 +1017,15 @@ pub const GIT_WRITE_METHODS: &[&str] = &[
     "git.deleteBranch",
 ];
 
-/// The method that writes a file from its history. It needs a writable ("mine") project. Deleting the history is
-/// not a write of the page: `history.requestPurge` asks the person, who decides outside the browser.
-pub const HISTORY_WRITE_METHODS: &[&str] = &["history.restore"];
+/// The methods that write the history: a file from its history, and the labels the companion keeps of it. Each needs
+/// a writable ("mine") project. Deleting the history is not a write of the page: `history.requestPurge` asks the
+/// person, who decides outside the browser.
+pub const HISTORY_WRITE_METHODS: &[&str] = &[
+    "history.restore",
+    "history.putMark",
+    "history.renameMark",
+    "history.deleteMark",
+];
 
 /// The methods that write an open file. Each needs an open file in mode `edit`; the supervisor writes, never the
 /// server.
@@ -1167,6 +1209,7 @@ fn topic_sections(s: &mut String) {
     git_graph_section(s);
     push_section(s);
     history_section(s);
+    renames_section(s);
     open_files_section(s);
     scratch_section(s);
     pause_section(s);
@@ -1658,6 +1701,71 @@ fn branches_section(s: &mut String) {
     );
 }
 
+/// The part of the history's section of `docs/api.md` about the history across the renames the page made.
+fn renames_section(s: &mut String) {
+    s.push_str(
+        "**Renamed and moved files.** When `file.rename` renamed or moved a file or a folder, the companion keeps a \
+         link from the old path to the new one (`snapshots/<id>/renames.jsonl`; for a folder, the regular files it \
+         moved). `history.file` with `renames: true` goes on across the links, newest first, at most \
+         `limits.maxRenameHops` of them: each earlier path's points up to the rename, with `oldPath`; `renames` says \
+         where the history crosses each (`timeMs`, `from`, `to`, and `folder` when the file moved with its folder), \
+         and `renamedAway` that the path's earlier points went with a file renamed away from it (a file made at a \
+         freed path does not take them; nor does a file made later in a renamed folder). A point of an earlier path \
+         is served by S6 of that path; the rename itself says the companion saw a regular file there. A rename made \
+         outside (a terminal, another program) has no link and is never guessed. Without `renames: true` the answer \
+         is as before, with one hint: `renamedFrom`, the newest rename that brought the file to the path. \
+         `history.project` with `renames: true` adds `renamedTo` to the copy `Before rename` of a file the page \
+         renamed or moved (where it went), and leaves such a file out of `deleted` (its points are in the history of \
+         its new path); without it the answer is as before. Whatever \
+         was asked, `history.content` reads a point of an earlier path, and `diff.sides` compares it with the file \
+         and `history.restore` writes it into the file as it is named now (the name stays) when the point is in the \
+         stretch of the file's history (`invalid-params` and `not-found` for another file's point, as before). A link \
+         lives as long as the copy `Before rename` taken with it, and goes with a purge. A companion that announces \
+         `limits.maxRenameHops` understands `renames`; an older one answers `invalid-params`.\n\n",
+    );
+}
+
+/// The part of the history's section about the groups of copies: the folded feed and `history.group`.
+fn history_groups_section(s: &mut String) {
+    s.push_str(
+        "**Groups.** `history.project` with `groups: true` folds each group of the companion's copies that has two \
+         points or more on the page — the same `group` and `timeMs`, among the points S6 serves — into one entry of \
+         `groups`: `group`, `timeMs`, `label`, `action` (the method that took the copies), `files` (its points \
+         served), `withText` (of them, those with `content`) and the first three `paths` by path; none of its points \
+         is in `points`, and `cursor`, `limit` and `next` count only the points left. A group with one point served \
+         stays that point, with its `group`. `groups` holds the groups of the page's window, as `marks` does, newest \
+         first (by name within a millisecond); without `groups: true` the answer is as before. A file's history does \
+         not fold. `history.group {project, group, groupTimeMs, cursor?, limit?}` lists one group's points — the \
+         same points by the same rule (S6), without the hidden point of a deleted folder — by `path`, then by \
+         `point`, at most `limit` a page (1 to `limits.maxHistoryPage`, that many when absent); `next` is the `point` \
+         of the last one, null on the last page, and `cursor` takes it (any other is `invalid-params` with `field: \
+         cursor`); `files` is how many points the group serves in all. A group with no point served now — gone with \
+         retention or a purge, or never there — is `not-found`; a name above 8192 bytes is `invalid-params`. It \
+         reads only the companion's store, in any project, and asks the server nothing. A companion that offers \
+         `history.group` understands `groups`; an older one answers `invalid-params` (the parameters are strict).\n\n",
+    );
+}
+
+/// The part of the history's section about the marks the companion puts after its own git operations.
+fn history_operation_marks_section(s: &mut String) {
+    s.push_str(
+        "**Marks of git operations.** After each of its own git operations the page asked for has succeeded, the \
+         companion puts a mark of kind `system` in that project, with the time of after the operation: `commit` \
+         (`git.commit`: `sha` the commit, `branch` the current branch, absent on a detached HEAD; name `Commit \
+         3f9a1c2 to main`), `undo-commit` (`git.undoCommit`: `sha` the commit taken back, `branch`; `Undo commit \
+         3f9a1c2`), `push` (`git.push`: `sha` HEAD, `branch` the branch on the remote, `from` the local branch, \
+         `remote`, `commits`; `Push of 2 commits to origin/main`, `Push to origin/main` with none), `pull` \
+         (`git.pull` that brought commits: `sha` HEAD after, `branch`, `from` the upstream, `commits`; `Pull of 3 \
+         commits from origin/main`) and `checkout` (`git.checkout`, and `git.createBranch` with `checkout`, that \
+         switched: `sha` HEAD after, `branch` the branch now, `from` the branch left or HEAD's short commit; \
+         `Checkout main → feature`, after the group of its copies with `mode`). `name` is English, for a client that \
+         does not know the operation; a page says it in its own words from the fields. A fetch, a branch renamed or \
+         deleted, a rollback (its copies are a group), an operation that failed, was refused or changed nothing, and \
+         anything done outside the page leave no mark. A mark beyond `limits.maxMarks` is not put and the operation \
+         goes on; one put is told with `history.changed` after the operation's answer.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about the history: the feed, restoring, purging.
 fn history_section(s: &mut String) {
     s.push_str("## History\n\n");
@@ -1665,9 +1773,10 @@ fn history_section(s: &mut String) {
         "**The feed** merges three sources. `server`: the local history of the companion's server — `External \
          change` (a change on disk, the bytes as they were, when they are UTF-8 text of at most 2 MiB), `Saved` (a \
          save through the document layer: its text, with `\\n` line ends, without a byte order mark), `Deleted`; \
-         kept only while the project is open, at most 500 paths of one batch of file events, five working days and \
-         512 MiB per project. `companion`: the companion's own copies of what the server does not keep — `Before \
-         save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
+         kept only while the project is open, at most 500 paths of one batch of file events, by default five working \
+         days and 512 MiB per project (`companion.state.history` says the term and size for every project without its \
+         own and how many projects have their own; only the person changes them, `devtab history keep`). \
+         `companion`: the companion's own copies of what the server does not keep — `Before save`, `Before edit`, `Before rename`, `Before delete`, `Before create`, `Before rollback`, `Before restore` \
          (the bytes before each write from the page; `Before create` without content); `Before checkout` (the files \
          a switch with `mode` moved out of its way, see Branches); `Uncommitted when added` and \
          `Uncommitted when made writable` (the files with uncommitted changes when the project was added or made \
@@ -1685,20 +1794,33 @@ fn history_section(s: &mut String) {
          `limits.maxTextBytes`); when false they answer `not-found` — a moment the companion noted without a text \
          (`Before create`, `Deleted while away`, a write's `Before …` of a binary file or of one above the text \
          limit), or a commit that does not hold the file (the commit that deleted it). One rule decides both. \
-         `group` takes the companion's points of one action together (D77), named as the history shows it — \
-         `Before switching init → main` for the copies of a switch with `mode` — with the same `timeMs` on each; it is \
-         absent on a point of its own, and on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
+         `group` takes the companion's points of one action of several files together (D77), named as the history \
+         shows it, with the same `timeMs` on each: `Before deleting the folder src/legacy` (`file.delete` of a \
+         folder: a copy of each regular file in it, and a point of the folder itself, which no feed lists), `Before \
+         discarding changes` (`git.rollback`: a copy of each path, a point without content for a path with no file) \
+         and `Before switching init → main` (the copies of a switch with `mode`). An action keeps its group even for \
+         one file. The pair (`group`, `timeMs`) is the group's key, one per action in a project: a new group takes \
+         the time of now, or the millisecond after the project's latest group when the clock has not moved past it. \
+         The answers of these actions name it (`group`, `groupTimeMs`). `group` is absent on a point of its own, and \
+         on the server's points and the commits. `history.content` of a companion copy has `\\n` line ends; a copy \
          that is not UTF-8 reads as `windows-1252`. `history.project` is newest first, at most \
          `limits.maxHistoryPage` points a page; `next` is the cursor of the next page (stable while new points \
          arrive); `since` keeps points at or after a time; `deleted` lists every file that is gone and has a point \
          in the feed, also one whose only point has no content, whatever `since`, `cursor` and `limit` — \
-         `history.file` of such a file adds its commits, from which it can be restored.\n\n\
-         **Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
+         `history.file` of such a file adds its commits, from which it can be restored. A copy of the companion's \
+         whose folder is gone too (a folder deleted from the page) is served as a copy of a file that is gone: \
+         listed and read (`history.content`); `history.file`, `diff.sides` and `history.restore` of its path answer \
+         `not-found` until the folder is there again.\n\n",
+    );
+    history_groups_section(s);
+    s.push_str(
+        "**Gaps.** The companion keeps its history only while it runs. When it starts again (also after its server \
          failed) and when a removed project is added again, it reconciles: files changed since it last watched \
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
          the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and \
          `project.state.historyGaps`. Versions in between that were overwritten before the companion returned are \
-         not anywhere.\n\n\
+         not anywhere. A gap may say why (`cause`, also in `history.gap`): `lost-events` — the companion ran, the \
+         system did not report some changes and the whole project was checked; absent when it did not watch.\n\n\
          **`history.restore`** works only in a `mine` project and goes through the write policy of the writes \
          (`secret-file`, `protected-path`, `outside-project`, `disk-low`, `rate-limited`). `currentHash` is the hash \
          of the file's text as the page showed it (null for a file that is gone); a file changed since is \
@@ -1710,8 +1832,42 @@ fn history_section(s: &mut String) {
          **`history.requestPurge`** asks the person to delete the project's local history: the server's history \
          folder of the project and the companion's copies; the project is closed in the server and opened again. \
          The page cannot answer: this version has no window, so it answers `confirmation-unavailable` with \
-         `data.command` (`devtab history purge <folder>`), which asks on the terminal.\n\n",
+         `data.command` (`devtab history purge <folder>`), which asks on the terminal.\n\n\
+         **Marks** (\"labels\" to the person) name a moment of the project's history: a label a person put \
+         (`kind: user`) or the companion's own git operation (`kind: system`, with its `operation`). A mark holds no \
+         file. The companion keeps the marks beside its copies: they go with the points of their day (a day with \
+         only a mark counts as a working day) and with a purge, and stay when the project is removed. \
+         `history.project` with `marks: true` adds `marks`, those of the page's window, newest first: below the time \
+         of `cursor` (no bound without one), at or above the time of `next` (every older one when `next` is null) \
+         and at or after `since` — each mark comes on exactly one page, and none counts against `limit`. A companion \
+         that announces `limits.maxMarks` understands `marks`; an older one answers `invalid-params` (the \
+         parameters are strict). A project keeps at most `limits.maxMarks` marks of both kinds \
+         (`too-many-marks`); a label's name is at most `limits.maxMarkNameChars` characters. When the marks change, \
+         the pages subscribed to the project get `history.changed`, without data.\n\n\
+         **Labels** are the marks a person puts, in a `mine` project and not while writing is paused (`not-mine`, \
+         `paused`; counted against `limits.writesPerSecond`, `rate-limited`): `history.putMark {project, name}` puts \
+         one with the time of now and answers it; `history.renameMark {project, mark, name}` renames one (its time \
+         and id stay; a system mark is `invalid-params` with `field: mark`); `history.deleteMark {project, mark}` \
+         deletes a mark of either kind — no version of a file goes with it, and nothing undoes it. A name is kept \
+         without the spaces around it and is 1 to `limits.maxMarkNameChars` characters, with no control (a line end, \
+         a tab) or invisible character (`invalid-params` with `field: name`); two labels may have the same name. A \
+         mark's id is `m_` and 10 base32 characters (`invalid-params` with `field: mark` otherwise); one that is not \
+         there is `not-found`. The server is not asked: the labels are the companion's alone. The journal records the \
+         kind of the mark, never its name.\n\n\
+         **A file at a label.** `history.file` with `marks: true` adds `marks`: the user marks the file's history \
+         reaches — those with a point of the answer (of any source, commits too) at or before them — newest first, \
+         each with `at`, the file at the mark's time: `version` with the `point` of the feed that holds it, `now` \
+         (no change of the file is known after the mark), `absent` (the file did not exist then) or `unknown` (the \
+         history keeps no version of that time). The companion works it out from what each point means, commits \
+         left out: the server's points and the copies of the baseline, the reconciliation and the top-up hold the \
+         file after a change (`Deleted`, `Deleted while away`: no file); every other copy (`Before …`) holds it as it \
+         was before a write (`Before create`: no file). A point of the mark's millisecond counts as before the mark \
+         when it holds the file after a change, and as after it when it is a copy before a write. The last point \
+         before the mark gives the state when it holds the file after a change; otherwise the first point after the \
+         mark when it is a copy before a write; otherwise `now` when no point comes after the mark and the file is \
+         there; otherwise `unknown`. A point without a text gives `unknown`.\n\n",
     );
+    history_operation_marks_section(s);
 }
 
 /// The section of `docs/api.md` about open files: one file outside the added projects.
@@ -1807,7 +1963,7 @@ fn pause_section(s: &mut String) {
          While it is on, every write answers `paused` and does nothing — `file.save`, `file.create`, \
          `folder.create`, `file.rename`, `file.delete`, `git.commit`, `git.rollback`, `git.undoCommit`, \
          `git.push`, `git.fetch`, `git.pull`, `git.checkout`, `git.createBranch`, `git.renameBranch`, \
-         `git.deleteBranch`, `history.restore`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
+         `git.deleteBranch`, `history.restore`, `history.putMark`, `history.renameMark`, `history.deleteMark`, `openFile.save`, `openFile.restore`, `scratch.write`, `scratch.rename`, \
          `scratch.delete` — checked after the project or the open file is found (`not-found`, `not-mine` and `not-editable` come first) and before anything else is looked at. Reads \
          work as before; so do the requests to the person, making a project read-only and removing one, which only \
          take rights away or ask. A write that had already started when the pause came finishes. \
@@ -2162,6 +2318,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // one table of every method
     fn only_the_file_git_and_history_writes_write_and_each_needs_a_writable_project() {
         // Stage 5 added the writes of files, stage 6 the git writes (commit, rollback, undo), stage 7 the restore
         // from history, open files their own two writes, stage 6a the push; trust is still not a method, and
@@ -2202,7 +2359,7 @@ mod tests {
             );
             let history_writes = m.name.starts_with("history.")
                 && [
-                    "restore", "put", "write", "save", "set", "delete", "purge", "label",
+                    "restore", "put", "write", "save", "set", "delete", "purge", "label", "mark",
                 ]
                 .iter()
                 .any(|w| m.name.to_ascii_lowercase().contains(w));
@@ -2247,7 +2404,15 @@ mod tests {
                 assert!(!m.name.contains(word), "{} looks like a write", m.name);
             }
         }
-        assert_eq!(HISTORY_WRITE_METHODS, ["history.restore"]);
+        assert_eq!(
+            HISTORY_WRITE_METHODS,
+            [
+                "history.restore",
+                "history.putMark",
+                "history.renameMark",
+                "history.deleteMark"
+            ]
+        );
         assert_eq!(FILE_WRITE_METHODS, ["openFile.save", "openFile.restore"]);
         assert!(METHODS.iter().any(|m| m.name == "history.restore"));
         assert_eq!(
@@ -2355,6 +2520,15 @@ mod tests {
                 if ["git.checkout", "git.createBranch", "git.deleteBranch"].contains(&m.name)
                     && name == "name"
                 {
+                    continue;
+                }
+                // The `name` of a label is the person's name of a moment of the history, kept by the companion.
+                if ["history.putMark", "history.renameMark"].contains(&m.name) && name == "name" {
+                    continue;
+                }
+                // The `renames` of the history's feeds is a flag: the history across the renames the page made,
+                // which names no folder.
+                if ["history.file", "history.project"].contains(&m.name) && name == "renames" {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or

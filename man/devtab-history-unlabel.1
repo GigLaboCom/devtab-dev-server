@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-history-unlabel 1  "devtab-history-unlabel " 
+.SH NAME
+devtab\-history\-unlabel \- Delete a label from a project\*(Aqs local history
+.SH SYNOPSIS
+\fBdevtab history unlabel\fR [\fB\-\-project\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIID\fR> 
+.SH DESCRIPTION
+Deletes a label, by its id (`devtab history labels` lists them), of either kind. Only the label goes: no version of any file is deleted.
+.PP
+What changes on this machine: the label leaves snapshots/<id>/marks.jsonl.
+.PP
+To undo: it cannot be undone as it was; put a label again with `devtab history label` — it gets the time of now, not its old time.
+.SH OPTIONS
+.TP
+\fB\-\-project\fR \fI<PATH|ID>\fR [default: .]
+The project: its folder or its id from `devtab list` (default: the current folder)
+.TP
+\fB\-\-json\fR
+Print the companion\*(Aqs answer as one line of JSON
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIID\fR>
+The label\*(Aqs id, as `devtab history labels` shows it (m_ and 10 characters)
+.SH EXTRA
+Examples:
+  $ devtab history unlabel \-\-project p_abcdefgh23 m_k3j5h7g9a2
+
+Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.

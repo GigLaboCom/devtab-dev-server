@@ -28,6 +28,8 @@
     "response": {
       "id": 73,
       "result": {
+        "group": "Before discarding changes",
+        "groupTimeMs": 0,
         "rolledBack": [
           "src/app.txt",
           "gone.txt"

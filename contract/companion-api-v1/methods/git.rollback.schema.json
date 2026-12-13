@@ -84,6 +84,22 @@
     "additionalProperties": false,
     "description": "`git.rollback`.",
     "properties": {
+      "group": {
+        "description": "The group of the local history the copies taken before this went into (D77), `Before discarding changes`;\nwith `groupTimeMs`, its key for `history.group`.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "groupTimeMs": {
+        "description": "The time of every point of the group.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
       "rolledBack": {
         "description": "Paths brought back to HEAD (a new file: taken out of the index, kept on disk).",
         "items": {

@@ -4,7 +4,7 @@
 //! these. The supervisor takes the caller's current folder and whether it has a terminal from the system, not from
 //! the request; `tty` here only says that `devtab` itself can ask on its terminal.
 
-use crate::methods::{CreatedVia, FileMode, LocationMode};
+use crate::methods::{CreatedVia, FileMode, LocationMode, Mark};
 use serde::{Deserialize, Serialize};
 
 /// A request of `devtab`.
@@ -93,6 +93,58 @@ pub enum AdminRequest {
     HistoryExclude { project: String, pattern: String },
     /// Take an excluded pattern back.
     HistoryInclude { project: String, pattern: String },
+    /// Set the local history's term and size: of one project (by its root, absolute, or id — also a removed one) or
+    /// of every project without its own (`all`); `reset` takes the value back. Asked on the terminal when versions
+    /// would go, unless `yes`.
+    HistoryKeep {
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        all: bool,
+        #[serde(default)]
+        days: Option<u32>,
+        #[serde(default)]
+        max_mib: Option<u32>,
+        #[serde(default)]
+        reset: bool,
+        #[serde(default)]
+        yes: bool,
+        #[serde(default)]
+        tty: bool,
+    },
+    /// The term and size in effect and the room the history takes: of one project, or of all.
+    HistoryStatus {
+        #[serde(default)]
+        project: Option<String>,
+    },
+    /// Put a label — a named moment — in an added project's history now (by its root, absolute, or id), whatever
+    /// its class and the pause of writing.
+    HistoryLabel { project: String, name: String },
+    /// The marks of an added project's history, of both kinds, newest first.
+    HistoryLabels { project: String },
+    /// Rename a label a person put.
+    HistoryRelabel {
+        project: String,
+        mark: String,
+        name: String,
+    },
+    /// Delete a mark of an added project's history, of either kind.
+    HistoryUnlabel { project: String, mark: String },
+    /// Who records the changes made outside the page in the local history (`[history] watch`): show it with how each
+    /// added project is watched, or set it (`set`). Only `config.toml` changes.
+    HistoryWatch {
+        #[serde(default)]
+        set: Option<HistoryWatch>,
+    },
+    /// The history report: working sessions, gaps by cause, large and dropped batches, and whether the condition for
+    /// the companion's own watcher is met — of one project (by its root, absolute, or id — also a removed one) or of
+    /// all. `reset` starts counting again for every project (it takes no `project`).
+    HistoryReport {
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        reset: bool,
+    },
     /// Allow the page's pushes of the project in the caller's current folder to a remote (its name; `None`: the
     /// remote a push of the current branch goes to) at the remote's push address as it is now.
     PushAllow {
@@ -1061,6 +1113,429 @@ pub struct HistoryPatterns {
     pub display_path: String,
     /// The patterns the project's automatic copies leave out now, besides the defaults.
     pub exclude: Vec<String>,
+}
+
+/// `history-label`, `history-relabel`, `history-unlabel`: the mark put, renamed or deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMarked {
+    pub id: String,
+    pub display_path: String,
+    pub mark: Mark,
+    /// `history-relabel`: the name before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_name: Option<String>,
+}
+
+/// `history-labels`: the marks of a project's history, of both kinds, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMarks {
+    pub id: String,
+    pub display_path: String,
+    pub marks: Vec<Mark>,
+}
+
+/// Where a value of the local history's term or size comes from (`history-keep`, `history-status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryKeepFrom {
+    /// The built-in default: five working days, 512 MiB.
+    Default,
+    /// `[history]`: the value for every project without its own.
+    AllProjects,
+    /// `[history.projects.<id>]`: the project's own.
+    Project,
+}
+
+/// The local history's term and size in effect, each with where it comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryKeepValues {
+    /// Working days kept: days (UTC) on which something was kept.
+    pub days: u32,
+    pub days_from: HistoryKeepFrom,
+    /// MiB kept per project in each of the two stores (the server's history and the companion's copies).
+    pub max_mib: u32,
+    pub max_mib_from: HistoryKeepFrom,
+}
+
+/// A project's settings layer naming one of the history's keys with another value than the companion keeps for
+/// it: the project is not opened again until the key is removed or set to `ours` (S8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryLayerNote {
+    pub id: String,
+    pub display_path: String,
+    /// `files.localHistoryDays` or `files.localHistoryMaxMb`.
+    pub key: String,
+    /// The value as the layer writes it.
+    pub value: String,
+    /// The companion's value.
+    pub ours: u32,
+}
+
+/// An open project whose term got shorter and that was not opened again in the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryNotReopened {
+    pub id: String,
+    pub display_path: String,
+    pub why: String,
+}
+
+/// `history-keep`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)] // independent facts, each a sentence of the answer
+pub struct HistoryKept {
+    /// The project (`None`: every project without its own, `--all`).
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub display_path: Option<String>,
+    /// The values in effect now: the project's, or those of all projects.
+    pub keep: HistoryKeepValues,
+    /// Whether config.toml changed.
+    pub changed: bool,
+    /// `--reset` of a project that has no values of its own: nothing to take back.
+    pub no_own: bool,
+    /// Whether a term or size got smaller for a store it touched.
+    pub shorter: bool,
+    /// Versions of the companion's copies removed now, and the bytes of contents that went with them.
+    pub removed_points: u64,
+    pub removed_bytes: u64,
+    /// Open projects opened again in the server, which prunes its history as it opens them.
+    pub reopened: u32,
+    /// Open projects with a shorter term that were not opened again.
+    pub not_reopened: Vec<HistoryNotReopened>,
+    /// Whether the server runs: when it does not, it takes the term when it opens the projects.
+    pub server_running: bool,
+    /// Projects whose settings layer names another value: not opened again until that changes.
+    pub layer_notes: Vec<HistoryLayerNote>,
+}
+
+/// `history-status`: the values in effect, the room the history takes, and the projects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusShown {
+    /// The built-in defaults.
+    pub default_days: u32,
+    pub default_max_mib: u32,
+    /// The values of every project without its own (and of open files).
+    pub all: HistoryKeepValues,
+    /// Bytes all the companion's copies take, and their hard budget (not a setting).
+    pub used_bytes: u64,
+    pub budget_bytes: u64,
+    /// Free bytes on the volume of the state folder (`None` when it cannot be read), and the floor below which
+    /// writes and new copies stop (not a setting).
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
+    pub floor_bytes: u64,
+    /// Who records the changes made outside the page (`[history] watch`), and how many added projects are watched
+    /// how (with the companion's own watching).
+    #[serde(default)]
+    pub watch: HistoryWatch,
+    #[serde(default)]
+    pub watching: HistoryWatchingCounts,
+    /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
+    pub projects: Vec<HistoryStatusLine>,
+}
+
+/// How many added projects the companion's own watching watches by the system's file events, by a poll every 2
+/// seconds, and not at all (or not yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchingCounts {
+    pub events: u64,
+    pub polling: u64,
+    pub not_watched: u64,
+}
+
+/// The last check of a project's whole folder against what the companion last saw of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryLastCheck {
+    /// When it ended (ms since the epoch).
+    pub at_ms: u64,
+    /// Changes it found and recorded: changes the system did not report, or, at the start of the watching, changes
+    /// made while the companion did not watch; `None` when it only filled the index (a first walk).
+    #[serde(default)]
+    pub found: Option<u64>,
+    /// It was the check at the start of the project's watching (the companion started, the project was added).
+    #[serde(default)]
+    pub at_start: bool,
+}
+
+/// What the companion's own watching did with a project's files today (UTC).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchToday {
+    /// Points recorded: changes kept with their text, points without text, deletions.
+    pub kept: u64,
+    /// Files read and found as the companion last saw them.
+    pub unchanged: u64,
+    /// Paths left out by rule, never opened.
+    pub left_out: u64,
+    /// Changes kept without their version: binary files and files above the text limit, and no room.
+    pub no_text: u64,
+    pub no_room: u64,
+    /// Points that could not be written, files that could not be read.
+    pub failed: u64,
+}
+
+/// One project of `history-status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusLine {
+    pub id: String,
+    pub display_path: String,
+    /// Removed, its id remembered.
+    pub removed: bool,
+    pub keep: HistoryKeepValues,
+    /// Bytes of the companion's copies of the project, and of the server's history of it.
+    pub copies_bytes: u64,
+    pub server_bytes: u64,
+    /// How its files are watched for its history; `None` for a removed project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watching: Option<ProjectWatching>,
+    /// More, when one project was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<HistoryStatusDetail>,
+}
+
+/// One project of `history-status <project>`, in more detail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryStatusDetail {
+    /// Versions in the companion's copies, and when the oldest was kept (ms since the epoch).
+    pub versions: u64,
+    #[serde(default)]
+    pub oldest_ms: Option<u64>,
+    /// The folders, relative to the state folder (`snapshots/<id>/`, `server-home/data/history/<key>/`).
+    pub copies_folder: String,
+    pub server_folders: Vec<String>,
+    pub layer_notes: Vec<HistoryLayerNote>,
+    /// With the companion's own watching: its last check of the whole project in this run (`None` before the first),
+    /// and what it did with the project's files today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<HistoryLastCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today: Option<HistoryWatchToday>,
+    /// The server's own history is served only for versions older than this (ms since the epoch): when the
+    /// companion's own watching of the project began; `None` when all of it is served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_until_ms: Option<u64>,
+}
+
+/// Who records in the local history the changes made outside the page (`[history] watch`, `devtab history watch`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryWatch {
+    /// The companion's own watching of each added project's files (the default).
+    #[default]
+    Own,
+    /// The server's own history, as before the companion watched by itself; kept for one release.
+    Server,
+}
+
+impl HistoryWatch {
+    /// The value in `config.toml` and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HistoryWatch::Own => "own",
+            HistoryWatch::Server => "server",
+        }
+    }
+}
+
+/// `history-watch`: the setting, whether the request changed it, and how each added project is watched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchShown {
+    pub setting: HistoryWatch,
+    /// The setting when `config.toml` names none.
+    pub default: HistoryWatch,
+    pub changed: bool,
+    /// The added projects, in the order of `devtab list`.
+    pub projects: Vec<HistoryWatchProject>,
+}
+
+/// One added project of `history-watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchProject {
+    pub id: String,
+    pub display_path: String,
+    pub watching: ProjectWatching,
+}
+
+/// How a project's files are watched for its local history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProjectWatching {
+    /// The server's own history records its changes (`[history] watch = "server"`).
+    Server,
+    /// The companion's own watching of it has not started yet.
+    Starting,
+    /// Watched by the system's file events since `since_ms`, with `files` files known; `full`: more than the index
+    /// holds, so a check of the whole project looks only at the files it knows.
+    Events {
+        since_ms: u64,
+        files: u64,
+        full: bool,
+    },
+    /// Watched by a poll of the folder every 2 seconds instead of file events, since `since_ms`; `reason` says why (a
+    /// limit of the system, with the command that raises it; no path).
+    Polling {
+        since_ms: u64,
+        files: u64,
+        full: bool,
+        reason: String,
+    },
+    /// Not watched, and why.
+    NotWatched { reason: NotWatchedReason },
+}
+
+/// Why a project's files are not watched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotWatchedReason {
+    /// The project's folder is not there (or no longer at its canonical path).
+    FolderGone,
+    /// The project's folder is on a network volume: it is neither watched nor polled.
+    NetworkVolume,
+}
+
+/// `history-report`: how complete the local history is, counted on this machine (`devtabd`'s `snapshots::report`).
+/// With `devtab history report --json` it is printed as it is, without the projects' `displayPath`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportShown {
+    /// The format of this answer: 1.
+    pub version: u32,
+    /// The first and the last day (UTC, `YYYY-MM-DD`) the counts cover.
+    pub since: String,
+    pub until: String,
+    /// When counting began (ms since the epoch): the first start that counted, or the last reset.
+    pub began_ms: u64,
+    pub rule: HistoryReportRule,
+    /// Who records the changes made outside the page now (`[history] watch`): with the server's history the batches
+    /// of its file events are printed too.
+    #[serde(default)]
+    pub watch: HistoryWatch,
+    /// Working sessions: a project's day (UTC) with a batch of file events or a point recorded.
+    pub sessions: u64,
+    /// Of them, those with a hole, and those with a hole while the companion was running.
+    pub hole_sessions: u64,
+    pub running_hole_sessions: u64,
+    /// Starts of the companion in the days counted.
+    pub starts: u64,
+    pub gaps: HistoryReportGaps,
+    pub changes: HistoryReportChanges,
+    pub batches: HistoryReportBatches,
+    /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
+    pub projects: Vec<HistoryReportProject>,
+}
+
+/// What the counts keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportRule {
+    /// Days (UTC) kept.
+    pub window_days: u64,
+}
+
+/// The changes the companion recorded, and those kept without their version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportChanges {
+    /// Points recorded in the projects' history.
+    pub recorded: u64,
+    /// Changes the companion's own watching and its checks kept without their version for lack of room (a hole).
+    pub no_room: u64,
+    /// Points that could not be written (a hole).
+    pub failed: u64,
+}
+
+/// The gaps by their cause: every cause, zeros too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportGaps {
+    /// The last run ended with `devtab stop` or the menu bar's Quit.
+    pub stopped: HistoryGapCounts,
+    /// The last run's end was not recorded: the system's shutdown or log out, a crash, a kill.
+    pub not_stopped: HistoryGapCounts,
+    /// The last run ended because its server failed.
+    pub server_failed: HistoryGapCounts,
+    /// The project opened later in a run, after it was refused.
+    pub not_open: HistoryGapCounts,
+    /// No last run was known: before counting began.
+    pub unknown: HistoryGapCounts,
+    /// The project was added again after its removal: not a hole.
+    pub readded: HistoryGapCounts,
+    /// The companion was running and the system did not report some changes (it said so, or a check found them): the
+    /// companion checked the whole project. A hole.
+    #[serde(default)]
+    pub lost_events: HistoryGapCounts,
+}
+
+/// The gaps of one cause.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryGapCounts {
+    pub count: u64,
+    /// Of them, those whose reconciliation kept something.
+    pub with_changes: u64,
+    /// Their length together, and the longest one.
+    pub ms: u64,
+    pub longest_ms: u64,
+    /// Versions the reconciliations kept ("Changed while away", "Deleted while away").
+    pub paths: u64,
+    /// Changed files that could not be kept (no room, or the copy failed).
+    pub not_kept: u64,
+    /// Files beyond the 5000 a reconciliation looks at.
+    pub unchecked: u64,
+}
+
+/// The batches of the server's file events (with the server's history, the large ones were holes).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportBatches {
+    /// Batches with at least one path.
+    pub count: u64,
+    /// Batches of more than 400 and more than 500 created and modified files.
+    pub over400: u64,
+    pub over500: u64,
+    /// Files of those batches beyond the 500th, which the server keeps no version of.
+    pub server_left_out: u64,
+    /// Files from the 501st on without any version after the companion's top-up.
+    pub without_point: u64,
+    /// Batches not looked at (the history's queue was full), and their files.
+    pub dropped: u64,
+    pub dropped_paths: u64,
+}
+
+/// One project of `history-report`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportProject {
+    pub id: String,
+    /// The project's folder (`~/…`); `devtab history report --json` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_path: Option<String>,
+    /// Removed, its id remembered.
+    pub removed: bool,
+    pub sessions: u64,
+    pub hole_sessions: u64,
+    pub running_hole_sessions: u64,
+    pub gaps: HistoryReportGaps,
+    pub changes: HistoryReportChanges,
+    pub batches: HistoryReportBatches,
 }
 
 /// `open`.

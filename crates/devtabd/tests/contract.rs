@@ -75,6 +75,12 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
             .map(|(k, v)| {
                 let v = match (k.as_str(), v) {
                     ("mtimeMs" | "lastFetchMs", Value::Number(_)) => json!(0),
+                    // A gap's stretch: times of the run.
+                    ("from" | "to", Value::Number(n))
+                        if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
+                    {
+                        json!(0)
+                    }
                     ("timeMs", Value::Number(n))
                         if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
                     {
@@ -101,6 +107,12 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                     // Scratches: ids given by the run, versions and times of the run's files.
                     ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
                         json!("s_<ID>")
+                    }
+                    // The marks of the history: ids given by the run.
+                    ("id" | "mark", Value::String(s))
+                        if devtabd::snapshots::marks::valid_id(&s) =>
+                    {
+                        json!("m_<ID>")
                     }
                     ("version" | "baseVersion" | "currentVersion", Value::String(_)) => {
                         json!("<VERSION>")
@@ -194,6 +206,9 @@ fn check_type(method: &str, frame: &Value) {
         "git.graph.compare" => serde_json::from_value::<GitGraphCompare>(result).is_ok(),
         "history.file" => serde_json::from_value::<HistoryFile>(result).is_ok(),
         "history.project" => serde_json::from_value::<HistoryProject>(result).is_ok(),
+        "history.group" => {
+            serde_json::from_value::<devtab_companion_api::methods::HistoryGroup>(result).is_ok()
+        }
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "locations.list" => serde_json::from_value::<Vec<LocationSummary>>(result).is_ok(),
         "project.requestAdd" => serde_json::from_value::<RequestAdded>(result).is_ok(),
@@ -220,6 +235,10 @@ fn check_type(method: &str, frame: &Value) {
         "git.messages" => serde_json::from_value::<CommitMessages>(result).is_ok(),
         "history.restore" => serde_json::from_value::<Restored>(result).is_ok(),
         "history.requestPurge" => serde_json::from_value::<Empty>(result).is_ok(),
+        "history.putMark" | "history.renameMark" => {
+            serde_json::from_value::<devtab_companion_api::methods::Mark>(result).is_ok()
+        }
+        "history.deleteMark" => serde_json::from_value::<Empty>(result).is_ok(),
         "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
         "log.write" => serde_json::from_value::<LogWriteResult>(result).is_ok(),
         "scratch.list" => serde_json::from_value::<Vec<ScratchSummary>>(result).is_ok(),
@@ -294,6 +313,64 @@ impl Run {
             }
         }
     }
+}
+
+/// The marks the page's own git operations left in the project's history, on a connection of their own so that the
+/// ids of the other vectors stay as they were: after the commit and its undo, a branch made and checked out and a
+/// switch back to main, all at HEAD — no file changes, so the page of the feed `since` the commit holds no point. The
+/// switches leave HEAD's reflog as it was, so that the recent branches of the later vectors do not change. `since` is
+/// written as times are.
+fn operation_marks(
+    run: &Run,
+    vectors: &mut BTreeMap<String, Vec<Value>>,
+    root: &std::path::Path,
+    relay: &Value,
+    hello: &Value,
+    since: u64,
+) {
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(12, tx, 900 * 1024, Some(false)));
+    handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+    handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+    let _welcome = out.recv().unwrap();
+    let mut marked = Run {
+        sup: run.sup.clone(),
+        conn,
+        out,
+        next: 1,
+        events: Vec::new(),
+    };
+    let made = marked.call(
+        "git.createBranch",
+        json!({"project": PROJECT, "name": "marked", "checkout": true}),
+    );
+    assert!(made.1["result"]["checkedOut"] == true, "{}", made.1);
+    let back = marked.call(
+        "git.checkout",
+        json!({"project": PROJECT, "branch": "main"}),
+    );
+    assert!(back.1["result"]["branch"] == "main", "{}", back.1);
+    common::git_ok(root, &["branch", "-q", "-D", "marked"]);
+    for _ in 0..2 {
+        common::git_ok(root, &["reflog", "delete", "HEAD@{0}"]);
+    }
+    let (mut request, response, _) = marked.call(
+        "history.project",
+        json!({"project": PROJECT, "since": since, "marks": true}),
+    );
+    check_type("history.project", &response);
+    let names: Vec<&str> = response["result"]["marks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["name"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(names.len(), 4, "{response}");
+    request["params"]["since"] = json!(0);
+    vectors
+        .entry("history.project".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
 }
 
 #[test]
@@ -442,6 +519,11 @@ fn contract_vectors_of_every_method() {
         }
         false
     });
+    // The companion's own watching (the default) starts now, as when an updated companion starts: the server's point
+    // above is older than the switch and stays served, the server's later points are not. The history's worker does
+    // not run here: what the watching notes waits, so that no vector depends on when the system reported a change.
+    sup.history.sync_watching(&sup);
+    assert!(sup.history.own_since(&sup, PROJECT).is_some());
 
     let (tx, out) = mpsc::sync_channel(4096);
     let conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
@@ -689,6 +771,149 @@ fn contract_vectors_of_every_method() {
                 .push(json!({"request": request, "response": normalise(response)}));
         }
     }
+    // The marks of the history, on a connection of their own for the same reason: a mark the companion keeps, in the
+    // feed of the project's history when asked for.
+    let mut marks = {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(9, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        }
+    };
+    let now = run.sup.clock.now_ms();
+    run.sup
+        .snapshots
+        .put_mark(
+            PROJECT,
+            &|id| devtabd::snapshots::marks::StoredMark {
+                id,
+                time_ms: now,
+                kind: "user".into(),
+                name: "before refactoring".into(),
+                operation: None,
+                sha: None,
+                branch: None,
+                from: None,
+                remote: None,
+                commits: None,
+            },
+            1000,
+        )
+        .unwrap();
+    for (method, params) in [
+        (
+            "history.project",
+            json!({"project": PROJECT, "limit": 10, "marks": true}),
+        ),
+        (
+            "history.project",
+            json!({"project": PROJECT, "since": 4_102_444_800_000_u64, "marks": true}),
+        ),
+    ] {
+        let (request, response, _) = marks.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
+    // A person's labels (writable through `~/fx`): put, refused names, renamed, a mark of the companion's own that is
+    // not renamed, deleted; one that is not there.
+    let system = run
+        .sup
+        .snapshots
+        .put_mark(
+            PROJECT,
+            &|id| devtabd::snapshots::marks::StoredMark {
+                id,
+                time_ms: now,
+                kind: "system".into(),
+                name: "Commit 3f9a1c2 to main".into(),
+                operation: Some("commit".into()),
+                sha: None,
+                branch: Some("main".into()),
+                from: None,
+                remote: None,
+                commits: None,
+            },
+            1000,
+        )
+        .unwrap()
+        .id;
+    let label = |marks: &mut Run,
+                 vectors: &mut BTreeMap<String, Vec<Value>>,
+                 method: &str,
+                 params: Value| {
+        let (request, response, _) = marks.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": normalise(request), "response": normalise(response.clone())}));
+        response
+    };
+    let put = label(
+        &mut marks,
+        &mut vectors,
+        "history.putMark",
+        json!({"project": PROJECT, "name": "  tests pass "}),
+    );
+    let id = put["result"]["id"].clone();
+    for name in ["", "two\nlines"] {
+        label(
+            &mut marks,
+            &mut vectors,
+            "history.putMark",
+            json!({"project": PROJECT, "name": name}),
+        );
+    }
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.renameMark",
+        json!({"project": PROJECT, "mark": id, "name": "tests pass again"}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.renameMark",
+        json!({"project": PROJECT, "mark": system, "name": "mine"}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": id}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": id}),
+    );
+    label(
+        &mut marks,
+        &mut vectors,
+        "history.deleteMark",
+        json!({"project": PROJECT, "mark": "label"}),
+    );
+    // A file's history with the labels it reaches: the server's point of the change holds the file at the label put
+    // after it; a file whose only points are commits is as it is now.
+    for path in ["docs/readme.md", "src/app.txt"] {
+        label(
+            &mut marks,
+            &mut vectors,
+            "history.file",
+            json!({"project": PROJECT, "path": path, "marks": true}),
+        );
+    }
     let point = server_point.expect("a server history point for docs/readme.md");
     let (request, response, _) = run.call(
         "history.content",
@@ -768,7 +993,12 @@ fn contract_vectors_of_every_method() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["source"] == "companion")
+            .find(|p| {
+                p["source"] == "companion"
+                    && p["label"]
+                        .as_str()
+                        .is_some_and(|l| l.starts_with("Before "))
+            })
             .and_then(|p| p["point"].as_str().map(str::to_owned))
             .expect("a copy of crlf.txt kept before its save")
     };
@@ -790,8 +1020,8 @@ fn contract_vectors_of_every_method() {
             json!({"project": PROJECT, "path": "crlf.txt", "point": before, "currentHash": current}),
         ),
         ("history.requestPurge", json!({"project": PROJECT})),
-        // A file that is gone (renamed away): a point with content ("Before rename") and one without ("Before
-        // create"); the project's feed lists it in `deleted` whatever `since` keeps.
+        // A file that is gone (renamed away), asked as before (without `renames`): a point with content ("Before
+        // rename") and one without ("Before create"); the project's feed lists it in `deleted` whatever `since` keeps.
         ("history.file", p("notes/new.txt")),
         (
             "history.project",
@@ -810,6 +1040,143 @@ fn contract_vectors_of_every_method() {
         std::fs::read(root.join("crlf.txt")).unwrap(),
         b"first\r\nsecond\r\nthird\r\n"
     );
+    // The history across the rename the page made (notes/new.txt → notes/renamed.txt), on a connection of its own so
+    // that the ids above stay as they were: the new path names where it came from, and with `renames: true` goes on
+    // with the old path's points; the old path's earlier points went with it, and it is not among the deleted files.
+    {
+        // The server notes the new path when its watcher sees it ("External change"): waited for, so that the
+        // vectors are the same on every run.
+        let window = devtab_server_client::Window::for_project(PROJECT).unwrap();
+        let renamed = devtab_server_client::AbsPath::new(root.join("notes/renamed.txt")).unwrap();
+        common::wait_until("the server's point of notes/renamed.txt", || {
+            run.sup
+                .server
+                .invoke(
+                    &window,
+                    &devtab_server_client::Command::HistoryList {
+                        path: renamed.clone(),
+                    },
+                )
+                .ok()
+                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+                .unwrap_or(false)
+        });
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(10, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        let mut across = Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        };
+        for (method, params) in [
+            ("history.file", p("notes/renamed.txt")),
+            (
+                "history.file",
+                json!({"project": PROJECT, "path": "notes/renamed.txt", "renames": true}),
+            ),
+            (
+                "history.file",
+                json!({"project": PROJECT, "path": "notes/new.txt", "renames": true}),
+            ),
+            (
+                "history.project",
+                json!({"project": PROJECT, "since": 4_102_444_800_000_u64, "renames": true}),
+            ),
+        ] {
+            let (request, response, _) = across.call(method, params);
+            check_type(method, &response);
+            vectors
+                .entry(method.to_owned())
+                .or_default()
+                .push(json!({"request": request, "response": normalise(response)}));
+        }
+    }
+    // A folder deleted from the page, on a connection of its own so that the ids above stay as they were: its copies
+    // are one group of the history, which the answer names. The vectors have no Trash: one that moves into the test's
+    // folder stands in for this call only, so that no other vector changes.
+    let mut grouped = {
+        let (tx, out) = mpsc::sync_channel(4096);
+        let conn = Arc::new(Conn::new(11, tx, 900 * 1024, Some(false)));
+        handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+        handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+        let _welcome = out.recv().unwrap();
+        Run {
+            sup: run.sup.clone(),
+            conn,
+            out,
+            next: 1,
+            events: Vec::new(),
+        }
+    };
+    std::fs::create_dir_all(root.join("grouped/deep")).unwrap();
+    std::fs::write(root.join("grouped/a.txt"), "a\n").unwrap();
+    std::fs::write(root.join("grouped/deep/b.txt"), "b\n").unwrap();
+    std::fs::write(root.join("grouped/logo.bin"), b"PNG\x00\x01\x02").unwrap();
+    struct MoveTrash(std::path::PathBuf);
+    impl devtabd::sys::Trash for MoveTrash {
+        fn trash(&self, path: &std::path::Path) -> Result<(), devtabd::sys::TrashError> {
+            std::fs::create_dir_all(&self.0).map_err(|_| devtabd::sys::TrashError::Unavailable)?;
+            std::fs::rename(path, self.0.join(path.file_name().unwrap()))
+                .map_err(|_| devtabd::sys::TrashError::Unavailable)
+        }
+    }
+    run.sup
+        .set_trash(Some(Arc::new(MoveTrash(dir.path().join("trash")))));
+    let (request, response, _) = grouped.call("file.delete", p("grouped"));
+    run.sup.set_trash(None);
+    check_type("file.delete", &response);
+    assert_eq!(response["result"]["files"], 3, "{response}");
+    let group_time = response["result"]["groupTimeMs"].as_u64().unwrap();
+    vectors
+        .entry("file.delete".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
+    // The group folded in the project's history, and listed page by page. The page of the feed is the group's own
+    // millisecond (`since` it, before the next one), so that no point the server notes on its own comes in; its times
+    // and cursors are written as the other vectors write them.
+    let folder = "Before deleting the folder grouped";
+    let (mut request, response, _) = grouped.call(
+        "history.project",
+        json!({"project": PROJECT, "groups": true, "since": group_time,
+               "cursor": format!("{}:~", group_time + 1)}),
+    );
+    check_type("history.project", &response);
+    assert_eq!(response["result"]["groups"][0]["files"], 3, "{response}");
+    request["params"]["since"] = json!(0);
+    request["params"]["cursor"] = json!("<CURSOR>");
+    vectors
+        .entry("history.project".to_owned())
+        .or_default()
+        .push(json!({"request": request, "response": normalise(response)}));
+    let mut cursor = Value::Null;
+    for params in [
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "limit": 2}),
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "limit": 2, "cursor": "<NEXT>"}),
+        json!({"project": PROJECT, "group": "Before deleting the folder nowhere", "groupTimeMs": group_time}),
+        json!({"project": PROJECT, "group": folder, "groupTimeMs": group_time, "cursor": "c:none@1:61"}),
+    ] {
+        let mut params = params;
+        if params["cursor"] == "<NEXT>" {
+            params["cursor"] = cursor.clone();
+        }
+        let (mut request, response, _) = grouped.call("history.group", params);
+        check_type("history.group", &response);
+        if let Some(next) = response["result"]["next"].as_str() {
+            cursor = json!(next);
+        }
+        if let Some(c) = request["params"]["cursor"].as_str() {
+            request["params"]["cursor"] = json!(normalise_point(c));
+        }
+        vectors
+            .entry("history.group".to_owned())
+            .or_default()
+            .push(json!({"request": normalise(request), "response": normalise(response)}));
+    }
     // The git writes (the project is writable through `~/fx`): the fixture's pre-commit hook refuses every commit.
     let status =
         |run: &mut Run| run.call("git.status", json!({"project": PROJECT})).1["result"].clone();
@@ -878,6 +1245,8 @@ fn contract_vectors_of_every_method() {
     let st = status(&mut run);
     let head2 = st["headSha"].clone();
     let new = disk_hash(&st, "src/new.txt");
+    // From here the page's own git operations leave marks in the project's history (shown below).
+    let marks_since = run.sup.clock.now_ms();
     let (request, response, stream) = run.call(
         "git.commit",
         commit(
@@ -926,6 +1295,9 @@ fn contract_vectors_of_every_method() {
         ),
     ];
     for (method, params) in git_calls {
+        if method == "git.rollback" && params["paths"][0] == "src/app.txt" {
+            operation_marks(&run, &mut vectors, &root, &relay, &hello, marks_since);
+        }
         let (request, response, _) = run.call(method, params);
         check_type(method, &response);
         vectors
@@ -1405,6 +1777,7 @@ fn contract_vectors_of_every_method() {
     drop(nav);
     std::fs::remove_file(root.join("src/complete.rs")).unwrap();
     std::fs::remove_file(root.join("src/repo.ts")).unwrap();
+    lost_events_gap(&run, &mut vectors, &relay, &hello);
     // Classes and trusted folders; `project.remove` last.
     let fx = dir.path().join("fx");
     let classes: Vec<(&str, Value)> = vec![
@@ -1434,6 +1807,17 @@ fn contract_vectors_of_every_method() {
             .entry(method.to_owned())
             .or_default()
             .push(json!({"request": request, "response": normalise(response)}));
+        // Read-only now: a label is not put (on the connection of the marks, whose ids stay as they were).
+        if method == "git.status" {
+            let (request, response, _) = marks.call(
+                "history.putMark",
+                json!({"project": PROJECT, "name": "in a read-only project"}),
+            );
+            vectors
+                .entry("history.putMark".into())
+                .or_default()
+                .push(json!({"request": request, "response": normalise(response)}));
+        }
     }
     // Open files (the server is not asked anything): a person opens a file outside the project and a secret; the page
     // that reported its focus gets `open.requested`, claims, reads, saves, sees the copies, restores, forgets.
@@ -1778,8 +2162,64 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"event": normalise(event)}));
     }
+    sup.history.watch().stop_all();
     sup.server.stop();
     write_or_compare(&vectors, dir.path());
+}
+
+/// A gap of the history with its cause (`lost-events`), on a connection of its own so that the ids of the other
+/// vectors stay as they were: the system said it lost file events, so the companion checked the whole project against
+/// what it last saw (`CheckWhy::Lost`, as the history's worker runs it); the subscribed page is told `history.gap`,
+/// and the project's state and a file's history name the gap with its cause.
+fn lost_events_gap(
+    run: &Run,
+    vectors: &mut BTreeMap<String, Vec<Value>>,
+    relay: &Value,
+    hello: &Value,
+) {
+    let (tx, out) = mpsc::sync_channel(4096);
+    let conn = Arc::new(Conn::new(13, tx, 900 * 1024, Some(false)));
+    handle_frame(&run.sup, &conn, relay.to_string().as_bytes());
+    handle_frame(&run.sup, &conn, hello.to_string().as_bytes());
+    let _welcome = out.recv().unwrap();
+    let mut lost = Run {
+        sup: run.sup.clone(),
+        conn,
+        out,
+        next: 1,
+        events: Vec::new(),
+    };
+    let (_, subscribed, _) = lost.call("events.subscribe", json!({"project": PROJECT}));
+    assert_eq!(subscribed["type"], "result", "{subscribed}");
+    run.sup
+        .history
+        .check(&run.sup, PROJECT, devtabd::snapshots::check::CheckWhy::Lost);
+    let gap = loop {
+        let frame: Value =
+            serde_json::from_slice(&lost.out.recv_timeout(common::PATIENCE).unwrap()).unwrap();
+        if frame["name"] == "history.gap" {
+            break frame;
+        }
+    };
+    assert_eq!(gap["data"]["cause"], "lost-events", "{gap}");
+    vectors
+        .entry("history.gap".into())
+        .or_default()
+        .push(json!({"event": normalise(gap)}));
+    for (method, params) in [
+        ("project.state", json!({"project": PROJECT})),
+        (
+            "history.file",
+            json!({"project": PROJECT, "path": "docs/readme.md"}),
+        ),
+    ] {
+        let (request, response, _) = lost.call(method, params);
+        check_type(method, &response);
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": normalise(response)}));
+    }
 }
 
 /// Writes the vectors of a run (`DEVTAB_UPDATE_VECTORS`) or compares them with the files, one file a method or event;
@@ -2708,6 +3148,13 @@ fn contract_vectors_of_sessions_without_a_view() {
 
 /// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
 const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
+/// What the marks of the history add to `hello.json`, in bytes, at most: their methods, event and limits in each of
+/// its three welcomes.
+const THE_MARKS: usize = 1024;
+/// What the history across renames adds to `hello.json`, in bytes, at most: its limit in each of the three welcomes.
+const THE_RENAMES: usize = 128;
+/// What the groups of copies add to `hello.json`, in bytes, at most: their method in each of the three welcomes.
+const THE_GROUPS: usize = 128;
 
 /// `hello.json` before the update (within the terminal's budget), in bytes: the update's three methods, two events
 /// and one limit add at most 1 KiB to it.
@@ -2785,7 +3232,7 @@ fn welcome_size() {
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
     const { assert!(HELLO_BEFORE_THE_UPDATE <= HELLO_BEFORE_THE_TERMINAL + 4096) };
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_UPDATE + 1024,
+        hello.len() <= HELLO_BEFORE_THE_UPDATE + 1024 + THE_MARKS + THE_RENAMES + THE_GROUPS,
         "hello.json is {} bytes",
         hello.len()
     );

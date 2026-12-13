@@ -1207,3 +1207,75 @@ fn a_mode_keeps_no_copy_of_a_secret_and_keeps_its_changes_in_the_stash() {
     assert!(changes["stash"].is_string(), "{changes}");
     assert!(switch_copies(&h).is_empty());
 }
+
+/// A mark of a switch: (name, sha, branch, from, time).
+type CheckoutMark = (String, Option<String>, Option<String>, Option<String>, u64);
+
+/// The marks of the companion's switches, oldest first.
+fn checkout_marks(h: &Harness) -> Vec<CheckoutMark> {
+    h.sup
+        .snapshots
+        .marks(PROJECT)
+        .into_iter()
+        .filter(|m| m.kind == "system")
+        .map(|m| {
+            assert_eq!(m.operation.as_deref(), Some("checkout"), "{m:?}");
+            (m.name, m.sha, m.branch, m.from, m.time_ms)
+        })
+        .collect()
+}
+
+#[test]
+fn a_smart_checkout_marks_the_switch_after_its_group() {
+    let h = mine("br-mark");
+    let app_on_branch: String = (1..=30)
+        .map(|i| {
+            if i == 25 {
+                "line 25 on the branch\n".to_owned()
+            } else {
+                format!("line {i:02} of the app\n")
+            }
+        })
+        .collect();
+    let tip = commit_on(
+        &h.root,
+        "edit",
+        "Edit",
+        &[("src/app.txt", Some(&app_on_branch))],
+    );
+    // Refused without a mode: no mark.
+    let (r, _) = reason(checkout(&h, "edit"));
+    assert_eq!(r, "branch-unavailable:local-changes");
+    assert!(checkout_marks(&h).is_empty());
+    // Smart: the mark of the switch, not older than the group of its copies.
+    let done = result(checkout_with(&h, "edit", "smart"));
+    let group_time = done["changes"]["groupTimeMs"].as_u64().unwrap();
+    let marks = checkout_marks(&h);
+    assert_eq!(marks.len(), 1);
+    let (name, sha, branch, from, time) = marks[0].clone();
+    assert_eq!(name, "Checkout main \u{2192} edit");
+    assert_eq!(
+        (sha, branch, from),
+        (
+            Some(tip.clone()),
+            Some("edit".to_owned()),
+            Some("main".to_owned())
+        )
+    );
+    assert!(time >= group_time, "{time} < {group_time}");
+    // Already on the branch: no mark.
+    result(checkout(&h, "edit"));
+    assert_eq!(checkout_marks(&h).len(), 1);
+    // A branch made and checked out: a switch from the current branch.
+    h.clock.advance(1000);
+    result(create(&h, "made", None, true));
+    let marks = checkout_marks(&h);
+    assert_eq!(marks.len(), 2);
+    assert_eq!(marks[1].0, "Checkout edit \u{2192} made");
+    assert_eq!(marks[1].1, Some(tip));
+    // Made without checking out, renamed, deleted: no mark.
+    result(create(&h, "aside", None, false));
+    result(rename(&h, "aside", "aside-2"));
+    result(delete(&h, "aside-2", false));
+    assert_eq!(checkout_marks(&h).len(), 2);
+}

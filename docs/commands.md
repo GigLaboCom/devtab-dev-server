@@ -23,6 +23,14 @@ Every command's help, as `devtab <command> --help` prints it.
   - [`devtab history purge`](#devtab-history-purge)
   - [`devtab history exclude`](#devtab-history-exclude)
   - [`devtab history include`](#devtab-history-include)
+  - [`devtab history keep`](#devtab-history-keep)
+  - [`devtab history status`](#devtab-history-status)
+  - [`devtab history watch`](#devtab-history-watch)
+  - [`devtab history label`](#devtab-history-label)
+  - [`devtab history labels`](#devtab-history-labels)
+  - [`devtab history relabel`](#devtab-history-relabel)
+  - [`devtab history unlabel`](#devtab-history-unlabel)
+  - [`devtab history report`](#devtab-history-report)
 - [`devtab open`](#devtab-open)
 - [`devtab files`](#devtab-files)
   - [`devtab files list`](#devtab-files-list)
@@ -164,8 +172,8 @@ Commands:
   push-forget        Forget the page's permissions to push the project of the current folder
   env                The environment git and its hooks run with: capture it, show it, add folders
                      and variables
-  history            The local history of your projects: delete a project's, choose what the
-                     companion's copies leave out
+  history            The local history of your projects: how long it is kept, delete a project's,
+                     choose what the companion's copies leave out, put labels
   open               Open one file on the extension's Projects page, writable unless a rule makes it
                      read-only
   files              The files you opened with `devtab open`: list them, forget them, choose whether
@@ -880,27 +888,42 @@ companion is not running.
 ## devtab history
 
 ```text
-The Projects page shows every earlier version of a file it can find: the local history of the
-companion's server (changes on disk and saves, while the companion runs), the companion's own copies
-(before each write from the page; the files with uncommitted changes when a project is added or made
-writable; what changed while the companion was not running, found when it starts again; what the
-server leaves out), and the commits. In a writable project the page can put a version back; a copy
-of what was there is kept first.
+The Projects page shows every earlier version of a file it can find: the companion's own local
+history (each change on disk it sees while it runs — by an editor, a script, `git checkout` —, each
+save from the page, a copy before each write from the page, the files with uncommitted changes when
+a project is added or made writable, what changed while the companion was not running, found when it
+starts again), the local history of the companion's server from before the companion watched the
+project itself (`devtab history watch`), and the commits. In a writable project the page can put a
+version back; a copy of what was there is kept first.
 
-The companion's copies leave out .git, files git ignores, secrets (.env, keys, …), binary files and
-files above 5 MiB; `exclude` adds patterns of your own. Everything is kept in ~/Library/Application
-Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only by you, for five
-working days and at most 512 MiB per project, 2 GiB for all copies together.
+The companion's copies leave out .git, files git ignores, secrets (.env, keys, …) and the names the
+server's history left out (node_modules, target, .DS_Store, …); of a binary file or one above 5 MiB
+only the moment of a change is kept; `exclude` adds patterns of your own. Everything is kept in
+~/Library/Application Support/DevTab.Dev/ (server-home/data/history/ and snapshots/), readable only
+by you, by default for five working days and at most 512 MiB per project in each store (`devtab
+history keep`), 2 GiB for all copies together.
 
   devtab history purge     delete a project's local history (the server's and the companion's
   copies)
   devtab history exclude   leave paths matching a pattern out of a project's automatic copies
   devtab history include   take such a pattern back
+  devtab history keep      set how long and how much is kept, for a project or for all
+  devtab history status    show how long and how much is kept, and the room it takes
+  devtab history watch     show or choose who records the changes made outside the page
+  devtab history label     put a label — a name for this moment — in a project's history
+  devtab history labels    list a project's labels
+  devtab history relabel   rename a label
+  devtab history unlabel   delete a label
+  devtab history report    count how complete the history is: working sessions, gaps, lost events
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
-of it; `exclude` and `include` write config.toml.
+of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes
+the versions older than it; `label`, `relabel` and `unlabel` write the project's labels in
+snapshots/<id>/marks.jsonl; `report --reset` clears history-report.json.
 
-To undo: `include` takes back an `exclude`; a purge cannot be undone.
+To undo: `include` takes back an `exclude`; `keep --reset` takes back a term, not the versions it
+removed; `watch` with the other value takes back a `watch`; `unlabel` takes back a `label`; a purge
+cannot be undone.
 
 Usage: devtab history <COMMAND>
 
@@ -908,6 +931,16 @@ Commands:
   purge    Delete a project's local history: the server's and the companion's copies of its files
   exclude  Leave paths matching a pattern out of a project's automatic copies
   include  Take back a pattern excluded from a project's automatic copies
+  keep     Set how long and how much local history the companion keeps, for a project or for all
+  status   Show how long and how much local history is kept, and the room it takes
+  watch    Show or choose who records the changes made outside the page: the companion's own
+           watching, or the server's history as before
+  label    Put a label — a name for this moment — in a project's local history
+  labels   List the labels in a project's local history, newest first
+  relabel  Rename a label in a project's local history
+  unlabel  Delete a label from a project's local history
+  report   Count how complete the local history is: working sessions, gaps, lost events, changes
+           kept without their version
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -918,9 +951,14 @@ Examples:
   $ cd ~/code/app && devtab history purge
   $ devtab history exclude --project ~/code/app 'logs/'
   $ devtab history include --project ~/code/app 'logs/'
+  $ devtab history keep --all --days 10
+  $ devtab history status
+  $ devtab history watch
+  $ devtab history label "before refactoring"
+  $ devtab history report
 
-Exit codes: 0 done; 1 no such project, or the pattern is refused (the message says why); 3 not
-confirmed; 4 the companion is not running.
+Exit codes: 0 done; 1 no such project, or the pattern or value is refused (the message says why); 2
+wrong usage; 3 not confirmed, or a label refused; 4 the companion is not running.
 ```
 
 ### devtab history purge
@@ -1046,6 +1084,364 @@ Exit codes: 0 done; 1 no such project, or the pattern is not excluded; 4 the com
 running.
 ```
 
+### devtab history keep
+
+```text
+Sets the term — how many working days are kept: days (UTC) on which something was kept; days without
+changes do not count — and the size kept per project, in each of the two stores: the server's
+history and the companion's copies. --all sets them for every project without its own (and for open
+files); --project for one project, also a removed one whose id the companion remembers; otherwise
+the project of the current folder. A project's own value comes first, then the one for all projects,
+then the defaults: 5 working days and 512 MiB, each value on its own. The term is 1 to 365 working
+days; the size 64 MiB to 2 GiB, written with its unit (512 MiB, 1 GiB). There is no term without
+end. A copy kept before a write from the page lives at least 24 hours whatever the term. The hard
+budget of 2 GiB for all the companion's copies and the floor of free disk space are not settings.
+
+A shorter term or a smaller size removes versions at once: the companion first lists what goes from
+its copies and which open projects it opens again in its server (which prunes its own history as it
+opens them), and asks you to type the project's folder name, or all for --all; --yes skips the
+question (for scripts). Without a terminal and without --yes it is refused. A longer term removes
+nothing, and does not bring back what was removed. If a project's .openidea/settings.toml names
+files.localHistoryDays or files.localHistoryMaxMb with another value, the companion does not open
+that project again until the key is removed or set to the same value; the command says so.
+
+What changes on this machine: [history] in config.toml; with a shorter term, the versions older than
+it in snapshots/ and, as the projects open, in server-home/data/history/.
+
+To undo: `devtab history keep --project <id> --reset` (or `--all --reset`) takes the setting back;
+removed versions do not come back.
+
+Usage: devtab history keep [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list`; also a removed project (default: the
+          current folder)
+
+      --all
+          Every project without a term or size of its own (and open files)
+
+      --days <N>
+          Working days to keep: days on which something was kept (1 to 365)
+
+      --size <SIZE>
+          Per project, in each of the two stores: 64 MiB to 2 GiB (512 MiB, 1 GiB)
+
+      --reset
+          Take the project's own values back (with --all: back to 5 days and 512 MiB)
+
+      --yes
+          Do not ask, even when versions would be removed (scripts)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Keep 30 working days of the project you are in:
+  $ cd ~/code/app && devtab history keep --days 30
+
+  Keep 2 working days of every project without its own, after the question:
+  $ devtab history keep --all --days 2
+
+  1 GiB per store for one project, in a script:
+  $ devtab history keep --project p_abcdefgh23 --size 1GiB --yes
+
+  Back to the defaults:
+  $ devtab history keep --all --reset
+
+Exit codes: 0 done, or nothing to change; 1 no such project, a value out of its bounds, or
+config.toml cannot be written; 2 wrong usage (--project with --all, no value, --reset with a value);
+3 not confirmed, or no terminal to ask on (use --yes); 4 the companion is not running.
+```
+
+### devtab history status
+
+```text
+Prints the term and size in effect for every project without its own, the room all the companion's
+copies take of their hard budget and the free disk space (neither is a setting), and for each
+project — added first, then removed ones whose id is remembered — its term and size with where each
+comes from (its own, all projects, the default) and the room its copies and its server's history
+take. With a project, also how many versions its copies hold, the oldest one's date (UTC), its
+folders, and whether its .openidea/settings.toml names another term or size.
+
+Changes nothing.
+
+Usage: devtab history status [PATH|ID]
+
+Arguments:
+  [PATH|ID]
+          One project: its folder or its id from `devtab list` (default: every project)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history status
+  $ devtab history status ~/code/app
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.
+```
+
+### devtab history watch
+
+```text
+Changes made outside the page — by an editor, a script, `git checkout` — are recorded in the local
+history by one of two. own: the companion watches the files of every added project itself, from its
+start, whether or not its server has the project open; this is the default. server: the companion's
+server records them in its own history, as before; that way is kept for one release. Without a value
+the command prints which one records, and how each added project is watched: since when and how many
+files are known, checked every 2 seconds instead of by the system's file events (with why), or not
+watched (with why).
+
+The copies kept before the page's writes, the term and the size do not change either way. After
+going back to the server's history, a change both recorded meanwhile shows twice in a file's
+history; nothing is lost.
+
+What changes on this machine: `[history] watch` in config.toml, written only when it is not the
+default.
+
+To undo: run it again with the other value.
+
+Usage: devtab history watch [own|server]
+
+Arguments:
+  [own|server]
+          own: the companion's own watching (the default); server: the server's own history, as
+          before — kept for one release. Without it, print who records and how each project is
+          watched
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Who records, and how each project is watched:
+  $ devtab history watch
+
+  The companion's own watching:
+  $ devtab history watch own
+
+  Back to the server's own history:
+  $ devtab history watch server
+
+Exit codes: 0 printed or set; 1 config.toml could not be written; 2 neither own nor server; 4 the
+companion is not running.
+```
+
+### devtab history label
+
+```text
+Puts a label with the time of now in the history of a project: "before refactoring", "tests pass". A
+label copies nothing and changes nothing in the project; it names a moment. The Projects page shows
+it among the versions of the project and, in a file's history, with the file as it was at that
+moment (once the file has a version from before it); "Changes since" there shows what changed after
+it. It works in any added project, read-only ones too, and while writing is paused (`devtab pause`).
+
+A name is 1 to 100 characters after the spaces around it are trimmed, without a line end, a tab or
+an invisible or bidirectional character; two labels may have the same name. A project keeps at most
+1000 labels. A label lives as long as the versions around it: it goes with the versions of its day,
+and `devtab history purge` deletes it.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history unlabel` with the id the command prints.
+
+Usage: devtab history label [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The label's name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Label this moment of the project you are in:
+  $ cd ~/code/app && devtab history label "before refactoring"
+
+  By the project's id, printing the label as JSON:
+  $ devtab history label --project p_abcdefgh23 --json "tests pass"
+
+Exit codes: 0 done; 1 no such project; 3 refused: the name breaks the rule, or the project keeps
+1000 labels already; 4 the companion is not running.
+```
+
+### devtab history labels
+
+```text
+Prints the labels of a project's history, newest first: when (local time), the id, the kind and the
+name. The kind is `label` for one a person put (on the page or with `devtab history label`), or the
+git operation the companion marked. --json prints the companion's answer as one line of JSON.
+
+Changes nothing.
+
+Usage: devtab history labels [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ cd ~/code/app && devtab history labels
+  $ devtab history labels --project p_abcdefgh23 --json
+
+Exit codes: 0; 1 no such project; 4 the companion is not running.
+```
+
+### devtab history relabel
+
+```text
+Gives a label another name, by the label's id (`devtab history labels` lists them). Its time and id
+stay. The name follows the rule of `devtab history label`. Only a label a person put is renamed; one
+the companion put for its git operation is not.
+
+What changes on this machine: the label in snapshots/<id>/marks.jsonl.
+
+To undo: `devtab history relabel` with the old name, which the command prints.
+
+Usage: devtab history relabel [OPTIONS] <ID> <NAME>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+  <NAME>
+          The new name: 1 to 100 characters, without a line end, a tab or an invisible character
+          (quote it)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history relabel --project p_abcdefgh23 m_k3j5h7g9a2 "before the parser rewrite"
+
+Exit codes: 0 done; 1 no such project or label; 3 refused: the name breaks the rule, or the label is
+the companion's; 4 the companion is not running.
+```
+
+### devtab history unlabel
+
+```text
+Deletes a label, by its id (`devtab history labels` lists them), of either kind. Only the label
+goes: no version of any file is deleted.
+
+What changes on this machine: the label leaves snapshots/<id>/marks.jsonl.
+
+To undo: it cannot be undone as it was; put a label again with `devtab history label` — it gets the
+time of now, not its old time.
+
+Usage: devtab history unlabel [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The label's id, as `devtab history labels` shows it (m_ and 10 characters)
+
+Options:
+      --project <PATH|ID>
+          The project: its folder or its id from `devtab list` (default: the current folder)
+          
+          [default: .]
+
+      --json
+          Print the companion's answer as one line of JSON
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab history unlabel --project p_abcdefgh23 m_k3j5h7g9a2
+
+Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.
+```
+
+### devtab history report
+
+```text
+Prints how often the local history had a hole, as the companion counted it on this machine: working
+sessions and those with a hole, the gaps by their cause, the file events the system lost, the
+changes recorded and those kept without their version, the starts of the companion; with `devtab
+history watch server` also the batches of the server's file events above 400 and above 500 files and
+those not looked at. Each project too; --project for one, also a removed one whose id the companion
+remembers.
+
+A working session is a project's day (UTC) on which its files changed or a version was kept. A hole
+is a gap with changed files (the companion did not watch the project and files changed meanwhile),
+file events the system lost while the companion was running (it checked the whole project then), or
+a change kept without its version for lack of room or a failed write. A gap without changed files,
+and one of a project added again after its removal, are counted but are not holes. A gap's cause is
+how the companion's last run ended — devtab stop or the menu bar's Quit, the server failed, or it
+ended without devtab stop (the system's shutdown or log out, a crash, a kill) — or that the project
+could not be opened. The working session is not the working day of the history's term (`devtab
+history keep`).
+
+Only the last 90 days (UTC) are kept. Nothing leaves this machine: the counts are project ids, days
+and numbers, never a path or a file's content; --json prints them without the folders, to attach to
+a discussion.
+
+What changes on this machine: nothing; --reset clears history-report.json.
+
+To undo: a reset cannot be undone; the history itself is not touched.
+
+Usage: devtab history report [OPTIONS]
+
+Options:
+      --project <PATH|ID>
+          One project: its folder or its id from `devtab list`; also a removed one (default: all)
+
+      --json
+          Print the report as one JSON object, with project ids and numbers only (no paths)
+
+      --reset
+          Start counting again for every project (takes no --project)
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Every project, and each one:
+  $ devtab history report
+
+  One project, by its folder:
+  $ devtab history report --project ~/code/app
+
+  As JSON, to attach to a discussion:
+  $ devtab history report --json > report.json
+
+  Start counting again:
+  $ devtab history report --reset
+
+Exit codes: 0 printed (or reset), with holes or without; 1 no such project; 2 --reset with --project
+or --json; 4 the companion is not running.
+```
+
 ## devtab open
 
 ```text
@@ -1083,7 +1479,8 @@ companion recognises is refused.
 
 What changes on this machine: the file's entry in ~/Library/Application
 Support/DevTab.Dev/open-files.json; when the page saves the file, a copy of what was there in
-snapshots/<file id>/ (five working days); when no page is open, your browser is started (see above).
+snapshots/<file id>/ (five working days by default, `devtab history keep`); when no page is open,
+your browser is started (see above).
 
 To undo: `devtab files forget <file>` takes the page's right back and deletes the companion's copies
 of the file.

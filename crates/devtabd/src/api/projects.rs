@@ -44,6 +44,7 @@ pub fn companion_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         log: devtab_companion_api::methods::LogState {
             browser: call.sup.browser_log_state(),
         },
+        history: call.sup.history_keep_state(),
     })
 }
 
@@ -278,6 +279,7 @@ pub fn project_state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             .map(|g| devtab_companion_api::methods::Gap {
                 from: g.from,
                 to: g.to,
+                cause: g.cause,
             })
             .collect(),
     })

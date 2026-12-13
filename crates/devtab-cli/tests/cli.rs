@@ -1063,10 +1063,13 @@ fn history_from_the_command_line() {
         "{}",
         text(&out)
     );
+    // The project is still watched: its own watching begins again (`watch.json`, its index), with no version kept.
     let left: Vec<_> = std::fs::read_dir(&snapshots)
         .unwrap()
         .flatten()
-        .map(|e| e.file_name())
+        .flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name == "points.jsonl" || name == "blobs")
         .collect();
     assert!(left.is_empty(), "{left:?}");
     // A removed project, by its folder: its id is forgotten afterwards.
@@ -1075,6 +1078,378 @@ fn history_from_the_command_line() {
     assert!(text(&out).contains("its id is forgotten"), "{}", text(&out));
     let out = h.devtab(&["history", "purge", "--yes", "."], &project);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+}
+
+#[test]
+fn history_labels_from_the_command_line() {
+    let h = Home::new("labels");
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    // A read-only project: the terminal labels it all the same.
+    assert!(h.devtab(&["add"], &project).status.success());
+    let out = h.devtab(&["history", "label", "before refactoring"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let said = text(&out);
+    assert!(
+        said.contains("Put the label \"before refactoring\" in the history of ~/app (p_"),
+        "{said}"
+    );
+    assert!(
+        said.contains("To undo: devtab history unlabel --project p_"),
+        "{said}"
+    );
+    let out = h.devtab(&["history", "label", "--json", "tests pass"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let put: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1);
+    assert_eq!(put["displayPath"], "~/app");
+    assert_eq!(put["mark"]["name"], "tests pass");
+    assert_eq!(put["mark"]["kind"], "user");
+    let id = put["mark"]["id"].as_str().unwrap().to_owned();
+    // The list, newest first; and as JSON.
+    let out = h.devtab(&["history", "labels"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let listed = text(&out);
+    assert!(listed.contains("Labels of ~/app (p_"), "{listed}");
+    let tests = listed.find("label   tests pass").expect("the newer label");
+    let before = listed
+        .find("label   before refactoring")
+        .expect("the older label");
+    assert!(tests < before, "{listed}");
+    let out = h.devtab(&["history", "labels", "--json"], &project);
+    let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed["marks"].as_array().unwrap().len(), 2);
+    // Renamed, with the way back.
+    let out = h.devtab(&["history", "relabel", &id, "tests pass again"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("To undo: devtab history relabel --project "),
+        "{}",
+        text(&out)
+    );
+    assert!(text(&out).contains("'tests pass'"), "{}", text(&out));
+    // Refused (3): a name with a line end; no such label (1); no such project (1).
+    let out = h.devtab(&["history", "label", "two\nlines"], &project);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("1 to 100 characters"), "{}", text(&out));
+    let out = h.devtab(&["history", "unlabel", "m_zzzzzzzzzz"], &project);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let elsewhere = h.home().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let out = h.devtab(&["history", "labels"], &elsewhere);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // Deleted.
+    let out = h.devtab(&["history", "unlabel", &id], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Deleted the label \"tests pass again\""),
+        "{}",
+        text(&out)
+    );
+    let out = h.devtab(&["history", "unlabel", "--json", &id], &project);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // The labels live in the companion's store of the project.
+    let marks = std::fs::read_dir(h.state().join("snapshots"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("marks.jsonl"))
+        .find(|p| p.exists())
+        .expect("marks.jsonl");
+    let kept = std::fs::read_to_string(marks).unwrap();
+    assert_eq!(kept.lines().count(), 1, "{kept}");
+    assert!(kept.contains("before refactoring"));
+}
+
+#[test]
+fn history_report_prints_its_counts_and_its_json() {
+    let h = Home::new("history-report");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "report"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add"], &project).status.success());
+    // A new installation: nothing counted yet; no condition, no verdict.
+    let (exit, said) = code(&["history", "report"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Sessions with a hole: 0 of 0 (while the companion was running: 0)")
+            && said.contains(
+                "Changes recorded: 0; without a version for lack of room: 0; failed to write: 0."
+            )
+            && !said.contains("Condition")
+            && !said.contains("Batches of file events")
+            && said.contains("Starts of the companion: 1.")
+            && said.contains("By project")
+            && said.contains("~/app"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "report", "--project", "."], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(said.starts_with("History report of ~/app (p_"), "{said}");
+    assert!(!said.contains("By project"), "{said}");
+    // As JSON: one object on one line, no folder.
+    let out = h.devtab(&["history", "report", "--json"], &project);
+    assert!(out.status.success(), "{}", text(&out));
+    let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert!(
+        !printed.contains("displayPath") && !printed.contains("/app"),
+        "{printed}"
+    );
+    let report: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(report["version"], 1);
+    assert!(report.get("verdict").is_none(), "{report}");
+    assert_eq!(report["watch"], "own");
+    assert_eq!(report["gaps"]["lostEvents"]["count"], 0);
+    assert_eq!(report["gaps"]["notStopped"]["count"], 0);
+    assert_eq!(report["projects"].as_array().unwrap().len(), 1);
+    // A reset; wrong usage (2); no such project (1).
+    let (exit, said) = code(&["history", "report", "--reset"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Counting starts again from now (")
+            && said.contains("UTC). Nothing else changed: the history itself is untouched."),
+        "{said}"
+    );
+    for args in [
+        &["history", "report", "--reset", "--project", "."][..],
+        &["history", "report", "--reset", "--json"],
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(2), "{args:?}: {said}");
+        assert!(
+            said.contains("--reset takes no --project or --json"),
+            "{said}"
+        );
+    }
+    let (exit, said) = code(
+        &["history", "report", "--project", "p_zzzzzzzzzz"],
+        &project,
+    );
+    assert_eq!(exit, Some(1), "{said}");
+    // Stopped: the file says how the run ended; the report needs the companion (4).
+    assert!(h.devtab(&["stop"], &h.home()).status.success());
+    let file = h.state().join("history-report.json");
+    let start = std::time::Instant::now();
+    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("\"end\": \"stop\"")) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(120),
+            "{:?}",
+            std::fs::read_to_string(&file)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(code(&["history", "report"], &project).0, Some(4));
+}
+
+#[test]
+fn history_keep_and_status() {
+    let h = Home::new("history-keep");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "status"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add", "--write"], &project).status.success());
+    // Wrong usage: 2.
+    for args in [
+        &["history", "keep"][..],
+        &["history", "keep", "--all", "--project", ".", "--days", "3"],
+        &["history", "keep", "--reset", "--days", "3"],
+        &["history", "keep", "--days", "three"],
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(2), "{args:?}: {said}");
+    }
+    assert!(
+        code(&["history", "keep"], &project)
+            .1
+            .contains("say --days, --size or --reset"),
+    );
+    // A value out of its bounds, or no such project: 1.
+    for (args, says) in [
+        (
+            &["history", "keep", "--days", "0"][..],
+            "--days 0: a whole number of working days from 1 to 365",
+        ),
+        (&["history", "keep", "--days", "366"], "--days 366"),
+        (
+            &["history", "keep", "--size", "512"],
+            "--size 512: a whole number of MiB from 64 MiB to 2 GiB",
+        ),
+        (&["history", "keep", "--size", "3 GiB"], "--size 3 GiB"),
+        (&["history", "keep", "--size", "63MiB"], "--size 63MiB"),
+        (
+            &[
+                "history",
+                "keep",
+                "--project",
+                "p_zzzzzzzzzz",
+                "--days",
+                "3",
+            ],
+            "no such project",
+        ),
+    ] {
+        let (exit, said) = code(args, &project);
+        assert_eq!(exit, Some(1), "{args:?}: {said}");
+        assert!(said.contains(says), "{args:?}: {said}");
+    }
+    // A longer term for the project here: done, nothing asked.
+    let (exit, said) = code(&["history", "keep", "--days", "30"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Local history of ~/app (p_")
+            && said.contains("30 working days (this project), 512 MiB per store (default).")
+            && said.contains(
+                "A longer term removes nothing; versions removed before do not come back."
+            )
+            && said.contains("To undo: devtab history keep --project p_"),
+        "{said}"
+    );
+    let config = std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    assert!(
+        config.contains("[history.projects.p_") && config.contains("days = 30"),
+        "{config}"
+    );
+    let (exit, said) = code(&["history", "status"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("all projects  5 working days (default), 512 MiB (default)")
+            && said.contains("30 working days (own)")
+            && said.contains("~/app")
+            && said.contains("the hard budget for all projects, not a setting")
+            && said.contains("PROJECT"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "status", "."], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Local history of ~/app (p_")
+            && said.contains("term          30 working days (this project)")
+            && said.contains("size          512 MiB per store (default)")
+            && said.contains("snapshots/p_"),
+        "{said}"
+    );
+    // Shorter while the project is open in the server: asked, so refused without a terminal and without --yes.
+    let open = (0..1200).any(|_| {
+        if text(&h.devtab(&["list"], &project)).contains(" open ") {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        false
+    });
+    assert!(
+        open,
+        "the project did not open: {}",
+        text(&h.devtab(&["list"], &project))
+    );
+    let (exit, said) = code(&["history", "keep", "--days", "3"], &project);
+    assert_eq!(exit, Some(3), "{said}");
+    assert!(said.contains("--days 3 --yes"), "{said}");
+    let (exit, said) = code(&["history", "keep", "--days", "3", "--yes"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("Removed 0 versions (0 B) of the companion's copies; reopened 1 project(s) in the server"),
+        "{said}"
+    );
+    // Back, and nothing of its own left to take back.
+    assert_eq!(code(&["history", "keep", "--reset"], &project).0, Some(0));
+    let (exit, said) = code(&["history", "keep", "--reset"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("~/app has no term or size of its own; it follows all projects."),
+        "{said}"
+    );
+    // For all projects, with a size.
+    let (exit, said) = code(&["history", "keep", "--all", "--size", "1GiB"], &h.home());
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Every project without a term of its own keeps 5 working days (default), 1 GiB per store (all projects)."
+        ) && said.contains("To undo the setting (not the removed versions): devtab history keep --all --reset"),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "keep", "--all", "--size", "1 GiB"], &h.home());
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(said.contains("Nothing changed"), "{said}");
+}
+
+#[test]
+fn history_watch_from_the_command_line() {
+    let h = Home::new("history-watch");
+    let code = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // The companion is not running: 4.
+    assert_eq!(code(&["history", "watch"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let project = h.home().join("app");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    assert!(h.devtab(&["add"], &project).status.success());
+    let config = || std::fs::read_to_string(h.state().join("config.toml")).unwrap();
+    // Neither own nor server: 2, nothing written.
+    let (exit, said) = code(&["history", "watch", "off"], &project);
+    assert_eq!(exit, Some(2), "{said}");
+    assert!(!config().contains("watch = "));
+    // The default: the companion's own watching, started with the companion (its first walk may or may not have
+    // counted the files yet).
+    let (exit, said) = code(&["history", "watch"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes made outside the page are recorded by the companion's own watching (the default)."
+        ) && said.contains("~/app  watched since ")
+            && said.contains(" files known\n")
+            && said.contains(
+                "`devtab history watch server` goes back to the server's own history; that way is kept for one \
+                 release."
+            ),
+        "{said}"
+    );
+    // The server's own history, and back.
+    let (exit, said) = code(&["history", "watch", "server"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes both recorded meanwhile show twice in the history; nothing is lost."
+        ) && said.contains("To go back: devtab history watch own"),
+        "{said}"
+    );
+    assert!(
+        config().contains("[history]\nwatch = \"server\"\n"),
+        "{}",
+        config()
+    );
+    let (exit, said) = code(&["history", "watch", "server"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Changes made outside the page are recorded by the server's own history, as before."
+        ) && said.contains("the server's own history\n")
+            && said.contains("`devtab history watch own` turns the companion's own watching on."),
+        "{said}"
+    );
+    let (exit, said) = code(&["history", "watch", "own"], &project);
+    assert_eq!(exit, Some(0), "{said}");
+    assert!(
+        said.contains("recorded by the companion's own watching from now on")
+            && said.contains("~/app  watched since ")
+            && said.contains("To go back: devtab history watch server"),
+        "{said}"
+    );
+    assert!(!config().contains("watch = "), "{}", config());
 }
 
 #[test]
@@ -1514,6 +1889,10 @@ fn about_and_completions() {
         t.contains("openidea-server 0.1.44, inside devtabd")
             && t.contains(devtab_server_client::pin::UPSTREAM_COMMIT)
             && t.contains("Apache License 2.0")
+            && t.contains(
+                "Parts of the server's file watching are built into the companion's own code, changed \
+                 (crates/devtab-watch)."
+            )
             && t.contains("FCL-1.0-ALv2"),
         "{t}"
     );

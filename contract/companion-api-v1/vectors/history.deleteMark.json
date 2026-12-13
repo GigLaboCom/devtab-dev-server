@@ -1,0 +1,59 @@
+[
+  {
+    "request": {
+      "id": 8,
+      "method": "history.deleteMark",
+      "params": {
+        "mark": "m_<ID>",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {},
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "history.deleteMark",
+      "params": {
+        "mark": "m_<ID>",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such label"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "history.deleteMark",
+      "params": {
+        "mark": "label",
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "mark"
+        },
+        "message": "a label's id is m_ and 10 base32 characters"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  }
+]
