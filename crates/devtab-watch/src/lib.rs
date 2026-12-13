@@ -2,7 +2,8 @@
 //! Linux, `ReadDirectoryChangesW` on Windows, a poll every two seconds where those cannot be had), filtered by the
 //! rules of git and the excludes the caller gives, coalesced per path and handed over as a [`Batch`] of absolute
 //! paths ([`Watcher`]). It knows nothing of the history: what a batch means, and what is kept of it, is the caller's.
-//! [`scan`] walks the folder by the same rules, for a check of the whole folder against what the caller last saw.
+//! [`scan`] walks the folder by the same rules, for a check of the whole folder against what the caller last saw;
+//! [`scan_from`] walks a part of it.
 //!
 //! `watch.rs` and `rules.rs` are derived from the file watching of the `OpenIDEA` server (their headers say from where
 //! and what changed; `licenses/openidea-server/` holds its licence and notices); the rest of the crate is the
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub use rules::{ExcludeMatcher, GitignoreStack};
-pub use scan::{Scanned, scan};
+pub use scan::{Scanned, scan, scan_from};
 pub use watch::{Due, WatchMode, Watcher, wait};
 
 /// One batch of changes in the project's folder, as the watcher hands it to its callback. The paths are absolute,

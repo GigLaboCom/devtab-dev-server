@@ -26,13 +26,40 @@ pub struct Scanned {
 pub fn scan(
     root: &Path,
     excludes: &[String],
-    mut visit: impl FnMut(&Path, &Metadata) -> ControlFlow<()>,
+    visit: impl FnMut(&Path, &Metadata) -> ControlFlow<()>,
 ) -> io::Result<Scanned> {
     let root = dunce::canonicalize(root)?;
-    let filter = EventFilter::new(root.clone(), excludes);
+    Ok(walk_below(&root, root.clone(), excludes, visit))
+}
+
+/// [`scan`] of the part of the folder at `root` below `start`, a folder inside it named under the canonical root (as a
+/// batch names it): the rules of the whole folder, those of the folders on the way to `start` included. Nothing is
+/// visited when `start` is not under the root, is ignored or excluded, or is not a folder of its own (a link to one is
+/// not entered). Fails only when the root cannot be resolved.
+pub fn scan_from(
+    root: &Path,
+    start: &Path,
+    excludes: &[String],
+    visit: impl FnMut(&Path, &Metadata) -> ControlFlow<()>,
+) -> io::Result<Scanned> {
+    let root = dunce::canonicalize(root)?;
+    let inside = start.starts_with(&root) && std::fs::symlink_metadata(start).is_ok_and(|m| m.is_dir());
+    if !inside {
+        return Ok(Scanned::default());
+    }
+    Ok(walk_below(&root, start.to_path_buf(), excludes, visit))
+}
+
+fn walk_below(
+    root: &Path,
+    start: PathBuf,
+    excludes: &[String],
+    mut visit: impl FnMut(&Path, &Metadata) -> ControlFlow<()>,
+) -> Scanned {
+    let filter = EventFilter::new(root.to_path_buf(), excludes);
     let mut scanned = Scanned::default();
     // As the watcher's own walk: a folder whose parent was entered takes the shorter check.
-    let mut stack = vec![(root, false)];
+    let mut stack = vec![(start, false)];
     while let Some((dir, parent_ok)) = stack.pop() {
         let walked = if parent_ok { filter.should_watch_child_dir(&dir) } else { filter.should_watch_dir(&dir) };
         if !walked {
@@ -56,12 +83,12 @@ pub fn scan(
             // The server's short-lived temporary files are never reported by the watcher either.
             } else if filter.is_reported(&path, false) && !is_atomic_temp(&path) && visit(&path, &meta).is_break() {
                 scanned.stopped = true;
-                return Ok(scanned);
+                return scanned;
             }
         }
         stack.extend(folders.into_iter().rev().map(|folder| (folder, true)));
     }
-    Ok(scanned)
+    scanned
 }
 
 #[cfg(test)]
@@ -191,6 +218,55 @@ mod tests {
         let (named, scanned) = walk(&root, &[]);
         assert!(!scanned.stopped);
         assert_eq!(named.len(), 10);
+    }
+
+    #[test]
+    fn a_part_of_the_folder_is_walked_by_the_rules_of_the_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
+        write(
+            &root,
+            &[
+                ".git/HEAD",
+                "top.txt",
+                "pkg/a.rs",
+                "pkg/x.skipme",
+                "pkg/build/out.txt",
+                "pkg/deep/b.rs",
+                "pkg/deep/c.tmp",
+                "pkg/node_modules/m/index.js",
+                "build/inner.txt",
+            ],
+        );
+        std::fs::write(root.join(".gitignore"), "build/\n*.skipme\n").unwrap();
+        std::fs::write(root.join("pkg/deep/.gitignore"), "*.tmp\n").unwrap();
+        let excludes = ["**/node_modules".to_owned()];
+        let from = |start: &Path| {
+            let mut named = BTreeSet::new();
+            let scanned = scan_from(&root, start, &excludes, |path, _| {
+                named.insert(rel(&root, path));
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+            assert_eq!(scanned, Scanned::default());
+            named
+        };
+        // The rules of the folders above apply below the start, and only what is below it is named.
+        let expected: BTreeSet<String> =
+            ["pkg/a.rs", "pkg/deep/.gitignore", "pkg/deep/b.rs"].into_iter().map(str::to_owned).collect();
+        assert_eq!(from(&root.join("pkg")), expected);
+        // The whole folder from its root is the scan's walk.
+        assert_eq!(from(&root), walk(&root, &excludes).0);
+        // An ignored folder, a file, a path that is not there or not under the root: nothing.
+        for start in [root.join("build"), root.join("top.txt"), root.join("gone"), tmp.path().to_path_buf()] {
+            assert!(from(&start).is_empty(), "{}", start.display());
+        }
+        // A link to a folder inside is not entered.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("pkg"), root.join("again")).unwrap();
+            assert!(from(&root.join("again")).is_empty());
+        }
     }
 
     #[test]
