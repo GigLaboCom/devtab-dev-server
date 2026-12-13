@@ -1,6 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.2.0
+
+The companion updates itself, and keeps a fuller local history: labels, files followed through renames, groups
+and git marks, and its own watching of the projects' files.
 
 - New: the companion updates itself. Once a day it asks the release service, or GitHub when the service does not
   answer, for a newer version signed by its own key, downloads and checks it, and in the mode `auto` restarts into it
