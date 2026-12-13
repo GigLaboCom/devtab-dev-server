@@ -1412,7 +1412,9 @@ fn history_watch_from_the_command_line() {
     assert_eq!(exit, Some(0), "{said}");
     assert!(
         said.contains("recorded by the companion's own watching from now on")
-            && said.contains("not watched yet: its watching is starting")
+            // Its watcher started with the setting (its first walk may or may not have counted the files yet).
+            && said.contains("~/app  watched since ")
+            && said.contains(" files known\n")
             && said.contains("To go back: devtab history watch server"),
         "{said}"
     );
