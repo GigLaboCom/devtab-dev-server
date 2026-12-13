@@ -855,6 +855,7 @@ impl Supervisor {
                 Job::Opened(project, why, seen) => self.history.opened(self, &project, why, seen),
                 Job::Changed(project, batch) => self.history.changed(self, &project, &batch),
                 Job::Watched(project) => self.history.take_watched(self, &project),
+                Job::Check(project, why) => self.history.check(self, &project, why),
                 Job::Retain(project) => {
                     let keep = crate::snapshots::retention::effective(
                         &lock(&self.config).history,
@@ -906,15 +907,19 @@ impl Supervisor {
             });
     }
 
-    /// The companion watches its open projects now: written every minute, and when it stops; so is what it last saw of
-    /// each project's files, where that changed.
+    /// The companion watches its open projects now — with its own watching, the projects whose watcher runs: written
+    /// every minute, and when it stops; so is what it last saw of each project's files, where that changed.
     pub fn history_watching(&self) {
         let now = self.clock.now_ms();
-        let open: Vec<String> = lock(&self.runtime)
-            .iter()
-            .filter(|(_, r)| r.state == ProjectRunState::Open)
-            .map(|(id, _)| id.clone())
-            .collect();
+        let open: Vec<String> = if crate::snapshots::own_watching(self) {
+            self.history.watch().watched_projects()
+        } else {
+            lock(&self.runtime)
+                .iter()
+                .filter(|(_, r)| r.state == ProjectRunState::Open)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
         for id in open {
             self.history.watching(&id, now);
         }

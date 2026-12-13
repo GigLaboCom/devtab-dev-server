@@ -24,6 +24,8 @@
 //!
 //! Every outcome is counted ([`WatchCounts`]); the debug log gets the counts and the project's id, never a path.
 
+use super::check::{BURST_PATHS, BURST_QUIET_MS, CHECK_EVERY_MS, CheckWhy};
+use super::report::GapCause;
 use super::store::{Before, NewPoint};
 use super::tree::Entry;
 use super::worker::{Job, Jobs};
@@ -31,6 +33,7 @@ use super::{
     At, CompanionSnapshots, HistorySource as _, OnDisk, blob, check_room, exclude, look,
     read_for_copy,
 };
+use crate::clock::Clock;
 use crate::state::Supervisor;
 use devtab_companion_api::admin::HistoryWatch;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -116,6 +119,7 @@ struct Group {
 
 /// The state of one project's watching.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // flags of their own, set and taken apart
 struct Project {
     waiting: HashMap<String, Waiting>,
     /// The whole folder is to be checked against the index (events were lost, the waiting paths overflowed).
@@ -132,6 +136,27 @@ struct Project {
     /// Bytes of contents recorded since the project's last retention.
     added_bytes: u64,
     counts: WatchCounts,
+    /// Paths of the stream of batches going on (cut by the watcher's longest wait).
+    stream_paths: usize,
+    /// A stream of more than [`BURST_PATHS`] paths ended: the folder is checked once the project is quiet.
+    burst: bool,
+    /// When the last batch came.
+    last_batch_ms: u64,
+    /// When the last check of the whole folder ended (the next one is due [`CHECK_EVERY_MS`] later); `None` before
+    /// the first.
+    last_check_ms: Option<u64>,
+    /// What the project's watching found when it started.
+    start: Option<StartFacts>,
+}
+
+/// What a project's watching found when it started: whether there was an index, and when the companion last watched
+/// the project before (the start of the gap the first check closes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartFacts {
+    pub had_index: bool,
+    pub seen_ms: Option<u64>,
+    /// The reconciliation of a project opened in the server took these already (`HistorySource::opened`).
+    pub used: bool,
 }
 
 /// Whether a waiting path may be taken at `now_ms`: its try is due, and its last point is [`FILE_GAP_MS`] old (or in the
@@ -157,7 +182,14 @@ impl Waits {
     /// Notes a batch of the project's watcher — nothing is read — and queues the project's token when it has
     /// none queued. Paths that are not the project's (outside the root, `.git`, not UTF-8, a control character) are
     /// counted as left out.
-    fn note(&self, jobs: &Jobs, project: &str, root: &Path, batch: &devtab_watch::Batch) {
+    fn note(
+        &self,
+        jobs: &Jobs,
+        now_ms: u64,
+        project: &str,
+        root: &Path,
+        batch: &devtab_watch::Batch,
+    ) {
         let mut outside = 0u64;
         let rels: Vec<String> = batch
             .created
@@ -174,10 +206,18 @@ impl Waits {
                 rel
             })
             .collect();
+        let paths = rels.len() + usize::try_from(outside).unwrap_or(usize::MAX);
         let token = {
             let mut projects = lock(&self.projects);
             let p = projects.entry(project.to_owned()).or_default();
             p.counts.left_out += outside;
+            p.last_batch_ms = now_ms;
+            if batch.continued {
+                p.stream_paths = p.stream_paths.saturating_add(paths);
+            } else {
+                p.burst |= p.stream_paths.saturating_add(paths) > BURST_PATHS;
+                p.stream_paths = 0;
+            }
             for rel in rels {
                 p.waiting.entry(rel).or_default();
             }
@@ -238,6 +278,8 @@ pub struct Watching {
     sync_turn: Mutex<()>,
     /// The setting the watchers were last matched to (`None` before the first time).
     last_setting: Mutex<Option<HistoryWatch>>,
+    /// The projects added when the watchers were last matched: one not among them was added since.
+    known_ids: Mutex<Option<HashSet<String>>>,
     /// Retentions queued early (a project grew by [`EARLY_RETENTION_BYTES`]), for the tests' counts.
     early_retentions: AtomicU64,
 }
@@ -252,7 +294,8 @@ pub struct WatcherState {
 impl Watching {
     /// Notes a batch of a project's watcher (the seam's `watched`, the watcher's callback): nothing is read.
     pub fn note(&self, sup: &Supervisor, project: &str, root: &Path, batch: &devtab_watch::Batch) {
-        self.waits.note(&sup.history_jobs, project, root, batch);
+        self.waits
+            .note(&sup.history_jobs, sup.clock.now_ms(), project, root, batch);
     }
 
     /// The page writes `rel` of the project until the guard is dropped: the pipeline leaves the path waiting meanwhile,
@@ -313,10 +356,12 @@ impl Watching {
         lock(&self.running).keys().cloned().collect()
     }
 
-    /// Queues the token of every project with waiting paths due now, or a check due; forgets what the rules of
+    /// Queues the token of every project with waiting paths due now, and the checks due: after a burst once the
+    /// project was quiet for [`BURST_QUIET_MS`], and [`CHECK_EVERY_MS`] after the last one; forgets what the rules of
     /// [`FILE_GAP_MS`] and [`NO_TEXT_GAP_MS`] no longer need.
     pub fn queue_due(&self, jobs: &Jobs, now_ms: u64) {
         let mut tokens = Vec::new();
+        let mut checks = Vec::new();
         {
             let writing = lock(&self.waits.writing).clone();
             let mut projects = lock(&self.waits.projects);
@@ -325,6 +370,16 @@ impl Watching {
                     .retain(|_, t| now_ms < t.saturating_add(FILE_GAP_MS) && *t <= now_ms);
                 p.last_no_text
                     .retain(|_, t| now_ms < t.saturating_add(NO_TEXT_GAP_MS) && *t <= now_ms);
+                if p.burst && now_ms >= p.last_batch_ms.saturating_add(BURST_QUIET_MS) {
+                    p.burst = false;
+                    checks.push((id.clone(), CheckWhy::Burst));
+                } else if let Some(last) = p.last_check_ms
+                    && (now_ms >= last.saturating_add(CHECK_EVERY_MS) || now_ms < last)
+                {
+                    // Taken as done now; the check notes when it ends.
+                    p.last_check_ms = Some(now_ms);
+                    checks.push((id.clone(), CheckWhy::Hourly));
+                }
                 if p.queued {
                     continue;
                 }
@@ -342,6 +397,47 @@ impl Watching {
         for id in tokens {
             self.waits.queue(jobs, &id);
         }
+        for (id, why) in checks {
+            let _ = jobs.push(Job::Check(id, why));
+        }
+    }
+
+    /// A check of the project's whole folder ended at `now_ms`: the next one without a cause is an hour later.
+    pub fn checked(&self, project: &str, now_ms: u64) {
+        lock(&self.waits.projects)
+            .entry(project.to_owned())
+            .or_default()
+            .last_check_ms = Some(now_ms);
+    }
+
+    /// What the project's watching found when it started; `None` when it did not start in this run.
+    pub fn start_facts(&self, project: &str) -> Option<StartFacts> {
+        lock(&self.waits.projects)
+            .get(project)
+            .and_then(|p| p.start)
+    }
+
+    /// The same for the reconciliation of the project opened in the server, once: `None` again afterwards.
+    pub fn take_start_facts(&self, project: &str) -> Option<StartFacts> {
+        let mut projects = lock(&self.waits.projects);
+        let facts = projects.get_mut(project)?.start.as_mut()?;
+        if facts.used {
+            return None;
+        }
+        facts.used = true;
+        Some(*facts)
+    }
+
+    /// Notes a new start of the project's watching (its history was purged): no index, nothing watched before.
+    pub fn restart(&self, project: &str) {
+        lock(&self.waits.projects)
+            .entry(project.to_owned())
+            .or_default()
+            .start = Some(StartFacts {
+            had_index: false,
+            seen_ms: None,
+            used: true,
+        });
     }
 
     /// Takes the project's paths due at `now_ms` (at most [`TURN_PATHS`], in the order of the paths) and whether the
@@ -483,9 +579,10 @@ impl Watching {
     /// companion last watched.
     pub fn sync(&self, sup: &Supervisor, source: &CompanionSnapshots) {
         let _turn = lock(&self.sync_turn);
-        let (setting, wanted): (HistoryWatch, Vec<(String, PathBuf)>) = {
+        let (setting, wanted, ids): (HistoryWatch, Vec<(String, PathBuf)>, HashSet<String>) = {
             let config = crate::state::lock(&sup.config);
             let setting = config.history.watch;
+            let ids = config.projects.iter().map(|p| p.id.clone()).collect();
             let wanted = if setting == HistoryWatch::Own {
                 config
                     .projects
@@ -495,14 +592,16 @@ impl Watching {
             } else {
                 Vec::new()
             };
-            (setting, wanted)
+            (setting, wanted, ids)
         };
-        let switched = {
+        let (first, switched) = {
             let mut last = lock(&self.last_setting);
+            let first = last.is_none();
             let switched = *last == Some(HistoryWatch::Server) && setting == HistoryWatch::Own;
             *last = Some(setting);
-            switched
+            (first, switched)
         };
+        let before = lock(&self.known_ids).replace(ids);
         let wanted: Vec<(String, PathBuf)> = wanted
             .into_iter()
             .filter(|(_, root)| super::unwatchable(root).is_none())
@@ -535,33 +634,74 @@ impl Watching {
                 .collect()
         };
         for (id, root) in starting {
-            let waits = self.waits.clone();
-            let jobs = sup.history_jobs.clone();
-            let (cb_id, cb_root) = (id.clone(), root.clone());
-            let watcher = devtab_watch::Watcher::start(
-                &root,
-                &exclude::built_in(),
-                Box::new(move |batch| waits.note(&jobs, &cb_id, &cb_root, batch)),
-            );
-            match watcher {
-                Ok(watcher) => {
-                    if let Some(why) = watcher.polling() {
-                        tracing::warn!("{id}: the companion's own watching polls: {why}");
-                    }
-                    let _ = source.tree.set_watched(&id, |w| {
-                        if switched || w.since_ms.is_none() {
-                            w.since_ms = Some(now);
-                        }
-                    });
-                    lock(&self.running).insert(id.clone(), Running { watcher, root });
-                    tracing::info!("{id}: the companion's own watching started");
-                }
-                Err(e) => tracing::warn!(
+            let why = if switched {
+                CheckWhy::Switched
+            } else if first {
+                CheckWhy::Start(sup.history_report.cause_at_start())
+            } else if before.as_ref().is_some_and(|b| !b.contains(&id)) {
+                CheckWhy::Start(GapCause::Readded)
+            } else {
+                // Its folder came back (or its watcher could start only now): the companion did not watch it
+                // meanwhile, though it ran.
+                CheckWhy::Start(GapCause::NotOpen)
+            };
+            self.start(sup, source, &id, root, why);
+        }
+    }
+
+    /// Starts the project's watcher; notes when its own watching began (anew after the server's history), what its
+    /// first check compares with, and queues that check (`why`).
+    fn start(
+        &self,
+        sup: &Supervisor,
+        source: &CompanionSnapshots,
+        id: &str,
+        root: PathBuf,
+        why: CheckWhy,
+    ) {
+        let now = sup.clock.now_ms();
+        let waits = self.waits.clone();
+        let jobs = sup.history_jobs.clone();
+        let clock: Arc<dyn Clock> = sup.clock.clone();
+        let (cb_id, cb_root) = (id.to_owned(), root.clone());
+        let watcher = match devtab_watch::Watcher::start(
+            &root,
+            &exclude::built_in(),
+            Box::new(move |batch| waits.note(&jobs, clock.now_ms(), &cb_id, &cb_root, batch)),
+        ) {
+            Ok(watcher) => watcher,
+            Err(e) => {
+                tracing::warn!(
                     "{id}: the companion's own watching did not start: {}",
                     e.message()
-                ),
+                );
+                return;
             }
+        };
+        if let Some(reason) = watcher.polling() {
+            tracing::warn!("{id}: the companion's own watching polls: {reason}");
         }
+        let _ = source.tree.set_watched(id, |w| {
+            if why == CheckWhy::Switched || w.since_ms.is_none() {
+                w.since_ms = Some(now);
+            }
+        });
+        lock(&self.running).insert(id.to_owned(), Running { watcher, root });
+        // What the first check of the folder compares with, taken before anything moves it.
+        let facts = StartFacts {
+            had_index: source
+                .tree
+                .with(id, |t, _| t.found() || !t.is_empty())
+                .unwrap_or(false),
+            seen_ms: source.known(id).seen_ms,
+            used: false,
+        };
+        lock(&self.waits.projects)
+            .entry(id.to_owned())
+            .or_default()
+            .start = Some(facts);
+        let _ = sup.history_jobs.push(Job::Check(id.to_owned(), why));
+        tracing::info!("{id}: the companion's own watching started");
     }
 
     /// Stops every watcher (the companion stops).
@@ -920,6 +1060,33 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// A path the index knew that the rules leave out now: it leaves the index without a point (it is not gone).
+    pub fn forget(&mut self, rel: &str) {
+        self.quiet.push(After::Remove(rel.to_owned()));
+    }
+
+    /// Notes a file the index does not know without a point (a first walk): its size and time, and its hash when its
+    /// time is too close to now to tell a later change by them.
+    pub fn remember(&mut self, rel: &str, size: u64, mtime_ms: u64, close: bool) {
+        let mut entry = Entry {
+            size,
+            mtime_ms,
+            sha256: None,
+        };
+        if close
+            && exclude::left_out(rel, &self.at.patterns, &self.at.secrets).is_none()
+            && let OnDisk::File { bytes, mtime_ms } =
+                read_for_copy(&self.at.root, rel, &self.sup.limits)
+        {
+            entry = Entry {
+                size: bytes.len() as u64,
+                mtime_ms,
+                sha256: Some(blob::sha256_hex(&bytes)),
+            };
+        }
+        self.quiet.push(After::Put(rel.to_owned(), entry));
+    }
+
     /// A "Deleted" of a path the index knew; the index forgets it once the point is written.
     pub fn deleted(&mut self, rel: String) {
         self.planned.push(Planned {
@@ -1117,8 +1284,8 @@ pub fn take(sup: &Supervisor, source: &CompanionSnapshots, project: &str) {
         return;
     };
     if taken.rescan {
-        // The check of the whole folder comes with the check of the project (`check.rs`).
-        tracing::info!("{project}: events were lost; the folder is to be checked");
+        // Events were lost, or too many paths waited: the whole folder against the index first.
+        super::check::run(sup, source, &at, CheckWhy::Lost, None);
     }
     let mut waits: HashMap<String, Waiting> = taken.paths.iter().cloned().collect();
     let mut pass = Pass::new(sup, source, &at, WATCH_LABELS);

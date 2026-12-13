@@ -207,6 +207,11 @@ impl Supervisor {
         *config = next;
         let after = snapshot(&config);
         drop(config);
+        if lists_changed {
+            // A project added is watched from now on, one removed no longer (`[history] watch = "own"`); before the
+            // opening, whose reconciliation asks what the start of the watching found.
+            self.history.sync_watching(self);
+        }
         for entry in &entries {
             if !before.contains_key(&entry.id) {
                 self.open_project_as(entry, Some(crate::snapshots::Opened::Added));
@@ -225,10 +230,6 @@ impl Supervisor {
                     Some(json!({"class": [classes::class_name(*class), null], "by": by})),
                 );
             }
-        }
-        if lists_changed {
-            // A project added is watched from now on, one removed no longer (`[history] watch = "own"`).
-            self.history.sync_watching(self);
         }
         for (id, (class, via, location)) in &after {
             let was = before.get(id);

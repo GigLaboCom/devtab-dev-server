@@ -23,12 +23,18 @@ pub enum Job {
     Watched(String),
     /// The project's store grew through its automatic points: its retention now.
     Retain(String),
+    /// A check of the project's whole folder against what the companion last saw of it.
+    Check(String, super::check::CheckWhy),
 }
 
 impl Job {
     fn project(&self) -> &str {
         match self {
-            Job::Opened(p, ..) | Job::Changed(p, _) | Job::Watched(p) | Job::Retain(p) => p,
+            Job::Opened(p, ..)
+            | Job::Changed(p, _)
+            | Job::Watched(p)
+            | Job::Retain(p)
+            | Job::Check(p, _) => p,
         }
     }
 }

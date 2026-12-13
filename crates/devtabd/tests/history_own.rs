@@ -21,7 +21,6 @@ use devtabd::snapshots::watch::{
     PART_POINTS,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 /// A supervisor whose history is the companion's own watching.
 fn own(label: &str) -> Harness {
@@ -693,9 +692,15 @@ fn known_notes_regular_files_and_links() {
     assert!(of(&h, "w/l.txt").is_empty());
 }
 
-/// Every event of the debug log while `f` runs, as text.
+/// Every event of the debug log on this thread while `f` runs, as text. One subscriber for the whole process, set once:
+/// a subscriber of one thread only (`with_default`) can miss events while other tests run, as the interest of each
+/// place that logs is kept for every thread.
 fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    struct Capture(Arc<Mutex<Vec<String>>>);
+    use std::cell::RefCell;
+    thread_local! {
+        static LINES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+    struct Capture;
     struct Text(String);
     impl tracing::field::Visit for Text {
         fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
@@ -713,16 +718,24 @@ fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
         fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
         fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
         fn event(&self, event: &tracing::Event<'_>) {
-            let mut text = Text(String::new());
-            event.record(&mut text);
-            self.0.lock().unwrap().push(text.0);
+            LINES.with(|lines| {
+                if let Some(lines) = lines.borrow_mut().as_mut() {
+                    let mut text = Text(String::new());
+                    event.record(&mut text);
+                    lines.push(text.0);
+                }
+            });
         }
         fn enter(&self, _: &tracing::span::Id) {}
         fn exit(&self, _: &tracing::span::Id) {}
     }
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let out = tracing::subscriber::with_default(Capture(lines.clone()), f);
-    let lines = lines.lock().unwrap().clone();
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| tracing::subscriber::set_global_default(Capture).unwrap());
+    LINES.with(|lines| *lines.borrow_mut() = Some(Vec::new()));
+    let out = f();
+    let lines = LINES
+        .with(|lines| lines.borrow_mut().take())
+        .unwrap_or_default();
     (out, lines)
 }
 

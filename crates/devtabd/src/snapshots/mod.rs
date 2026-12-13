@@ -29,13 +29,16 @@
 //! What the companion last saw of each file of a project, and when its own watching of the project began and last
 //! checked the whole folder, are kept beside the points (`tree.rs`: `tree.json`, `watch.json`).
 //! With `[history] watch = "own"` the companion watches each added project itself (`watch.rs`): every change of a file
-//! outside the page becomes a point, and the server's batches are not topped up.
+//! outside the page becomes a point, and the server's batches are not topped up; the whole folder is checked against
+//! what the companion last saw (`check.rs`) when the watching starts, after events were lost, after a burst and every
+//! hour.
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
 
 pub mod baseline;
 pub mod blob;
+pub mod check;
 pub mod exclude;
 pub mod known;
 pub mod marks;
@@ -168,6 +171,8 @@ pub trait HistorySource: Send + Sync {
     fn sync_watching(&self, sup: &Supervisor);
     /// The companion's own watching: its counts, its waiting paths, the paths the page is writing.
     fn watch(&self) -> &watch::Watching;
+    /// Checks the project's whole folder against what the companion last saw of it (a job of the history's thread).
+    fn check(&self, sup: &Supervisor, project: &str, why: check::CheckWhy);
 }
 
 /// Why the companion's own watching cannot watch a project's folder at `root`: it is not there (or no longer at this
@@ -223,6 +228,25 @@ impl HistorySource for CompanionSnapshots {
             (Opened::MadeWritable, _) => {
                 baseline::run(sup, self, &at, baseline::MADE_WRITABLE);
             }
+            // With its own watching, what the start of the project's watching found decides: an index — the check
+            // by the index did it; none — the reconciliation after a stop, or a baseline of a project never watched.
+            (Opened::Start | Opened::Retried | Opened::Added, _)
+                if own_watching(sup) && self.watch.start_facts(project).is_some() =>
+            {
+                let Some(facts) = self.watch.take_start_facts(project) else {
+                    return;
+                };
+                match (facts.had_index, facts.seen_ms) {
+                    (true, _) => {}
+                    (false, Some(seen)) => {
+                        let cause = sup.history_report.cause(why);
+                        reconcile::run(sup, self, &at, seen, cause);
+                    }
+                    (false, None) => {
+                        baseline::run(sup, self, &at, baseline::ADDED);
+                    }
+                }
+            }
             (Opened::Start | Opened::Retried | Opened::Added, None) => {
                 baseline::run(sup, self, &at, baseline::ADDED);
             }
@@ -268,10 +292,15 @@ impl HistorySource for CompanionSnapshots {
         self.known.forget(project);
         self.tree.forget(project);
         self.watch.forget(project);
-        // Still watched: its own watching begins again now.
+        // Still watched: its own watching begins again now, with a first walk of the folder.
         if self.watch.running(project).is_some() {
             let now = sup.clock.now_ms();
             let _ = self.tree.set_watched(project, |w| w.since_ms = Some(now));
+            self.watch.restart(project);
+            let _ = sup.history_jobs.push(worker::Job::Check(
+                project.to_owned(),
+                check::CheckWhy::Start(report::GapCause::Readded),
+            ));
         }
         result
     }
@@ -362,6 +391,21 @@ impl HistorySource for CompanionSnapshots {
 
     fn watch(&self) -> &watch::Watching {
         &self.watch
+    }
+
+    fn check(&self, sup: &Supervisor, project: &str, why: check::CheckWhy) {
+        if !own_watching(sup) {
+            return;
+        }
+        let Some(at) = At::of(sup, project) else {
+            return;
+        };
+        // When the companion last watched it before its watching started (the stretch the first check closes).
+        let seen = self
+            .watch
+            .start_facts(project)
+            .map_or_else(|| self.known(project).seen_ms, |f| f.seen_ms);
+        check::run(sup, self, &at, why, seen);
     }
 
     fn renamed(
