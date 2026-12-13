@@ -1,0 +1,33 @@
+auto (the default) asks the release service first, and GitHub Releases when the service does not
+answer; github asks GitHub first, and the service when GitHub does not answer. Both serve the same
+signed statements, and a version from either is checked the same way.
+
+DEVTAB_UPDATE_SOURCE=auto|github in the companion's own environment takes the place of this setting.
+The companion is started by the service manager and does not see your shell's variables, so this
+command is the way to make the choice last.
+
+What changes on this machine: [update] source in ~/Library/Application
+Support/DevTab.Dev/config.toml.
+
+To undo: `devtab update source auto`.
+
+Usage: devtab update source <SOURCE>
+
+Arguments:
+  <SOURCE>
+          Which source is asked first
+
+          Possible values:
+          - auto:   The release service first, GitHub when it does not answer (the default)
+          - github: GitHub first, the release service when GitHub does not answer
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  Ask GitHub first:
+  $ devtab update source github
+
+Exit codes: 0 set; 1 config.toml could not be written; 2 not a source; 4 the companion is not
+running.

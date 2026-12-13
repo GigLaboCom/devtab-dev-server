@@ -35,6 +35,7 @@ pub mod scratch;
 pub mod shell_marks;
 pub mod store;
 pub mod test_clock;
+pub mod updates;
 
 /// The API version this companion speaks (`hello.api` lists what the extension speaks).
 pub const API_VERSION: u32 = 1;

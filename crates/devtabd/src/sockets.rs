@@ -172,17 +172,24 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
         return;
     };
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let frame_max = usize::try_from(sup.limits.max_frame_bytes).unwrap_or(900 * 1024);
+    let conn = Arc::new(Conn::new(id, tx, frame_max, peer.sandboxed));
+    let unwritten = conn.unwritten();
     let writer_thread = std::thread::Builder::new()
         .name("browser-write".into())
         .spawn(move || {
             for bytes in rx {
-                if write_frame(&mut writer, &bytes, out_max).is_err() {
+                let written = write_frame(&mut writer, &bytes, out_max).is_ok();
+                let _ = unwritten.try_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |n| n.checked_sub(1),
+                );
+                if !written {
                     break;
                 }
             }
         });
-    let frame_max = usize::try_from(sup.limits.max_frame_bytes).unwrap_or(900 * 1024);
-    let conn = Arc::new(Conn::new(id, tx, frame_max, peer.sandboxed));
     let in_max = usize::try_from(sup.limits.max_request_bytes).unwrap_or(8 << 20);
     loop {
         match read_frame(&mut stream, in_max) {
@@ -315,6 +322,10 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
     };
     if let Ok(bytes) = serde_json::to_vec(&answer) {
         let _ = write_frame(&mut stream, &bytes, MAX);
+    }
+    // The person's `update` handed over: the supervisor leaves for its helper once the answer is out.
+    if let Some(code) = sup.updates.take_leave() {
+        sup.update_system().leave(sup, code);
     }
     if stop {
         sup.journal.record("devtab", "stop", None, "ok", 0);

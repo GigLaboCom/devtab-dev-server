@@ -1,0 +1,51 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "update.status",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "channel": "stable",
+        "channelFrom": "default",
+        "mode": "notify",
+        "modeFrom": "config",
+        "restartable": false,
+        "running": "0.1.1",
+        "source": "auto",
+        "sourceFrom": "default"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "update.status",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "channel": "stable",
+        "channelFrom": "default",
+        "checkedMs": 1000000,
+        "checkedSource": "service",
+        "mode": "notify",
+        "modeFrom": "config",
+        "restartable": true,
+        "running": "0.1.1",
+        "source": "auto",
+        "sourceFrom": "default",
+        "state": "ready",
+        "version": "0.2.0",
+        "versionSource": "service"
+      },
+      "type": "result"
+    }
+  }
+]

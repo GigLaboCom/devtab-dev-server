@@ -56,6 +56,11 @@ impl RequestLimits {
         }
     }
 
+    /// Whether a confirmation waits for the person's answer now.
+    pub fn confirming(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
     /// Whether the page's requests are off.
     pub fn requests_off(&self) -> bool {
         self.off.load(Ordering::SeqCst)

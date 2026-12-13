@@ -7,8 +7,9 @@ files, through the write policy below, after keeping a copy; and commits, rollba
 person's own git (below, "Committing"); pushes the current branch with the person's git and credentials (below,
 "Pushing"), fetches only where a push may go and fast-forwards to what came (below, "Fetching and pulling"), switches,
 makes, renames and deletes local branches (below, "Branches") — a push and a fetch are the only times the companion
-uses the network. While the terminal's position is `allow`, the page also has the person's own shell, and with it
-everything the person can do (below, "The terminal").
+uses the network for a project. Besides them it asks, once a day, whether a newer version of itself exists, and
+downloads and installs it (below, "Updates"). While the terminal's position is `allow`, the page also has the person's
+own shell, and with it everything the person can do (below, "The terminal").
 
 ## Who may talk to the companion
 
@@ -17,7 +18,8 @@ everything the person can do (below, "The terminal").
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
-| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`, `terminal-reveal`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
+| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`, `terminal-reveal`, `update-check`, `update`,
+`update-set`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
@@ -105,6 +107,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
   before anything else is looked at; reads go on. The pause is kept in `pause.json` across restarts.
 - **The terminal:** as far as the terminal's position allows — nothing at `off`, watching at `watch`, the person's
   shell at `allow` — and the page may set the position itself (below, "The terminal").
+- **The companion's update:** read its state, ask for a check, and ask for the restart into a version already
+  downloaded and checked; never the mode, the channel, the source, an address, a key or a file (below, "Updates").
 - **Nothing is run when reading**, in any project. The server runs in restricted mode: no language servers, no hooks;
   its git runs with options that turn off fsmonitor, hooks, external diff and text conversion (tested on a repository
   whose configuration names programs for each, through every allowed `vcs_*` command). A project's own settings layer
@@ -783,6 +787,74 @@ no `ENV`, is started with `--rcfile` naming the script instead and stays no logi
 files. The page chooses no part of it: the shell is still the person's, the scripts are the companion's. The scripts
 print only the marks (OSC 133) and the exit code of each command.
 
+## Updates
+
+A companion installed from a release asks for newer versions of itself and installs them ([guide](guide/updates.md)).
+What it installs rests on one thing: a key compiled into the program.
+
+- **Who uses the network for it:** only the supervisor `devtabd` — its clock, once a day, and a check the person, the
+  menu bar or the page asks for — and `devtab update` when the person runs it (`devtab update --check` asks itself
+  while the companion is stopped, and writes nothing). The helper that installs (`devtab update apply`) asks nothing:
+  it works from the archive already downloaded and checks its sha256 again. The page, the relay and the menu bar
+  program send no request of their own. With `[update] mode = "off"` nothing is asked without the person.
+- **Where:** https only, with the system's trusted roots (rustls with `rustls-platform-verifier`), to the hosts of one
+  list: the release service's host — the address the build was given (`DEVTAB_UPDATE_SERVICE_URL`; `devtab update
+  status` shows it) — and, for the repository the build was given (`DEVTAB_UPDATE_GITHUB_REPO`), `api.github.com`,
+  `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`. The release service may
+  redirect nowhere; GitHub at most twice, each time to a host of the list. A build given neither address asks
+  nothing, one given one has that source alone. A debug build may be pointed at a loopback server instead
+  (`DEVTAB_UPDATE_BASE`); a release build never reads that variable.
+- **What a request carries:** a bare `GET` with `User-Agent: devtab-companion` and `Accept` — no version, system,
+  channel, install number, licence, cookie or token. GitHub is asked without a token, and none is ever taken from
+  `gh` or the environment. A download's path names the version and the system. The sources see the machine's
+  address, the time and the daily rhythm. What is read is bounded: 256 KiB of a manifest or a `.update` file, 1 MiB of
+  GitHub's list (its 10 newest releases), an archive's size as its statement says; 10 seconds to connect, 30 for an
+  answer.
+- **The proxy:** only one the environment kept by `devtab env capture` names (`HTTPS_PROXY` or `ALL_PROXY`, and
+  `NO_PROXY`, after `devtab env keep`). The process's own proxy variables and the system's proxy settings are never
+  read.
+- **Trust:** only the Ed25519 keys compiled into the program (`dtc1`; `crates/devtab-update/keys/`, a working and a
+  backup key). Both sources are untrusted mirrors of one signed statement per archive — channel, version, platform,
+  format, file name, size and sha256. The service's manifest is never taken as a statement: the statement is rebuilt
+  from its fields and must verify; a `.update` file from GitHub must name its archive and that archive's version. A
+  source whose newer version does not verify counts as failed, and the other is asked with the same code. A build
+  without a key asks nothing. On macOS every unpacked Mach-O must also be signed by the running program's own
+  Developer ID team, with the hardened runtime; on Linux and Windows the statement's signature is the only one (the
+  Windows programs are not code-signed yet).
+- **Before anything is installed:** the statement's platform, format and channel are this installation's; the version
+  is above the running one and not below the highest this installation installed itself (`update-state.json`), so
+  neither source can take an installation back to an older version, and `devtab update` does not get round it; the
+  volume holds three times the archive; the download is held to the statement's size and sha256 as it streams; the
+  archive is unpacked into `versions/<version>/` with only folders, regular files and the one link `bin/devtab-git →
+  devtab` — an absolute path, `..`, a device, a FIFO, a hard link, any other link or a second entry for one file
+  refuses the whole archive, and no set-uid bit is kept; `devtabd --version` and `devtab --version` of the copy say the
+  statement's version. Until the signature verifies, the companion does not say that a newer version exists.
+- **Installing:** only a release build (`DEVTAB_RELEASE=1`) that runs from the companion's own `bin`, in a folder it
+  can write, started by the service manager — and on macOS signed by a team — installs; any other only says what it
+  found. The supervisor installs at the quiet moment (no session running a program, no git operation, no confirmation
+  waiting, ten minutes without input or writes from the page) or when the person asks; it hands over to the helper and
+  leaves. The helper waits for it to end, keeps copies of the small state files, swaps `bin` (two folders exchanged; a
+  link where the file system cannot; program by program on Windows), restarts the service, and waits up to 120 seconds
+  for the new version to answer with its server running. Otherwise the old `bin` and the kept files go back, the old
+  version is started, and the new one is refused from then on (`refused_versions`). A start after a helper that died
+  finishes what it left one way or the other.
+- **What the page may do** (`update.status`, `update.check`, `update.restart`, in the column of the companion's own
+  methods): read the state — the versions, the mode, channel and source and where each comes from, what a ready
+  version waits for; no path, address or file name —; ask for a check, the same code as the person's, at most once per
+  `limits.minUpdateCheckIntervalMs` (5 minutes) for all pages together; and ask for the restart into the version
+  already downloaded, unpacked and checked — naming nothing, once per version (kept in `update-state.json`), refused
+  while sessions run programs, git runs or a confirmation waits unless it sends `endBusySessions`, which the extension
+  sends only after the person's yes in its own window. Each refusal is `update-unavailable` with its reason. No method
+  sets the mode, the channel, the source, an address, a key or a file (a test holds every `update.*` method to it): a
+  page that could turn updates off could keep a vulnerable version. Before the supervisor leaves for an update, every
+  page hears `companion.restarting`.
+- **The journal:** a line for each check, download, refusal, installation, rollback and change of a setting, with
+  versions, sources and reasons — never a path, an address or a file name.
+- **What this does not prove:** that the version offered is the newest — whoever holds a source can withhold a
+  release; the companion says when a source last answered, never "the newest there is". That the machine that built
+  and signed a release (the release workflow's runner) was honest. That the signing key has not leaked: until a
+  release replaces it with the backup key, whoever holds it can sign a version every installation takes.
+
 ## Trusted folders
 
 The person names them in a terminal (`devtab trust`). A project is inside when its canonical root lies in the
@@ -880,7 +952,7 @@ as before.
 captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
 address, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects, the scratches' folder when the person chose
-one), `integration.json` (what `devtab integrate on`
+one, the update's mode, channel and source when the person set them), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
 `terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),
@@ -904,7 +976,11 @@ it; `browser.log` beside it holds the extension's own records only while the per
 browser on` — cleaned the same way, a path in a message always `<path>`, with the companion's time and connection
 number, at most 600 records a minute for all pages together, nothing below the disk floor, within its own budget of
 8 MiB that never removes the companion's files; never in the journal), `messages/` (the last 20 commit messages of each project, for the
-page), `run/` (sockets, lock, `git/` with the temporary index of a commit in progress). Outside it, only when Open
+page), `update-state.json` (the update's last check and its source, the version waiting, the highest version
+installed, the versions taken back, the version a page asked to restart into — no address, no path), `updates/` (a
+version's download, the helper's job and, during an installation, the kept state files), `versions/` (unpacked
+versions) and `bin.previous` (the programs before the last update), `run/` (sockets, lock, `git/` with the temporary
+index of a commit in progress). Outside it, only when Open
 With or links are on: `~/Applications/DevTab.Dev/DevTab.Dev Open.app` and `DevTab.Dev Link.app` and their
 registrations with Launch Services.
 
@@ -987,5 +1063,11 @@ registrations with Launch Services.
   by a hostile repository. Inside `devtabd`, such a vulnerability runs in the supervisor's process: memory that only
   the supervisor held (its sockets, its configuration) is within its reach, which a separate server process did not
   have.
+- The update: whoever holds the signing key — or controls the workflow that holds it — can make every installation in
+  the mode `auto` install a program of their choice at its next quiet moment, without anyone at the keyboard. The
+  sources cannot: a statement must verify, and an older version is never installed. On Linux and Windows nothing but
+  the statement's signature and the program's version is checked (no code signature of the programs).
+- If the helper dies after the swap and the new version cannot start, nothing takes it back: the person puts
+  `bin.previous` back by hand ([guide](guide/updates.md#known-limits)).
 - Tests in this repository show gaps of the pinned server (it reads outside a project if asked, it snapshots
   symlink targets); the companion closes them with its own checks.

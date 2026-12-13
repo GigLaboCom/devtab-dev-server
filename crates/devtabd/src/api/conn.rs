@@ -39,6 +39,8 @@ pub struct Conn {
     told: Mutex<HashMap<String, Value>>,
     /// The terminal's attachments of this connection and its last `terminal.lease` (`crate::terminal::lease`).
     pub leases: Mutex<crate::terminal::lease::Leases>,
+    /// Frames queued and not written to the socket yet (the writer thread counts them down).
+    unwritten: Arc<AtomicUsize>,
 }
 
 /// A page's `page.activity`.
@@ -86,7 +88,13 @@ impl Conn {
             peer_sandboxed,
             told: Mutex::new(HashMap::new()),
             leases: Mutex::new(crate::terminal::lease::Leases::default()),
+            unwritten: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// The count of frames queued and not written yet, for the writer thread to count down.
+    pub fn unwritten(&self) -> Arc<AtomicUsize> {
+        self.unwritten.clone()
     }
 
     /// A connection of tests whose peer the system judged as `peer_sandboxed`, and the receiver of its frames.
@@ -117,9 +125,13 @@ impl Conn {
 
     /// Queues a frame (waits if the queue is full). False once the connection is gone.
     pub fn send(&self, frame: &ServerFrame) -> bool {
-        self.pieces(frame)
-            .into_iter()
-            .all(|p| self.tx.send(p.into_bytes()).is_ok())
+        self.pieces(frame).into_iter().all(|p| {
+            let sent = self.tx.send(p.into_bytes()).is_ok();
+            if sent {
+                self.unwritten.fetch_add(1, Ordering::SeqCst);
+            }
+            sent
+        })
     }
 
     /// Queues an event without waiting; a full queue drops it (the page reads again on the next event).
@@ -127,7 +139,10 @@ impl Conn {
         self.pieces(frame)
             .into_iter()
             .all(|p| match self.tx.try_send(p.into_bytes()) {
-                Ok(()) => true,
+                Ok(()) => {
+                    self.unwritten.fetch_add(1, Ordering::SeqCst);
+                    true
+                }
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
             })
     }
@@ -170,6 +185,25 @@ impl EventHub {
 
     fn live(&self) -> Vec<Arc<Conn>> {
         lock(&self.conns).iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Waits up to `limit` (the real time: the supervisor is about to leave) until every connection's queued frames
+    /// are written to its socket; whether they are.
+    pub fn written_within(&self, limit: std::time::Duration) -> bool {
+        let started = std::time::Instant::now();
+        loop {
+            if self
+                .live()
+                .iter()
+                .all(|c| c.unwritten.load(Ordering::SeqCst) == 0)
+            {
+                return true;
+            }
+            if started.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// An event about a project, to the connections subscribed to it.

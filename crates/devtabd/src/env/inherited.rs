@@ -6,10 +6,12 @@
 //! The supervisor itself reads only from here: `SHELL`, `USER`, `LOGNAME`, `TMPDIR` and `SSH_AUTH_SOCK` for its own
 //! git and the login shell (`env::capture`, `env::compose`), the stand-ins of a debug build (`DEVTAB_CONFIRMER`,
 //! `DEVTAB_REGISTRAR`, `DEVTAB_APPLICATIONS`, `DEVTAB_OPENER`, `DEVTAB_REVEALER`, `DEVTAB_URL_OPENER`,
-//! `DEVTAB_FILE_OPENER`, `DEVTAB_TEST_PANIC_MS`, `DEVTAB_TEST_CLOCK`, `DEVTAB_CGROUP`), the graphical session's
-//! `DISPLAY` and `WAYLAND_DISPLAY` and Windows's `SystemRoot`; and the programs it starts without composing their
-//! environment (a browser, `open`, `xdg-open`, `explorer.exe`, the registrar of a debug build, the confirmer,
-//! `lsregister`) get this environment back ([`restore`]). A supervisor built inside a test, where nothing was kept, reads the process's environment.
+//! `DEVTAB_FILE_OPENER`, `DEVTAB_TEST_PANIC_MS`, `DEVTAB_TEST_CLOCK`, `DEVTAB_CGROUP`, and the update's
+//! `DEVTAB_UPDATE_BASE`, `DEVTAB_UPDATE_TEST_KEY`, `DEVTAB_UPDATE_TEST_RELEASE`, `DEVTAB_TEST_COMPANION_VERSION`), the
+//! update's `DEVTAB_UPDATE_SOURCE`, the graphical session's `DISPLAY` and `WAYLAND_DISPLAY` and Windows's
+//! `SystemRoot`; and the programs it starts without composing their environment (a browser, `open`, `xdg-open`,
+//! `explorer.exe`, the registrar of a debug build, the confirmer, `lsregister`, the update's helper) get this
+//! environment back ([`restore`], [`vars`]). A supervisor built inside a test, where nothing was kept, reads the process's environment.
 
 use std::ffi::OsString;
 use std::process::Command;

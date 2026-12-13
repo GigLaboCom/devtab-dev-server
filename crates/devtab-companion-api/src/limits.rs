@@ -122,6 +122,9 @@ pub struct Limits {
     pub fetch_timeout_ms: u64,
     /// Least time between the start of two fetches of one project, in milliseconds (`rate-limited` sooner).
     pub min_fetch_interval_ms: u64,
+    /// Least time between two `update.check` of the pages, in milliseconds (`rate-limited` sooner): a page never makes
+    /// the companion ask the update's sources more often.
+    pub min_update_check_interval_ms: u64,
     /// Most paths one `git.commit` or `git.rollback` names (`invalid-params` above it).
     pub max_git_paths: u64,
     /// Most local branches with an upstream whose `ahead` and `behind` one `git.refs` counts (the most recently
@@ -257,6 +260,7 @@ impl Default for Limits {
             min_push_interval_ms: 10_000,
             fetch_timeout_ms: 2 * 60 * 1000,
             min_fetch_interval_ms: 10_000,
+            min_update_check_interval_ms: 5 * 60 * 1000,
             max_git_paths: 5000,
             max_branch_counts: 50,
             max_open_files: 20,

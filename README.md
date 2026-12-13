@@ -37,7 +37,8 @@ companion gives it what a browser cannot reach on its own:
   [More](https://devtab.dev/docs/terminal/).
 - **Safe by design.** It opens no network port, and only the extension can reach it. It sees only the projects you
   add, reads them until you make them writable, never touches `.git` or writes secrets, and keeps a copy of every
-  file before changing it. Its only network traffic is your own git's push and fetch.
+  file before changing it. Its only network traffic is your own git's push and fetch, and the daily check for its
+  own update ([updates](docs/guide/updates.md)).
 
 ## Install
 

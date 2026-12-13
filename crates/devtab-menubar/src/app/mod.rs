@@ -478,9 +478,12 @@ fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
             Some((Action::TerminalLostAfterMenu, enabled)) => {
                 let _ = menu.append(&lost_after_menu(shown, *enabled));
             }
+            Some((Action::UpdatesMenu, enabled)) => {
+                let _ = menu.append(&updates_menu(shown, *enabled));
+            }
             Some((action, enabled)) => {
                 let hint = hints.iter().find(|(a, _)| a == action).map(|(_, h)| *h);
-                let (label, accelerator) = system::menu_item(action.label(), hint);
+                let (label, accelerator) = system::menu_item(&shown.label(*action), hint);
                 let with = MenuItem::with_id(action.id(), &label, *enabled, accelerator);
                 // A shortcut the system's menu cannot show never costs the item.
                 if menu.append(&with).is_err() {
@@ -497,6 +500,25 @@ fn lost_after_menu(shown: &Shown, enabled: bool) -> Submenu {
     let action = Action::TerminalLostAfterMenu;
     let sub = Submenu::with_id(action.id(), action.label(), enabled);
     for (choice, marked) in &shown.lost_after {
+        let _ = sub.append(&CheckMenuItem::with_id(
+            choice.id(),
+            choice.label(),
+            true,
+            *marked,
+            None,
+        ));
+    }
+    sub
+}
+
+/// The submenu "Updates": the mode now marked, then "Prefer GitHub" marked when it is the setting.
+fn updates_menu(shown: &Shown, enabled: bool) -> Submenu {
+    let action = Action::UpdatesMenu;
+    let sub = Submenu::with_id(action.id(), action.label(), enabled);
+    for (choice, marked) in &shown.updates {
+        if *choice == Action::PreferGithub {
+            let _ = sub.append(&PredefinedMenuItem::separator());
+        }
         let _ = sub.append(&CheckMenuItem::with_id(
             choice.id(),
             choice.label(),
@@ -544,11 +566,15 @@ fn chosen(
         | Action::TerminalEndPage
         | Action::TerminalEndWithoutView
         | Action::TerminalLostAfter(_)
+        | Action::CheckForUpdates
+        | Action::UpdateNow
+        | Action::UpdateMode(_)
+        | Action::PreferGithub
         | Action::Quit => {
             let _ = jobs.send(Job::Act(action));
         }
         // A submenu is not chosen; its choices are.
-        Action::TerminalLostAfterMenu => {}
+        Action::TerminalLostAfterMenu | Action::UpdatesMenu => {}
     }
 }
 

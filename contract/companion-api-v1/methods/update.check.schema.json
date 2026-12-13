@@ -1,0 +1,145 @@
+{
+  "method": "update.check",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "UpdateAsked": {
+        "description": "One source asked by a check.",
+        "properties": {
+          "failed": {
+            "description": "Why it was left, or gave nothing (`timeout`, `dns`, `http-503`, `rate-limited`, `bad-body`, `refused`, …).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "UpdatePassed": {
+        "description": "A newer version a source announced and the check did not offer.",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "why": {
+            "description": "`signature`, `key`, `platform`, `downgrade`, `rolled-back`, …",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "source",
+          "why"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "`update-check` (`devtab update --check`, \"Check for Updates…\") and the page's `update.check`: what the sources\nanswered.",
+    "properties": {
+      "asked": {
+        "items": {
+          "$ref": "#/$defs/UpdateAsked"
+        },
+        "type": "array"
+      },
+      "fellOver": {
+        "description": "Why the first source was left for the second.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "held": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/UpdatePassed"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The newest verified version held back (below the highest installed, or taken back before)."
+      },
+      "never": {
+        "description": "Why this installation does not install a newer version itself, when it does not.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "neverWords": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "refusal": {
+        "description": "Why nothing was asked (`no-keys`, `no-addresses`, …), with the sentence.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "refusalWords": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "refused": {
+        "description": "Newer versions refused: their signature, key, platform.",
+        "items": {
+          "$ref": "#/$defs/UpdatePassed"
+        },
+        "type": "array"
+      },
+      "running": {
+        "description": "The running version.",
+        "type": "string"
+      },
+      "source": {
+        "description": "The source the answer rests on.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "verdict": {
+        "description": "`newer`, `nothing-newer`, `failed` (no source answered) or `refused` (nothing was asked: see `refusal`).",
+        "type": "string"
+      },
+      "version": {
+        "description": "The newer version, verified.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "running",
+      "verdict"
+    ],
+    "title": "UpdateChecked",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Asks the update's sources now, as `devtab update --check` does; at most once per `limits.minUpdateCheckIntervalMs` from the pages (`rate-limited` sooner). A version found is downloaded and prepared afterwards unless the mode is `off`."
+}

@@ -291,6 +291,38 @@ pub enum AdminRequest {
     /// in words and counts — never a project's name or a path — and the messages for the person it is to post as
     /// notifications, each given once ([`MenuBarState`]).
     MenuBar,
+    /// Ask the update's sources now, as the person asked (`devtab update --check`, the menu bar's "Check for
+    /// Updates…"): a version this installation took back is offered again; nothing is downloaded here. `via` as in
+    /// `TerminalSet`.
+    UpdateCheck {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// Check, download, unpack and check a newer version, and hand over to the helper that installs it now
+    /// (`devtab update`, the menu bar's "Restart to Update"): the supervisor leaves after this answer. Terminal
+    /// sessions running a program refuse it (`busy`) unless `end_busy` (the person said yes, or `--yes`).
+    Update {
+        #[serde(default)]
+        end_busy: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
+    /// The update's settings, where each comes from, what the build was given and the state (`devtab update
+    /// status`). Only reads.
+    UpdateStatus,
+    /// Set the update's mode, channel or source in `config.toml` (`devtab update mode|channel|source`, the menu
+    /// bar's submenu Updates); the setting's answer is the new [`crate::updates::UpdateShown`]. Only the person's
+    /// programs have it: the page never changes how the companion updates.
+    UpdateSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<crate::updates::UpdateMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        via: Option<String>,
+    },
     /// Stop the supervisor (and the server).
     Stop,
 }
@@ -396,6 +428,9 @@ pub struct Status {
     /// The terminal's position and its sessions, as the menu bar shows them (absent: an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalLine>,
+    /// The update in one line (absent: an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<crate::updates::UpdateLine>,
 }
 
 /// `menu-bar`: what the menu bar program shows. Counts and words only: the menu is on the screen, where a project's
@@ -422,6 +457,9 @@ pub struct MenuBarState {
     /// and no item of the terminal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalLine>,
+    /// The update (absent: an older supervisor; the menu then has no item of the update).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<Box<crate::updates::UpdateLine>>,
 }
 
 /// A message for the person, to post as a system notification.

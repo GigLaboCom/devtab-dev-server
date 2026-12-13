@@ -67,6 +67,15 @@ fn not_running() -> Fail {
 /// Sends one request on `admin.sock`, answers the confirmation it may ask for on this terminal, and returns the
 /// answer.
 pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
+    admin_coded(layout, request).map_err(|(_, fail)| fail)
+}
+
+/// [`admin`], with the error's code when the supervisor answered one (`None`: it did not answer).
+pub(crate) fn admin_coded(
+    layout: &Layout,
+    request: &AdminRequest,
+) -> Result<Value, (Option<String>, Fail)> {
+    let bare = |fail: Fail| (None, fail);
     // The socket is reached by its name inside its folder (a socket path is short); the current folder is then
     // set back, because the supervisor reads it from the system to tell "this folder" from "another folder".
     let here = std::env::current_dir().ok();
@@ -75,21 +84,21 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
         let _ = std::env::set_current_dir(here);
     }
     let mut stream = connected.map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
+        bare(if e.kind() == std::io::ErrorKind::PermissionDenied {
             fail(
                 EXIT_REFUSED,
                 "this process may not reach the companion's socket (a sandbox?); run devtab from your own terminal",
             )
         } else {
             not_running()
-        }
+        })
     })?;
-    let body = serde_json::to_vec(request).map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
-    write_frame(&mut stream, &body, 1 << 20).map_err(|_| not_running())?;
+    let body = serde_json::to_vec(request).map_err(|e| bare(fail(EXIT_FAILED, e.to_string())))?;
+    write_frame(&mut stream, &body, 1 << 20).map_err(|_| bare(not_running()))?;
     loop {
         let answer = read_frame(&mut stream, 16 << 20)
-            .map_err(|_| not_running())?
-            .ok_or_else(not_running)?;
+            .map_err(|_| bare(not_running()))?
+            .ok_or_else(|| bare(not_running()))?;
         match serde_json::from_slice::<AdminResponse>(&answer) {
             Ok(AdminResponse::Ok { result }) => return Ok(result),
             Ok(AdminResponse::Error { code, message }) => {
@@ -109,26 +118,26 @@ pub fn admin(layout: &Layout, request: &AdminRequest) -> Result<Value, Fail> {
                 } else {
                     EXIT_FAILED
                 };
-                return Err(fail(exit, message));
+                return Err((Some(code), fail(exit, message)));
             }
             Ok(AdminResponse::Confirm { lines, answer }) => {
                 let typed = elevate::ask(&lines, &answer);
                 let reply =
                     serde_json::to_vec(&devtab_companion_api::admin::ConfirmAnswer { typed })
-                        .map_err(|e| fail(EXIT_FAILED, e.to_string()))?;
-                write_frame(&mut stream, &reply, 1 << 20).map_err(|_| not_running())?;
+                        .map_err(|e| bare(fail(EXIT_FAILED, e.to_string())))?;
+                write_frame(&mut stream, &reply, 1 << 20).map_err(|_| bare(not_running()))?;
             }
             Err(_) => {
-                return Err(fail(
+                return Err(bare(fail(
                     EXIT_FAILED,
                     "the companion's answer was not understood; is it the same version? (`devtab about`)",
-                ));
+                )));
             }
         }
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Fail> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Fail> {
     serde_json::from_value(v)
         .map_err(|_| fail(EXIT_FAILED, "the companion's answer was not understood"))
 }
@@ -174,6 +183,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::About(a) => about(&layout, &a),
         Command::Completions(a) => completions(&a),
         Command::ShellIntegration(a) => shell_integration(&a),
+        Command::Update(a) => return crate::update::run(&layout, &a),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -1368,7 +1378,7 @@ fn resume(layout: &Layout) -> Done {
 }
 
 /// A time of day as the person reads it here, "14:05"; with the date when it is not today.
-fn clock_time(ms: u64) -> String {
+pub(crate) fn clock_time(ms: u64) -> String {
     use devtab_log::config::Time;
     let Some(at) = devtab_log::record::at_ms(ms, Time::Local) else {
         return "an unknown time".to_owned();
@@ -1601,6 +1611,13 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         println!(
             "terminal   {}",
             words.strip_prefix("Terminal: ").unwrap_or(&words)
+        );
+    }
+    if let Some(u) = &s.update {
+        let words = u.words();
+        println!(
+            "updates    {}",
+            words.strip_prefix("Updates: ").unwrap_or(&words)
         );
     }
     match s.browser_log.as_deref() {
@@ -2189,7 +2206,7 @@ fn launchctl() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(devtab_companion_api::platform::SERVICE_MANAGER))
 }
 
-fn uid(layout: &Layout) -> Option<u32> {
+pub(crate) fn uid(layout: &Layout) -> Option<u32> {
     devtab_companion_api::platform::user_id(&layout.home)
 }
 
@@ -2206,7 +2223,12 @@ fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
 
 /// Runs the service manager's commands for `action` on the agent `label` (file `file`), in order, stopping at the
 /// first that fails; true when all succeeded.
-fn run_service(uid: u32, action: ServiceAction, label: &str, file: &Path) -> Result<bool, Fail> {
+pub(crate) fn run_service(
+    uid: u32,
+    action: ServiceAction,
+    label: &str,
+    file: &Path,
+) -> Result<bool, Fail> {
     for args in service_commands(action, label, uid, &file.to_string_lossy()) {
         if !run_launchctl(&args)? {
             return Ok(false);
@@ -2391,7 +2413,8 @@ fn init(layout: &Layout, a: &InitArgs) -> Done {
         register_host(layout, &origins, &[], a.dry_run, false)?;
     }
     init_environment_and_questions(layout, a);
-    println!("7. State");
+    init_updates(layout, a.dry_run);
+    println!("8. State");
     if a.dry_run {
         println!("   (dry run: nothing was written or started)");
     } else {
@@ -2514,7 +2537,7 @@ fn gone(layout: &Layout) -> bool {
 /// A step of `init` once the companion answers: the helpers of `devtab integrate` that are on and another build's
 /// are copied again (`integrate-refresh`, where the supervisor compares them: Windows, macOS and Linux). Says only what
 /// it did: nothing when every helper is this build's or none is on.
-fn refresh_helpers(layout: &Layout) {
+pub(crate) fn refresh_helpers(layout: &Layout) {
     match admin(layout, &AdminRequest::IntegrateRefresh)
         .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)
     {
@@ -2595,6 +2618,37 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
         }
         None => println!("   not a git repository; later, in a project's folder: devtab add"),
     }
+}
+
+/// Step 7 of `init`: how the companion updates itself, in one line, with how to change it (spec §10, question 4: the
+/// default `auto` is said, not asked).
+fn init_updates(layout: &Layout, dry_run: bool) {
+    println!("7. Updates");
+    let mode = if dry_run {
+        None
+    } else {
+        admin(layout, &AdminRequest::Status)
+            .and_then(parse::<Status>)
+            .ok()
+            .and_then(|s| s.update)
+            .map(|u| u.mode)
+    };
+    println!(
+        "   {}",
+        match mode {
+            Some(devtab_companion_api::updates::UpdateMode::Notify) => {
+                "notify: you are told of a new version, and `devtab update` installs it; `devtab update mode auto` \
+                 installs it by itself"
+            }
+            Some(devtab_companion_api::updates::UpdateMode::Off) => {
+                "off: nothing is asked unless you run `devtab update`; `devtab update mode auto` turns the checks on"
+            }
+            _ => {
+                "auto: once a day the companion asks for a new version and installs it when no terminal session is \
+                 busy; `devtab update mode notify` only tells you, `devtab update mode off` asks nothing"
+            }
+        }
+    );
 }
 
 /// Step 5 of `init`: the question about a trusted folder; the answer goes through `devtab trust`'s rules.
@@ -2815,6 +2869,30 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
             MENU_BAR_LAUNCHD_LABEL,
             Path::new(""),
         );
+    }
+}
+
+/// After an update (`devtab update apply`): the menu bar program that runs is started again on its new file — on macOS
+/// its agent restarted when it is loaded (`launchctl kickstart -k`), on Linux and Windows the running program ended and
+/// started again. Nothing when it is off or does not run.
+pub(crate) fn restart_menu_bar(layout: &Layout) {
+    #[cfg(target_os = "macos")]
+    if let Some(uid) = uid(layout)
+        && launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true)
+    {
+        let _ = run_service(
+            uid,
+            ServiceAction::Restart,
+            MENU_BAR_LAUNCHD_LABEL,
+            Path::new(""),
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    if menu_bar_running(layout)
+        && let Some(program) = menu_bar_program(layout)
+    {
+        stop_menu_bar(layout, &program);
+        spawn_menu_bar(layout, &program);
     }
 }
 

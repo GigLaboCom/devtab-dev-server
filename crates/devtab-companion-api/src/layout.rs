@@ -181,6 +181,23 @@ impl Layout {
     pub fn bin(&self) -> PathBuf {
         self.root.join("bin")
     }
+    /// `bin.previous/`: the binaries an update replaced, kept until the next successful update (a symbolic link to
+    /// `versions/<version>/bin` where `bin` is one too).
+    pub fn bin_previous(&self) -> PathBuf {
+        self.root.join("bin.previous")
+    }
+    /// `versions/`: each update's unpacked archive, `versions/<version>/`.
+    pub fn versions(&self) -> PathBuf {
+        self.root.join("versions")
+    }
+    /// `updates/`: each update's download and its job, `updates/<version>/`.
+    pub fn updates(&self) -> PathBuf {
+        self.root.join("updates")
+    }
+    /// `update-state.json`: what the update remembers between runs (0600).
+    pub fn update_state(&self) -> PathBuf {
+        self.root.join("update-state.json")
+    }
     /// The supervisor's agent file: the launchd agent's property list on macOS, the `systemd --user` unit on Linux.
     pub fn launch_agent_plist(&self) -> PathBuf {
         self.home

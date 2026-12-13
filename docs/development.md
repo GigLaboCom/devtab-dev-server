@@ -12,6 +12,7 @@
 | `crates/devtab-cli` | `devtab` (help texts in `src/help/`); `devtab run` (`src/program.rs`, its mirror `src/mirror.rs`, the person's terminal `src/tty/`); started by its second name `devtab-git`, the server's git (`src/server_git.rs`) |
 | `crates/devtab-fds` | the sweep of descriptors (S19) that `devtabd`'s children get before exec and `devtab-git` makes before it execs git: every descriptor above 2 close-on-exec (`src/macos.rs`, its one module with `unsafe`) |
 | `crates/devtab-log` | the logs, the same on every system: `logging.toml` (read leniently, written with its comments kept), filter directives, the record (JSON Lines or text), the cleaning of values, the rotating files with a budget, the one `tracing` subscriber of `devtabd` (reloadable), reading the logs for `devtab log`; the caller opens the files (0600 through `devtabd`'s `dirs`) |
+| `crates/devtab-update` | the update's check, download and installation, called by the supervisor's clock (`crates/devtabd/src/update/`) and the person's `devtab update` (`crates/devtab-cli/src/update/`): the release statement and its Ed25519 signature (`dtc1`, the keys in `keys/*.pem` and compiled in), the release service's manifest and GitHub's releases with their `.update` files, the order of the two and when to leave one for the other, the allow-list of hosts, the download held to its size and sha256, `update-state.json`; every request through one seam (`Transport`). The production addresses are the build's input: `DEVTAB_UPDATE_SERVICE_URL` (the release service's `https://<host>`) and `DEVTAB_UPDATE_GITHUB_REPO` (`<owner>/<name>`), read with `option_env!` and checked by `build.rs`, which fails the build on a value that is not one; a build with neither asks nothing, a build with one has that source alone. The installation (`src/install/`): the archive unpacked with its checks into `versions/<version>/`, the programs' `--version` and on macOS their code signature by the running program's team, the hand-over to the helper `devtab update apply` (`crates/devtab-cli/src/update/apply.rs`), the small state files kept before the swap, the swap of `bin` (an exchange of two folders, a link where the file system has none, program by program on Windows), the health wait (an answer with the server running, within 120 seconds) and the rollback, and what a start finds after a helper that died; only a release build (`DEVTAB_RELEASE=1`) installs; what it needs of the system is `src/install/sys/`. The settings `[update]` (`src/settings.rs`). `crates/devtabd/src/update/` holds the supervisor's side: the clock, the modes, the quiet moment, the journal's lines, `admin.sock`'s requests, behind the seam `UpdateSystem` |
 | `crates/devtab-open` | the helper of "Open With" and of links: its command line (`--file -- <path>`, `--url -- <link>`), the request on `open.sock`, and on macOS the application's event loop (`src/cocoa.rs`, AppKit through `objc2`, the helper's one module with `unsafe`) |
 | `crates/devtab-menubar` | the menu bar program (the tray icon on Linux and Windows): the menu's words from the state (`src/model.rs`), the requests on `admin.sock` (`src/client.rs`), the thread that asks and acts (`src/worker.rs`); the GPUI application, the default and on Linux and Windows the only one (`src/app/`: the status item inside GPUI's loop, the Settings window with gpui-component, the shortcut field `recorder.rs` and its keys `keys.rs`, the registration with `global-hotkey` `hotkey.rs`, the about window of Linux and Windows `about.rs`, and what each system gives beyond GPUI `system/`); on macOS the Cocoa module (`src/cocoa.rs`: notifications, the about panel, the window to choose a file, the yields of activation, and the alternative implementation on Cocoa's own loop; AppKit and UserNotifications through `objc2`, the program's one module with `unsafe` there), on Windows `src/win32.rs` (the foreground handed to the browser, the icons' size, stderr into its log, the sign-in its Quit names, the window `devtab menubar off` asks it to quit through; its one module with `unsafe` there) and `src/startup.rs` (whether a start by its task goes on after its Quit, and its lock); its status item's images are drawn at build time (`build.rs`: the macOS template, the colour icons of Linux and Windows); its settings file is `devtab-companion-api`'s `menubar.rs` |
 | `crates/devtab-probe` | a development tool, not in a release: talks to the companion through the relay exactly as the page does, runs scenarios (built-in ones and `scenarios/*.toml`) and writes reports ([probe.md](probe.md)); `devtab-probe-fake-relay` is a stand-in relay for its own tests |
@@ -472,6 +473,31 @@ it happened within some time, and it moves a clock instead of waiting for time t
   (document types, rank `Alternate`; only the scheme `devtab`; `LSUIElement`). The Apple-event mode is never started
   by a test: it runs only inside a bundle, started by Launch Services.
 
+- `crates/devtab-update` (its unit tests) — the statement against `tests/fixtures/update/statement.txt`, every refusal
+  of a statement, a signature, a manifest's file and a `.update` file, each row of the table of when to leave a source
+  for the other in both orders through a scripted transport (timeouts and failed names are what the transport reports,
+  nothing waits), and over real connections to a loopback server: both sources, what a request carries, a closed
+  port, TLS, a body that breaks off. Keys are made at run time; no request leaves the machine.
+  The installation in a temporary state folder with a stand-in service manager, supervisor and clock: each way of
+  swapping, each rollback, each refusal, a helper that dies at each point and what the next start does;
+  `crates/devtab-cli/tests/update_apply.rs` runs the real helper against such a folder and moves its clock
+  (`DEVTAB_TEST_CLOCK`) past the health wait.
+  `crates/devtabd/tests/update.rs` — the supervisor's side on the manual clock and a scripted `UpdateSystem` (signed
+  releases through a scripted transport, the hand-over and the exit only recorded): the schedule and a run of
+  failures, each mode, each kind of "busy" holding the installation and its end letting it go, a version asked about
+  again before it is installed, what never installs, the next start, the settings, the journal's lines.
+  `crates/devtab-cli/tests/update.rs` — `devtab update …` against the real programs of the debug build and a loopback
+  stand-in of both sources: each exit code, with the supervisor and without it, and the whole update end to end with
+  a stand-in service manager on `PATH`. The debug build's stand-ins: `DEVTAB_UPDATE_BASE` (the loopback sources),
+  `DEVTAB_UPDATE_TEST_KEY` (the key the run signs with), `DEVTAB_UPDATE_TEST_RELEASE=1` (a release build, its
+  signature too), `DEVTAB_TEST_COMPANION_VERSION` (the version `devtabd` says on `admin.sock`); a release build reads
+  none of them.
+- `crates/devtab-update/tests/release_scripts.rs` — the release's scripts held to the crate: what `statement.sh`
+  writes and `sign.sh` signs for an archive of each platform is what the crate builds, reads and verifies, a key not
+  committed signs nothing, and the table `update-keys.sh` writes is its PEMs. In a stand-in tree with keys made for
+  the run; it says SKIPPED without OpenSSL 3 (or python3), and on Windows. The rest of the scripts (publishing,
+  reading back) run in `scripts/release/update/selftest.sh` ([Releasing](#releasing)).
+
 - `crates/devtab-probe/tests/isolated.rs` — the tool against a real `devtabd` in a temporary home: `hello` and
   `call`, and with the pinned server the automatic scenarios (`state`, `refusals`, `read-write`, `commit`,
   `history`, `open-file`, `link`, `limits`, `push-local`, `read-docs`): each passes but for the checks listed there as known
@@ -537,3 +563,99 @@ vectors), so `cargo test --workspace` in one run passes as well.
 program against an empty home (no companion: the icon is dimmed) with its Settings window open; a bare binary prints
 notifications on its standard error instead of posting them. A second copy shows what a refused shortcut looks like
 (the first holds ⌃⌥⌘O).
+
+## Releasing
+
+A release is a tag. Raise the version in `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, give it its section
+`## <version>` in `CHANGELOG.md`, commit, then:
+
+```sh
+git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
+```
+
+`v<major>.<minor>.<patch>` is a release, `v<major>.<minor>.<patch>-beta.<n>` a pre-release (marked so on GitHub).
+`.github/workflows/release.yml` then runs four jobs:
+
+1. **secrets** — the tag is the workspace's version and has its changelog section; no secret in the history
+   (gitleaks). The run's summary says what the builds are given.
+2. **build** — the five archives (`script/package`; Windows may fail without stopping the release, which then goes
+   out without it), each a release build (`DEVTAB_RELEASE=1`) given the update's addresses: `DEVTAB_UPDATE_GITHUB_REPO`,
+   this repository, and `DEVTAB_UPDATE_SERVICE_URL`, the repository variable below (`crates/devtab-update/build.rs`
+   fails the build on a value that is not one). macOS is signed and notarized with the six `APPLE_*` secrets.
+3. **release** — `SHA256SUMS`, the notes, a build provenance attestation of each archive, and the GitHub release as a
+   **draft**.
+4. **publish-update** — in the Environment `releases`: the update (below), then, last and always, the draft becomes
+   the published release.
+
+### The update
+
+A companion takes a version only when its statement — eight lines naming an archive's channel, version, platform,
+format, file name, size and sha256 — is signed by a key compiled into it (`crates/devtab-update`). publish-update
+writes the statement of each archive of the draft and signs it once, for the two places a companion reads:
+
+- GitHub: `<archive>.update` beside the archive, the statement and a line `sig dtc1:<key id>:<signature>`;
+- the release service: the archive itself, with the signature as its `sig` (`scripts/release/update/publish.sh`:
+  open, presign, upload, finalize).
+
+Before it signs, each archive is held to `SHA256SUMS` and to its build provenance attestation; after it publishes,
+both places are read back as a companion reads them, every signature verified with the committed public key through
+OpenSSL, apart from the signer, and every archive downloaded and held to its statement
+(`scripts/release/update/verify-served.sh`).
+
+What it needs, set up once (`scripts/release/update-keys.sh` prints the commands):
+
+| Where | Name | What |
+|---|---|---|
+| this repository | `crates/devtab-update/keys/<role>-<id>.pem`, the table in `crates/devtab-update/src/keys.rs` | the public keys, committed: a build trusts the keys of its own commit, and none without them |
+| the Environment `releases` (only tags `v*` may use it) | `DEVTAB_UPDATE_SIGNING_KEY` | the working key's private half, an encrypted PEM |
+| | `DEVTAB_UPDATE_SIGNING_KEY_PASSWORD` | its password |
+| | `RELEASES_PUBLISH_TOKEN` | the release service's publish token |
+| a repository variable | `DEVTAB_UPDATE_SERVICE_URL` | the release service's address, `https://<host>`: given to every release build and used to publish. Not set: the builds' update asks GitHub alone, and nothing goes to the service |
+
+The release service knows the companion as `devtab-companion` (published directly, not mirrored), takes signatures
+of the form `^dtc1:[0-9a-f]{16}:[A-Za-z0-9+/]{86}==$`, the platforms `macos-aarch64`, `macos-x64`, `linux-aarch64`,
+`linux-x64` and `windows-x64`, and the formats `tar.gz` and `zip`.
+
+The keys, on the machine that keeps them, with OpenSSL 3 or newer and python3:
+
+```sh
+scripts/release/update-keys.sh <working key file> <backup key file>
+```
+
+Both files outside this repository. It asks a password for each, writes the private halves encrypted (mode 0600),
+the public halves to `crates/devtab-update/keys/` and the table in `keys.rs`, runs the crate's key tests, and says
+what goes into which secret and into the password manager. Commit the public halves and the table. The backup key
+never goes to GitHub.
+
+**Without the secrets** the release is published as before and nothing is signed: no `.update` file, nothing on the
+service, and no installation is offered that version (a notice and the run's summary say so). With some of them
+publish-update fails naming the missing ones, and the release stays a draft. **A pre-release** publishes no update
+either: a companion reads only the stable channel.
+
+**Again, by hand** (a run that failed, a service that was down): Actions › release › Run workflow, *Use workflow
+from* the tag. Only publish-update runs; it signs again, replaces the `.update` files and the service's files in
+place (their names never change), reads back, and publishes the release if it is still a draft. A publish-update
+that failed in the tag's own run can also be run again there (Re-run failed jobs); re-running the whole run cannot,
+since the release exists. Reading back needs no secret once the release is published:
+
+```sh
+DEVTAB_UPDATE_SERVICE_URL=https://<host> DEVTAB_UPDATE_GITHUB_REPO=<owner>/<name> \
+  scripts/release/update/verify-served.sh 0.2.0
+```
+
+**Changing a key** takes a release ahead: from the first release, two keys are compiled in, the working one and the
+backup.
+
+- Planned: `scripts/release/update-keys.sh --add next <file>`; release N carries the next key beside the working one;
+  then the two signing secrets take the next key, and N+1 is signed by it; N+2 drops the old one: delete its PEM,
+  rename `next-<id>.pem` to `working-<id>.pem`, `scripts/release/update-keys.sh --table`.
+- The working key leaked: at once, the two signing secrets take the backup key; the next release, signed by it, drops
+  the leaked one: delete its PEM, rename `backup-<id>.pem` to `working-<id>.pem`, and `update-keys.sh --add backup
+  <file>` for a new backup. An installation trusts the leaked key until it has taken that release.
+
+**The scripts' own checks.** `scripts/release/update/selftest.sh`, part of `script/check`, runs them end to end on
+this machine: a stand-in tree with keys made by `update-keys.sh`, an archive of each platform, and a loopback stand-in
+of the release service and of GitHub's release API; it checks what is published and every refusal, and says SKIPPED
+without OpenSSL 3, python3 or curl. `crates/devtab-update/tests/release_scripts.rs` holds the scripts to the crate's
+own reader and verifier. The build does not yet try the packed `devtab` against such a stand-in (its update command
+does not exist yet): the place is marked in the build job.

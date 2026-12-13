@@ -1,0 +1,35 @@
+{
+  "method": "update.restart",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`update.restart`'s parameters.",
+    "properties": {
+      "endBusySessions": {
+        "default": false,
+        "description": "End terminal sessions that run programs (and do not wait for a git operation or a confirmation): send it\nonly after the person said yes in the page's own window.",
+        "type": "boolean"
+      }
+    },
+    "title": "UpdateRestartParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`update.restart`'s answer: the companion leaves for its helper after this answer and the event\n`companion.restarting`.",
+    "properties": {
+      "version": {
+        "description": "The version it restarts into.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "version"
+    ],
+    "title": "UpdateRestarting",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Restarts the companion into the version already downloaded, unpacked and checked (`update.status.restartable`), once per version from the pages; terminal sessions that run programs refuse it (`update-unavailable`, `busy`) unless `endBusySessions` (see Updates)."
+}
