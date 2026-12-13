@@ -1194,8 +1194,56 @@ pub struct HistoryStatusShown {
     #[serde(default)]
     pub free_bytes: Option<u64>,
     pub floor_bytes: u64,
+    /// Who records the changes made outside the page (`[history] watch`), and how many added projects are watched
+    /// how (with the companion's own watching).
+    #[serde(default)]
+    pub watch: HistoryWatch,
+    #[serde(default)]
+    pub watching: HistoryWatchingCounts,
     /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
     pub projects: Vec<HistoryStatusLine>,
+}
+
+/// How many added projects the companion's own watching watches by the system's file events, by a poll every 2
+/// seconds, and not at all (or not yet).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchingCounts {
+    pub events: u64,
+    pub polling: u64,
+    pub not_watched: u64,
+}
+
+/// The last check of a project's whole folder against what the companion last saw of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryLastCheck {
+    /// When it ended (ms since the epoch).
+    pub at_ms: u64,
+    /// Changes it found and recorded: changes the system did not report, or, at the start of the watching, changes
+    /// made while the companion did not watch; `None` when it only filled the index (a first walk).
+    #[serde(default)]
+    pub found: Option<u64>,
+    /// It was the check at the start of the project's watching (the companion started, the project was added).
+    #[serde(default)]
+    pub at_start: bool,
+}
+
+/// What the companion's own watching did with a project's files today (UTC).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWatchToday {
+    /// Points recorded: changes kept with their text, points without text, deletions.
+    pub kept: u64,
+    /// Files read and found as the companion last saw them.
+    pub unchanged: u64,
+    /// Paths left out by rule, never opened.
+    pub left_out: u64,
+    /// Changes kept without their version: binary files and files above the text limit, and no room.
+    pub no_text: u64,
+    pub no_room: u64,
+    /// Points that could not be written, files that could not be read.
+    pub failed: u64,
 }
 
 /// One project of `history-status`.
@@ -1210,6 +1258,9 @@ pub struct HistoryStatusLine {
     /// Bytes of the companion's copies of the project, and of the server's history of it.
     pub copies_bytes: u64,
     pub server_bytes: u64,
+    /// How its files are watched for its history; `None` for a removed project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watching: Option<ProjectWatching>,
     /// More, when one project was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<HistoryStatusDetail>,
@@ -1227,6 +1278,16 @@ pub struct HistoryStatusDetail {
     pub copies_folder: String,
     pub server_folders: Vec<String>,
     pub layer_notes: Vec<HistoryLayerNote>,
+    /// With the companion's own watching: its last check of the whole project in this run (`None` before the first),
+    /// and what it did with the project's files today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<HistoryLastCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub today: Option<HistoryWatchToday>,
+    /// The server's own history is served only for versions older than this (ms since the epoch): when the
+    /// companion's own watching of the project began; `None` when all of it is served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_until_ms: Option<u64>,
 }
 
 /// Who records in the local history the changes made outside the page (`[history] watch`, `devtab history watch`).

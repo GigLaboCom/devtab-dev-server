@@ -628,3 +628,87 @@ fn history_watch_says_who_records_and_writes_only_its_key() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn history_status_and_doctor_say_how_each_project_is_watched() {
+    use devtab_companion_api::admin::{
+        HistoryStatusShown, HistoryWatch, HistoryWatchingCounts, ProjectWatching,
+    };
+    let h = Harness::with_config("hk-status-watch", |c| c.history.watch = HistoryWatch::Own);
+    lock(&h.sup.config).projects.push(ProjectEntry {
+        id: OTHER.into(),
+        root: h.dir.path().join("gone"),
+        class: ProjectClass::View,
+        via: Via::Terminal,
+        added_ms: 0,
+        env: devtabd::config::ProjectEnv::default(),
+    });
+    h.sup.history.sync_watching(&h.sup);
+    // The first walk of the watched project.
+    h.sup.run_history_jobs();
+    let status = |project: Option<&str>| -> HistoryStatusShown {
+        let request = AdminRequest::HistoryStatus {
+            project: project.map(str::to_owned),
+        };
+        match h.admin_no_tty(request, None) {
+            AdminResponse::Ok { result } => serde_json::from_value(result).unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let all = status(None);
+    assert_eq!(all.watch, HistoryWatch::Own);
+    assert_eq!(
+        all.watching,
+        HistoryWatchingCounts {
+            events: 1,
+            polling: 0,
+            not_watched: 1
+        }
+    );
+    assert!(matches!(
+        all.projects[0].watching,
+        Some(ProjectWatching::Events {
+            since_ms: 1_000_000,
+            ..
+        })
+    ));
+    let one = status(Some(PROJECT));
+    let detail = one.projects[0].detail.clone().unwrap();
+    let last = detail.last_check.unwrap();
+    assert_eq!((last.found, last.at_start), (None, true));
+    assert_eq!(detail.today.unwrap().kept, 0);
+    assert_eq!(detail.server_until_ms, Some(1_000_000));
+    let checks = match h.admin_no_tty(AdminRequest::Doctor, None) {
+        AdminResponse::Ok { result } => result,
+        other => panic!("{other:?}"),
+    };
+    let watching: Vec<(String, String)> = checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "history watching")
+        .map(|c| {
+            (
+                c["level"].as_str().unwrap().to_owned(),
+                c["detail"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        watching,
+        [(
+            "warn".to_owned(),
+            format!("project {OTHER} is not watched: the folder is not there")
+        )]
+    );
+    // With the server's own history: no detail of the companion's watching, all of the server's history served.
+    lock(&h.sup.config).history.watch = HistoryWatch::Server;
+    h.sup.history.sync_watching(&h.sup);
+    let one = status(Some(PROJECT));
+    let detail = one.projects[0].detail.clone().unwrap();
+    assert_eq!(one.projects[0].watching, Some(ProjectWatching::Server));
+    assert_eq!(
+        (detail.last_check, detail.today, detail.server_until_ms),
+        (None, None, None)
+    );
+}

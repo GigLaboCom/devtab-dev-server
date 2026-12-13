@@ -22,9 +22,10 @@ use crate::snapshots::retention::{
 };
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::{
-    HistoryKeepFrom, HistoryKeepValues, HistoryKept, HistoryLayerNote, HistoryNotReopened,
-    HistoryStatusDetail, HistoryStatusLine, HistoryStatusShown, HistoryWatch, HistoryWatchProject,
-    HistoryWatchShown,
+    HistoryKeepFrom, HistoryKeepValues, HistoryKept, HistoryLastCheck, HistoryLayerNote,
+    HistoryNotReopened, HistoryStatusDetail, HistoryStatusLine, HistoryStatusShown, HistoryWatch,
+    HistoryWatchProject, HistoryWatchShown, HistoryWatchToday, HistoryWatchingCounts,
+    ProjectWatching,
 };
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{ProjectRunState, ServerRunState};
@@ -534,10 +535,21 @@ impl Supervisor {
             None => projects,
         };
         let detailed = key.is_some();
-        let lines = projects
+        let lines: Vec<HistoryStatusLine> = projects
             .into_iter()
             .map(|(id, root, removed)| self.status_line(&history, &id, &root, removed, detailed))
             .collect();
+        let mut watching = HistoryWatchingCounts::default();
+        for w in lines.iter().filter_map(|l| l.watching.as_ref()) {
+            match w {
+                ProjectWatching::Events { .. } => watching.events += 1,
+                ProjectWatching::Polling { .. } => watching.polling += 1,
+                ProjectWatching::Starting | ProjectWatching::NotWatched { .. } => {
+                    watching.not_watched += 1;
+                }
+                ProjectWatching::Server => {}
+            }
+        }
         Ok(HistoryStatusShown {
             default_days: DEFAULT_DAYS,
             default_max_mib: DEFAULT_MAX_MIB,
@@ -546,8 +558,42 @@ impl Supervisor {
             budget_bytes: self.limits.snapshot_budget_bytes,
             free_bytes: crate::sys::free_bytes(&self.layout.root).ok(),
             floor_bytes: self.limits.disk_floor_bytes,
+            watch: history.watch,
+            watching,
             projects: lines,
         })
+    }
+
+    /// What `devtab history status <project>` says of the companion's own watching of an added project: its last
+    /// check, today's counts, and since when the server's own history is no longer served.
+    fn watch_detail(
+        &self,
+        history: &HistorySection,
+        id: &str,
+    ) -> (
+        Option<HistoryLastCheck>,
+        Option<HistoryWatchToday>,
+        Option<u64>,
+    ) {
+        if history.watch != HistoryWatch::Own {
+            return (None, None, None);
+        }
+        let watch = self.history.watch();
+        let last_check = watch.last_check(id).map(|c| HistoryLastCheck {
+            at_ms: c.at_ms,
+            found: c.found,
+            at_start: c.at_start,
+        });
+        let c = watch.counts(id, self.clock.now_ms());
+        let today = HistoryWatchToday {
+            kept: c.kept,
+            unchanged: c.unchanged,
+            left_out: c.left_out,
+            no_text: c.no_text,
+            no_room: c.no_room,
+            failed: c.failed,
+        };
+        (last_check, Some(today), self.history.own_since(self, id))
     }
 
     fn status_line(
@@ -568,7 +614,15 @@ impl Supervisor {
                     |r| format!("{}/", r.to_string_lossy().replace('\\', "/")),
                 )
             };
+            let (last_check, today, server_until_ms) = if removed {
+                (None, None, None)
+            } else {
+                self.watch_detail(history, id)
+            };
             HistoryStatusDetail {
+                last_check,
+                today,
+                server_until_ms,
                 versions: points.len() as u64,
                 oldest_ms: points.iter().map(|p| p.time_ms).min(),
                 copies_folder: relative(&self.layout.snapshots().join(id)),
@@ -599,6 +653,7 @@ impl Supervisor {
                 .iter()
                 .map(|d| crate::snapshots::store::folder_bytes(d))
                 .sum(),
+            watching: (!removed).then(|| self.history.watch_state(self, id)),
             detail,
         }
     }

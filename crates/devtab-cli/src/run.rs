@@ -32,6 +32,7 @@ use devtab_companion_api::platform::{
 use devtab_companion_api::{COMPANION_VERSION, LAUNCHD_LABEL, MENU_BAR_LAUNCHD_LABEL};
 use devtab_server_client::pin::{SERVER_VERSION, UPSTREAM_COMMIT, UPSTREAM_REPOSITORY};
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -2083,6 +2084,10 @@ fn history_status_lines(
             .map_or_else(|| "cannot be read".to_owned(), human),
         mib(shown.floor_bytes)
     ));
+    out.push(format!(
+        "  watching      {}",
+        watching_summary(shown.watch, shown.watching)
+    ));
     out.push(String::new());
     if shown.projects.is_empty() {
         out.push("  No projects. Add one: cd <project> && devtab add".to_owned());
@@ -2135,15 +2140,41 @@ fn history_project_lines(p: &devtab_companion_api::admin::HistoryStatusLine) -> 
                 d.copies_folder
             ),
         });
-        if d.server_folders.is_empty() {
-            out.push("  server        nothing kept yet".to_owned());
-        } else {
-            out.push(format!(
+        if let Some(w) = &p.watching {
+            out.push(format!("  watching      {}", project_watching_words(w)));
+            if matches!(
+                w,
+                devtab_companion_api::admin::ProjectWatching::Events { .. }
+                    | devtab_companion_api::admin::ProjectWatching::Polling { .. }
+            ) {
+                out.push(format!(
+                    "  last check    {}",
+                    last_check_words(d.last_check.as_ref())
+                ));
+            }
+            if let Some(t) = &d.today {
+                out.push(format!("  today         {}", today_words(t)));
+            }
+        }
+        let cut = d.server_until_ms.map(|ms| {
+            format!(
+                "its own history is shown for versions older than {} (UTC)",
+                utc_minute(ms)
+            )
+        });
+        out.push(match (d.server_folders.is_empty(), cut) {
+            (true, _) => "  server        nothing kept yet".to_owned(),
+            (false, None) => format!(
                 "  server        {} in {}",
                 human(p.server_bytes),
                 d.server_folders.join(", ")
-            ));
-        }
+            ),
+            (false, Some(cut)) => format!(
+                "  server        {cut}; {} in {}",
+                human(p.server_bytes),
+                d.server_folders.join(", ")
+            ),
+        });
         if p.removed {
             out.push("  removed       the project was removed; its id is remembered".to_owned());
         }
@@ -2158,11 +2189,146 @@ fn history_project_lines(p: &devtab_companion_api::admin::HistoryStatusLine) -> 
     out
 }
 
+/// "1 project", "2 projects".
+fn projects_word(n: u64) -> String {
+    if n == 1 {
+        "1 project".to_owned()
+    } else {
+        format!("{n} projects")
+    }
+}
+
+/// The line `watching` of `devtab history status`: who records the changes made outside the page, and how the added
+/// projects are watched.
+fn watching_summary(
+    setting: devtab_companion_api::admin::HistoryWatch,
+    c: devtab_companion_api::admin::HistoryWatchingCounts,
+) -> String {
+    use devtab_companion_api::admin::HistoryWatch;
+    match setting {
+        HistoryWatch::Server => {
+            "the server's own history, as before (`devtab history watch own` turns the companion's on)".to_owned()
+        }
+        HistoryWatch::Own => format!(
+            "the companion's own: {} by the system's file events, {} checked every 2 seconds, {} not watched",
+            projects_word(c.events),
+            c.polling,
+            c.not_watched
+        ),
+    }
+}
+
+/// A time as `devtab history` says it: `2026-12-13 09:02`, UTC.
+fn utc_minute(ms: u64) -> String {
+    devtab_log::record::at_ms(ms, devtab_log::config::Time::Utc)
+        .and_then(|t| t.get(..16).map(|t| t.replacen('T', " ", 1)))
+        .unwrap_or_else(|| "?".to_owned())
+}
+
+/// The line `watching` of `devtab history status <project>`.
+fn project_watching_words(w: &devtab_companion_api::admin::ProjectWatching) -> String {
+    use devtab_companion_api::admin::ProjectWatching;
+    let full = |full: bool| {
+        if full {
+            "; more than 200,000 files: changes are recorded, a check of the whole project looks only at the files it \
+             knows"
+        } else {
+            ""
+        }
+    };
+    match w {
+        ProjectWatching::Server => "the server's own history (devtab history watch)".to_owned(),
+        ProjectWatching::Events {
+            since_ms,
+            files,
+            full: f,
+        } => format!(
+            "the companion's own since {} (UTC), by the system's file events; {} files known{}",
+            utc_minute(*since_ms),
+            thousands(*files),
+            full(*f)
+        ),
+        ProjectWatching::Polling {
+            since_ms,
+            files,
+            full: f,
+            reason,
+        } => format!(
+            "the companion's own since {} (UTC), checked every 2 seconds: {reason}; {} files known{}",
+            utc_minute(*since_ms),
+            thousands(*files),
+            full(*f)
+        ),
+        ProjectWatching::Starting | ProjectWatching::NotWatched { .. } => watching_words(w),
+    }
+}
+
+/// The line `last check` of `devtab history status <project>`.
+fn last_check_words(c: Option<&devtab_companion_api::admin::HistoryLastCheck>) -> String {
+    let Some(c) = c else {
+        return "none yet in this run of the companion".to_owned();
+    };
+    let at = utc_minute(c.at_ms);
+    match (c.found, c.at_start) {
+        (None, _) => {
+            format!("of the whole project {at} (UTC), the first: it only took in the files")
+        }
+        (Some(0), _) => format!("of the whole project {at} (UTC): nothing missed"),
+        (Some(n), false) => format!(
+            "of the whole project {at} (UTC): {} the system did not report",
+            changes_word(n)
+        ),
+        (Some(n), true) => format!(
+            "of the whole project {at} (UTC): {} made while the companion was not running",
+            changes_word(n)
+        ),
+    }
+}
+
+/// "1 change", "3 changes".
+fn changes_word(n: u64) -> String {
+    if n == 1 {
+        "1 change".to_owned()
+    } else {
+        format!("{} changes", thousands(n))
+    }
+}
+
+/// The line `today` of `devtab history status <project>`.
+fn today_words(t: &devtab_companion_api::admin::HistoryWatchToday) -> String {
+    let mut words = format!(
+        "{} kept, {} unchanged, {} left out, {} without a version ({} binary or above 5 MiB, {} no room)",
+        changes_word(t.kept),
+        thousands(t.unchanged),
+        thousands(t.left_out),
+        thousands(t.no_text + t.no_room),
+        thousands(t.no_text),
+        thousands(t.no_room)
+    );
+    if t.failed > 0 {
+        let _ = write!(words, ", {} failed", thousands(t.failed));
+    }
+    words
+}
+
+/// The column `WATCHING` of the table of `devtab history status`.
+fn watching_column(w: Option<&devtab_companion_api::admin::ProjectWatching>) -> &'static str {
+    use devtab_companion_api::admin::ProjectWatching;
+    match w {
+        None => "",
+        Some(ProjectWatching::Server) => "server",
+        Some(ProjectWatching::Events { .. }) => "events",
+        Some(ProjectWatching::Polling { .. }) => "every 2 s",
+        Some(ProjectWatching::Starting) => "starting",
+        Some(ProjectWatching::NotWatched { .. }) => "not watched",
+    }
+}
+
 /// The table of projects of `devtab history status`.
 fn history_table(projects: &[devtab_companion_api::admin::HistoryStatusLine]) -> Vec<String> {
     use devtab_log::size::human;
     let mut out = Vec::new();
-    let rows: Vec<[String; 6]> = projects
+    let rows: Vec<[String; 7]> = projects
         .iter()
         .map(|p| {
             [
@@ -2179,6 +2345,7 @@ fn history_table(projects: &[devtab_companion_api::admin::HistoryStatusLine]) ->
                 ),
                 human(p.copies_bytes),
                 human(p.server_bytes),
+                watching_column(p.watching.as_ref()).to_owned(),
                 if p.removed {
                     "removed".to_owned()
                 } else {
@@ -2193,6 +2360,7 @@ fn history_table(projects: &[devtab_companion_api::admin::HistoryStatusLine]) ->
         "SIZE PER STORE".to_owned(),
         "COPIES".to_owned(),
         "SERVER".to_owned(),
+        "WATCHING".to_owned(),
         String::new(),
     ];
     let width = |i: usize| {
@@ -2202,21 +2370,23 @@ fn history_table(projects: &[devtab_companion_api::admin::HistoryStatusLine]) ->
             .max()
             .unwrap_or(0)
     };
-    let widths: Vec<usize> = (0..5).map(width).collect();
+    let widths: Vec<usize> = (0..6).map(width).collect();
     for r in std::iter::once(&header).chain(&rows) {
         let line = format!(
-            "  {:<w0$}  {:<w1$}  {:<w2$}  {:>w3$}  {:>w4$}  {}",
+            "  {:<w0$}  {:<w1$}  {:<w2$}  {:>w3$}  {:>w4$}  {:<w5$}  {}",
             r[0],
             r[1],
             r[2],
             r[3],
             r[4],
             r[5],
+            r[6],
             w0 = widths[0],
             w1 = widths[1],
             w2 = widths[2],
             w3 = widths[3],
             w4 = widths[4],
+            w5 = widths[5],
         );
         out.push(line.trim_end().to_owned());
     }
@@ -4654,6 +4824,184 @@ mod tests {
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(span(45_000), "45 s");
         assert_eq!(span(7_800_000), "2 h 10 m");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // one table of lines per state
+    fn history_status_says_who_watches_each_project() {
+        use devtab_companion_api::admin::{
+            HistoryKeepFrom, HistoryKeepValues, HistoryLastCheck, HistoryStatusDetail,
+            HistoryStatusLine, HistoryStatusShown, HistoryWatch, HistoryWatchToday,
+            HistoryWatchingCounts, NotWatchedReason, ProjectWatching,
+        };
+        // 2026-12-13 09:02 and 14:02 (UTC).
+        let since_ms = 1_797_152_520_000;
+        let checked_ms = since_ms + 5 * 3_600_000;
+        let keep = HistoryKeepValues {
+            days: 5,
+            days_from: HistoryKeepFrom::Default,
+            max_mib: 512,
+            max_mib_from: HistoryKeepFrom::Default,
+        };
+        let line = |id: &str, path: &str, watching: Option<ProjectWatching>| HistoryStatusLine {
+            id: id.to_owned(),
+            display_path: path.to_owned(),
+            removed: watching.is_none(),
+            keep,
+            copies_bytes: 0,
+            server_bytes: 0,
+            watching,
+            detail: None,
+        };
+        let events = ProjectWatching::Events {
+            since_ms,
+            files: 12_480,
+            full: false,
+        };
+        let polling = ProjectWatching::Polling {
+            since_ms,
+            files: 3,
+            full: true,
+            reason: "the inotify watch limit is exhausted".to_owned(),
+        };
+        let shown = HistoryStatusShown {
+            default_days: 5,
+            default_max_mib: 512,
+            all: keep,
+            used_bytes: 0,
+            budget_bytes: 2048 << 20,
+            free_bytes: Some(41 << 30),
+            floor_bytes: 2048 << 20,
+            watch: HistoryWatch::Own,
+            watching: HistoryWatchingCounts {
+                events: 2,
+                polling: 1,
+                not_watched: 1,
+            },
+            projects: vec![
+                line("p_abcdefgh23", "~/code/app", Some(events.clone())),
+                line("p_k2m4n6p8q0", "~/code/lib", Some(polling.clone())),
+                line(
+                    "p_z9y8x7w6v5",
+                    "~/work/mono",
+                    Some(ProjectWatching::NotWatched {
+                        reason: NotWatchedReason::FolderGone,
+                    }),
+                ),
+                line("p_q1w2e3r4t5", "~/old", None),
+            ],
+        };
+        let all = history_status_lines(&shown, false);
+        assert_eq!(
+            all[4],
+            "  watching      the companion's own: 2 projects by the system's file events, 1 checked every 2 seconds, \
+             1 not watched"
+        );
+        assert!(all[6].contains("WATCHING"), "{}", all[6]);
+        assert_eq!(column_of(&all, "p_abcdefgh23"), "events");
+        assert_eq!(column_of(&all, "p_k2m4n6p8q0"), "every 2 s");
+        assert_eq!(column_of(&all, "p_z9y8x7w6v5"), "not watched");
+        assert_eq!(column_of(&all, "p_q1w2e3r4t5"), "removed");
+        let server = HistoryStatusShown {
+            watch: HistoryWatch::Server,
+            projects: vec![line(
+                "p_abcdefgh23",
+                "~/code/app",
+                Some(ProjectWatching::Server),
+            )],
+            ..shown.clone()
+        };
+        let all = history_status_lines(&server, false);
+        assert_eq!(
+            all[4],
+            "  watching      the server's own history, as before (`devtab history watch own` turns the companion's \
+             on)"
+        );
+        assert_eq!(column_of(&all, "p_abcdefgh23"), "server");
+
+        let detail = |watching: ProjectWatching, last: Option<HistoryLastCheck>| {
+            let mut p = line("p_abcdefgh23", "~/code/app", Some(watching));
+            p.detail = Some(HistoryStatusDetail {
+                versions: 0,
+                oldest_ms: None,
+                copies_folder: "snapshots/p_abcdefgh23/".to_owned(),
+                server_folders: vec!["server-home/data/history/k/".to_owned()],
+                layer_notes: Vec::new(),
+                last_check: last,
+                today: Some(HistoryWatchToday {
+                    kept: 214,
+                    unchanged: 9,
+                    left_out: 31,
+                    no_text: 2,
+                    no_room: 1,
+                    failed: 0,
+                }),
+                server_until_ms: Some(since_ms),
+            });
+            history_project_lines(&p)
+        };
+        let lines = detail(
+            events,
+            Some(HistoryLastCheck {
+                at_ms: checked_ms,
+                found: Some(0),
+                at_start: false,
+            }),
+        );
+        assert_eq!(
+            lines[4..],
+            [
+                "  watching      the companion's own since 2026-12-13 09:02 (UTC), by the system's file events; \
+                 12,480 files known",
+                "  last check    of the whole project 2026-12-13 14:02 (UTC): nothing missed",
+                "  today         214 changes kept, 9 unchanged, 31 left out, 3 without a version (2 binary or above 5 \
+                 MiB, 1 no room)",
+                "  server        its own history is shown for versions older than 2026-12-13 09:02 (UTC); 0 B in \
+                 server-home/data/history/k/",
+            ]
+        );
+        let lines = detail(
+            polling,
+            Some(HistoryLastCheck {
+                at_ms: checked_ms,
+                found: Some(3),
+                at_start: false,
+            }),
+        );
+        assert_eq!(
+            lines[4],
+            "  watching      the companion's own since 2026-12-13 09:02 (UTC), checked every 2 seconds: the inotify \
+             watch limit is exhausted; 3 files known; more than 200,000 files: changes are recorded, a check of the \
+             whole project looks only at the files it knows"
+        );
+        assert_eq!(
+            lines[5],
+            "  last check    of the whole project 2026-12-13 14:02 (UTC): 3 changes the system did not report"
+        );
+        let lines = detail(
+            ProjectWatching::NotWatched {
+                reason: NotWatchedReason::NetworkVolume,
+            },
+            None,
+        );
+        assert_eq!(
+            lines[4],
+            "  watching      not watched: the folder is on a network volume"
+        );
+        assert!(lines[5].starts_with("  today "), "{lines:?}");
+    }
+
+    fn column_of(lines: &[String], id: &str) -> String {
+        lines
+            .iter()
+            .find(|l| l.contains(id))
+            .unwrap()
+            .split("  ")
+            .filter(|c| !c.trim().is_empty())
+            .last()
+            .unwrap()
+            .trim()
+            .to_owned()
     }
 
     #[test]
