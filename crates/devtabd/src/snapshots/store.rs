@@ -133,8 +133,25 @@ pub struct Store {
     /// The links of each project as last read: every `history.file` reads them, and they are read again only when
     /// the file changed (its size or time, or a write of this process).
     renames_read: Mutex<HashMap<String, ReadRenames>>,
+    /// The time of each project's latest group (`None`: it has none), once read from its index: a new group takes the
+    /// next millisecond without reading the index again ([`Store::begin_group`]).
+    last_group: Mutex<HashMap<String, Option<u64>>>,
+    /// Appends to an index of points (each with its `fsync`) since the store was made, for the tests' counts.
+    index_writes: std::sync::atomic::AtomicU64,
     /// Counts each point recorded: a day with one is a working session (`super::report`).
     report: Arc<super::report::Report>,
+}
+
+/// One point of a batch recorded by [`Store::record_many`].
+pub struct NewPoint<'a> {
+    /// The canonical path relative to the project root.
+    pub path: &'a str,
+    pub label: &'a str,
+    pub method: &'a str,
+    pub before: Before<'a>,
+    pub time_ms: u64,
+    /// The action that took this point with others (D77); `None` for a point of its own.
+    pub group: Option<&'a str>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -180,6 +197,8 @@ impl Store {
             write: Mutex::new(()),
             swept: Mutex::new(std::collections::HashSet::new()),
             renames_read: Mutex::new(HashMap::new()),
+            last_group: Mutex::new(HashMap::new()),
+            index_writes: std::sync::atomic::AtomicU64::new(0),
             report,
         }
     }
@@ -226,57 +245,103 @@ impl Store {
         now_ms: u64,
         group: Option<&str>,
     ) -> io::Result<Point> {
+        let one = NewPoint {
+            path,
+            label,
+            method,
+            before: match before {
+                Before::Bytes(bytes) => Before::Bytes(bytes),
+                Before::Nothing => Before::Nothing,
+                Before::Folder => Before::Folder,
+                Before::NotKept { size } => Before::NotKept { size: *size },
+            },
+            time_ms: now_ms,
+            group,
+        };
+        self.record_many(project, std::slice::from_ref(&one))?
+            .pop()
+            .ok_or_else(|| io::Error::other("no point was recorded"))
+    }
+
+    /// Records several points of a project at once: the content of each (when there is one) first, then all their
+    /// lines of the index in the order given, with one append and one `fsync`. Nothing is written for none.
+    pub fn record_many(&self, project: &str, points: &[NewPoint<'_>]) -> io::Result<Vec<Point>> {
         let dir = self.project_dir(project)?;
+        if points.is_empty() {
+            return Ok(Vec::new());
+        }
         let _guard = lock(&self.write);
         let used = self.used_bytes();
         ensure_private_dir(&self.root)?;
         ensure_private_dir(&dir)?;
-        let (kind, sha, size, added) = match before {
-            Before::Bytes(bytes) => {
-                let stored = blob::put(&dir.join("blobs"), bytes)?;
-                (
-                    "file",
-                    Some(stored.sha256),
-                    Some(bytes.len() as u64),
-                    stored.added_bytes,
-                )
-            }
-            Before::Nothing => ("none", None, None, 0),
-            Before::Folder => ("folder", None, None, 0),
-            Before::NotKept { size } => ("file", None, Some(*size), 0),
-        };
-        let point = Point {
-            point: format!("c:{}@{now_ms}", sha.as_deref().unwrap_or("none")),
-            time_ms: now_ms,
-            path: path.to_owned(),
-            label: label.to_owned(),
-            method: method.to_owned(),
-            kind: kind.to_owned(),
-            sha256: sha,
-            size,
-            group: group.map(str::to_owned),
-        };
-        let line = serde_json::to_string(&point).map_err(io::Error::other)?;
+        let mut added = 0;
+        let mut lines = String::new();
+        let mut recorded = Vec::with_capacity(points.len());
+        for p in points {
+            let (kind, sha, size) = match p.before {
+                Before::Bytes(bytes) => {
+                    let stored = blob::put(&dir.join("blobs"), bytes)?;
+                    added += stored.added_bytes;
+                    ("file", Some(stored.sha256), Some(bytes.len() as u64))
+                }
+                Before::Nothing => ("none", None, None),
+                Before::Folder => ("folder", None, None),
+                Before::NotKept { size } => ("file", None, Some(size)),
+            };
+            let point = Point {
+                point: format!("c:{}@{}", sha.as_deref().unwrap_or("none"), p.time_ms),
+                time_ms: p.time_ms,
+                path: p.path.to_owned(),
+                label: p.label.to_owned(),
+                method: p.method.to_owned(),
+                kind: kind.to_owned(),
+                sha256: sha,
+                size,
+                group: p.group.map(str::to_owned),
+            };
+            lines.push_str(&serde_json::to_string(&point).map_err(io::Error::other)?);
+            lines.push('\n');
+            recorded.push(point);
+        }
         let mut index = open_private_append(&dir.join("points.jsonl"))?;
-        writeln!(index, "{line}")?;
+        index.write_all(lines.as_bytes())?;
         index.sync_all()?;
-        *lock(&self.used) = Some(used + added + line.len() as u64 + 1);
-        self.report.point(project, now_ms);
-        Ok(point)
+        self.index_writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *lock(&self.used) = Some(used + added + lines.len() as u64);
+        // Kept only once read from the index: until then the index holds it, these points too.
+        if let Some(last) = lock(&self.last_group).get_mut(project) {
+            for p in points.iter().filter(|p| p.group.is_some()) {
+                *last = Some(last.map_or(p.time_ms, |l| l.max(p.time_ms)));
+            }
+        }
+        for p in points {
+            self.report.point(project, p.time_ms);
+        }
+        Ok(recorded)
+    }
+
+    /// Appends to an index of points since the store was made (each one append and one `fsync`).
+    pub fn index_writes(&self) -> u64 {
+        self.index_writes.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The time of a new group of the project's points: `now_ms`, or one millisecond after the latest group's when that
     /// is not earlier — so that no two groups of a project share a time, and a group's key (`group`, `time_ms`) is one.
     /// Every copy of the action is then kept with this time ([`Store::record_in`]); the actions that keep a group hold
-    /// the project's one write at a time throughout, so no other group comes in between.
+    /// the project's one write at a time throughout, so no other group comes in between. The latest group's time is
+    /// read from the index once, then kept in memory as points of groups are recorded.
     pub fn begin_group(&self, project: &str, now_ms: u64) -> u64 {
         let _guard = lock(&self.write);
-        self.points(project)
-            .iter()
-            .filter(|p| p.group.is_some())
-            .map(|p| p.time_ms)
-            .max()
-            .map_or(now_ms, |last| now_ms.max(last.saturating_add(1)))
+        let mut known = lock(&self.last_group);
+        let last = *known.entry(project.to_owned()).or_insert_with(|| {
+            self.points(project)
+                .iter()
+                .filter(|p| p.group.is_some())
+                .map(|p| p.time_ms)
+                .max()
+        });
+        last.map_or(now_ms, |last| now_ms.max(last.saturating_add(1)))
     }
 
     /// Every point of a project, oldest first.
@@ -659,6 +724,7 @@ impl Store {
         let dir = self.project_dir(project)?;
         let _guard = lock(&self.write);
         self.forget_renames(project);
+        lock(&self.last_group).remove(project);
         let result = match std::fs::symlink_metadata(&dir) {
             Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(&dir),
             Ok(_) => Err(io::Error::new(
@@ -1169,6 +1235,156 @@ mod tests {
         assert_eq!(store.begin_group(P, 1_001), 1_003);
         // Another project's groups are its own.
         assert_eq!(store.begin_group("p_k2m4n6p7q2", 1_000), 1_000);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn new_point<'a>(path: &'a str, before: Before<'a>, group: Option<&'a str>) -> NewPoint<'a> {
+        NewPoint {
+            path,
+            label: "External change",
+            method: "watch",
+            before,
+            time_ms: 7_000,
+            group,
+        }
+    }
+
+    #[test]
+    fn several_points_take_one_write_of_the_index_after_their_contents() {
+        let (dir, store) = temp_store("many");
+        let index = dir.join("snapshots").join(P).join("points.jsonl");
+        assert!(store.record_many(P, &[]).unwrap().is_empty());
+        assert!(!index.exists());
+        assert_eq!(store.index_writes(), 0);
+        let group = Some("External change");
+        let points = store
+            .record_many(
+                P,
+                &[
+                    new_point("b.txt", Before::Bytes(b"b\n"), group),
+                    new_point("a.txt", Before::Bytes(b"a\n"), group),
+                    new_point("gone.txt", Before::Nothing, group),
+                    new_point("big.bin", Before::NotKept { size: 9 }, group),
+                    new_point("same.txt", Before::Bytes(b"b\n"), group),
+                ],
+            )
+            .unwrap();
+        assert_eq!(store.index_writes(), 1);
+        // In the order given, as the index holds them; one content for the same bytes.
+        assert_eq!(store.points(P), points);
+        let paths: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["b.txt", "a.txt", "gone.txt", "big.bin", "same.txt"]);
+        assert_eq!(points[0].sha256, points[4].sha256);
+        assert_eq!(points[2].kind, "none");
+        assert_eq!(
+            (points[3].sha256.as_deref(), points[3].size),
+            (None, Some(9))
+        );
+        assert!(
+            points
+                .iter()
+                .all(|p| p.time_ms == 7_000 && p.group == group.map(str::to_owned))
+        );
+        assert_eq!(
+            store
+                .content(P, points[1].sha256.as_deref().unwrap())
+                .unwrap(),
+            b"a\n"
+        );
+        // A content that cannot be kept: no line is written for any point of the batch.
+        let sha = blob::sha256_hex(b"blocked\n");
+        std::fs::write(
+            dir.join("snapshots").join(P).join("blobs").join(&sha[..2]),
+            "",
+        )
+        .unwrap();
+        let lines = std::fs::read_to_string(&index).unwrap();
+        assert!(
+            store
+                .record_many(
+                    P,
+                    &[
+                        new_point("c.txt", Before::Bytes(b"c\n"), None),
+                        new_point("d.txt", Before::Bytes(b"blocked\n"), None),
+                    ],
+                )
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), lines);
+        assert_eq!(store.index_writes(), 1);
+        // A single point is one write too.
+        store
+            .record(
+                P,
+                "e.txt",
+                "Before save",
+                "file.save",
+                &Before::Bytes(b"e\n"),
+                8_000,
+            )
+            .unwrap();
+        assert_eq!(store.index_writes(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_time_of_a_new_group_is_read_from_the_index_once() {
+        let (dir, store) = temp_store("group-once");
+        let index = dir.join("snapshots").join(P).join("points.jsonl");
+        // The index holds a group of an earlier run.
+        let earlier = Store::new(dir.join("snapshots"));
+        earlier
+            .record_in(
+                P,
+                "a.txt",
+                "Before rollback",
+                "git.rollback",
+                &Before::Nothing,
+                5_000,
+                Some("g"),
+            )
+            .unwrap();
+        assert_eq!(store.begin_group(P, 1_000), 5_001);
+        // From now on it is not read: emptied behind the store's back, it still answers from what it read and kept.
+        std::fs::write(&index, "").unwrap();
+        assert_eq!(store.begin_group(P, 1_000), 5_001);
+        store
+            .record_many(
+                P,
+                &[new_point("b.txt", Before::Nothing, Some("External change"))],
+            )
+            .unwrap();
+        assert_eq!(store.begin_group(P, 1_000), 7_001);
+        // A point of its own is no group.
+        store
+            .record(
+                P,
+                "c.txt",
+                "Before save",
+                "file.save",
+                &Before::Nothing,
+                9_000,
+            )
+            .unwrap();
+        assert_eq!(store.begin_group(P, 1_000), 7_001);
+        // A project without a group: read once as well.
+        let other = "p_k2m4n6p7q2";
+        assert_eq!(store.begin_group(other, 3_000), 3_000);
+        earlier
+            .record_in(
+                other,
+                "x.txt",
+                "Before rollback",
+                "git.rollback",
+                &Before::Nothing,
+                8_000,
+                Some("g"),
+            )
+            .unwrap();
+        assert_eq!(store.begin_group(other, 3_000), 3_000);
+        // A purge forgets it.
+        store.remove_project(P).unwrap();
+        assert_eq!(store.begin_group(P, 1_000), 1_000);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

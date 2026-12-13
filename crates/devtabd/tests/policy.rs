@@ -3708,6 +3708,51 @@ mod history {
     }
 
     #[test]
+    fn a_baseline_of_more_than_5000_files_keeps_every_one_in_parts() {
+        use devtabd::snapshots::baseline::PART_FILES;
+        let h = Harness::mine("h-baseline-all");
+        let n: usize = 5_200;
+        std::fs::create_dir_all(h.root.join("many")).unwrap();
+        let rels: Vec<String> = (0..n).map(|i| format!("many/f{i:04}.txt")).collect();
+        for r in &rels {
+            std::fs::write(h.root.join(r), format!("{r}\n")).unwrap();
+        }
+        let root = h.root.clone();
+        let status = rels.clone();
+        with_answers(&h, move |c| match c {
+            Command::VcsStatus => Some(Value::Array(
+                status
+                    .iter()
+                    .map(|r| json!({"path": root.join(r), "unstaged": "untracked"}))
+                    .collect(),
+            )),
+            _ => None,
+        });
+        let writes = h.sup.snapshots.index_writes();
+        h.sup.open_all();
+        h.sup.run_history_jobs();
+        let points = h.sup.snapshots.points(PROJECT);
+        let mut paths: Vec<&str> = points.iter().map(|p| p.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, rels);
+        assert!(
+            points
+                .iter()
+                .all(|p| p.label == "Uncommitted when added" && p.method == "baseline")
+        );
+        // One write of the index a part.
+        assert_eq!(
+            h.sup.snapshots.index_writes() - writes,
+            n.div_ceil(PART_FILES) as u64
+        );
+        assert_eq!(
+            h.sup.history.known(PROJECT).regular.len(),
+            n,
+            "every file is noted as seen"
+        );
+    }
+
+    #[test]
     fn automatic_copies_stop_at_the_budget_and_say_so() {
         let h = Harness::mine_with("h-budget", |c| c.limits.snapshot_budget_bytes = 1);
         std::fs::write(h.root.join("big-enough.txt"), b"caf\xe9\n").unwrap();

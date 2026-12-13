@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-/// Most files one baseline, reconciliation or batch of the top-up looks at.
+/// Most files one reconciliation or batch of the top-up looks at (a baseline looks at every one).
 pub const MAX_AUTOMATIC_FILES: usize = 5000;
 
 /// Refuses a write when the volume of the state folder or of the project has less free space than the floor, or
@@ -456,8 +456,16 @@ impl Counts {
     }
 }
 
-/// The project-relative paths the server's status names, with whether each is deleted.
+/// The project-relative paths the server's status names, with whether each is deleted: the first
+/// [`MAX_AUTOMATIC_FILES`].
 pub fn status_paths(sup: &Supervisor, at: &At) -> Vec<(String, bool)> {
+    let mut paths = status_paths_all(sup, at);
+    paths.truncate(MAX_AUTOMATIC_FILES);
+    paths
+}
+
+/// Every project-relative path the server's status names, with whether each is deleted.
+pub fn status_paths_all(sup: &Supervisor, at: &At) -> Vec<(String, bool)> {
     let Ok(value) = sup
         .server
         .invoke(&at.window, &devtab_server_client::Command::VcsStatus)
@@ -473,7 +481,6 @@ pub fn status_paths(sup: &Supervisor, at: &At) -> Vec<(String, bool)> {
             let kind = e.unstaged.or(e.staged).unwrap_or_default();
             Some((rel, kind == "deleted"))
         })
-        .take(MAX_AUTOMATIC_FILES)
         .collect()
 }
 
