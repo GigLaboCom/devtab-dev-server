@@ -18,6 +18,7 @@ use crate::policy::write::{
 };
 use crate::snapshots::check_room;
 use crate::snapshots::store::{BEFORE_RENAME, Before, JournalTurn, Rename};
+use crate::snapshots::wrote::Wrote;
 use crate::state::{ProjectCtx, lock};
 use crate::sys::MetadataExt as _;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -128,6 +129,12 @@ pub fn admit(call: &Call, project: &ProjectCtx) -> Result<(), ErrorBody> {
     )
 }
 
+/// Tells the history what a write left, before its guard (`Watching::page_writes`) is dropped: with the companion's
+/// own watching, a point "Saved" of a written file and the index (`snapshots::wrote`).
+fn told(call: &Call, project: &ProjectCtx, what: Wrote<'_>) {
+    call.sup.history.wrote(&call.sup, &project.id, what);
+}
+
 /// The journal's detail of a write: how many files, and the rule that marks one as running code.
 fn detail(call: &Call, files: usize, protected: Option<&str>) {
     let mut d = json!({"files": files});
@@ -233,6 +240,11 @@ pub fn write_text_over(
         return Err(read_only_refused());
     }
     let current = text_hash(&doc.info.text);
+    let _writing = call
+        .sup
+        .history
+        .watch()
+        .page_writes(&project.id, &target.rel);
     doc.replace_and_save(text, || {
         let last = read_bytes(target.abs.as_path(), limit)?;
         let same_file = std::fs::symlink_metadata(target.abs.as_path()).is_ok_and(|m| {
@@ -248,6 +260,14 @@ pub fn write_text_over(
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     call.sup.sessions.forget(&project.id, &target.rel);
     Ok(())
 }
@@ -371,6 +391,7 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let new_ends = before
         .is_empty()
         .then(|| crate::line_ends::for_new_file(sup, project, target.abs.as_path(), &target.rel).0);
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     doc.replace_and_save(&text, || {
         // The last look before the server writes: the file is still what was compared and copied, still a plain
         // file. What changes after this look and before the server's rename is the remaining race (§10.3, п. 6).
@@ -388,6 +409,14 @@ pub fn save(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     let turn = sup.sessions.wrote(
         &project.id,
         &target.rel,
@@ -432,6 +461,7 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             now,
         )
         .map_err(|_| store_failed(call))?;
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     call.invoke_mapping(
         &Command::FsCreateFile {
             path: target.abs.clone(),
@@ -454,6 +484,14 @@ pub fn create(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             return Err(written_outside(call));
         }
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     let hash = text_hash(&text);
     sup.sessions.wrote(
         &project.id,
@@ -548,6 +586,7 @@ pub fn restore_over(
         .map_err(|_| store_failed(call))?;
     let before_point = super::history::Point::of_copy(&point).encode();
     let new_hash = text_hash(&text);
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     if new_hash != current {
         doc.replace_and_save(&text, || {
             let last = read_bytes(target.abs.as_path(), limit)?;
@@ -566,6 +605,17 @@ pub fn restore_over(
     if !written_inside(&project.root, &target.abs, Kind::File) {
         return Err(written_outside(call));
     }
+    // Written only when the text differs: a restore of what is there changes nothing on disk.
+    if new_hash != current {
+        told(
+            call,
+            project,
+            Wrote::File {
+                rel: &target.rel,
+                method: call.rule.name,
+            },
+        );
+    }
     sup.sessions.forget(&project.id, &target.rel);
     detail(call, 1, target.protected.as_deref());
     Ok((new_hash, before_point))
@@ -583,6 +633,7 @@ pub fn restore_new(
     admit(call, project)?;
     let text = restore_text(what, "utf-8")?;
     check_text_size(call, &text)?;
+    let _writing = sup.history.watch().page_writes(&project.id, &target.rel);
     call.invoke_mapping(
         &Command::FsCreateFile {
             path: target.abs.clone(),
@@ -605,6 +656,14 @@ pub fn restore_new(
             return Err(written_outside(call));
         }
     }
+    told(
+        call,
+        project,
+        Wrote::File {
+            rel: &target.rel,
+            method: call.rule.name,
+        },
+    );
     sup.sessions.forget(&project.id, &target.rel);
     detail(call, 1, target.protected.as_deref());
     Ok(text_hash(&text))

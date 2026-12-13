@@ -725,6 +725,144 @@ fn a_check_that_looks_at_a_path_the_page_is_writing_leaves_it_to_a_later_look() 
     );
 }
 
+/// A supervisor whose history is the companion's own watching and whose project the page may write.
+fn own_mine(label: &str) -> Harness {
+    own_with(label, |c| {
+        c.projects[0].class = devtab_companion_api::methods::ProjectClass::Mine;
+        c.limits.min_save_interval_ms = 0;
+    })
+}
+
+fn labels(points: &[Point]) -> Vec<(&str, &str)> {
+    points
+        .iter()
+        .map(|p| (p.label.as_str(), p.method.as_str()))
+        .collect()
+}
+
+fn page_save(h: &Harness, rel: &str, old: &str, new: &str) {
+    h.result(
+        "file.save",
+        serde_json::json!({"project": PROJECT, "path": rel, "baseHash": devtabd::api::text_hash(old), "text": new}),
+    );
+}
+
+#[test]
+fn a_save_from_the_page_keeps_before_save_and_one_saved_and_its_event_adds_nothing() {
+    let h = own_mine("own-page-save");
+    write(&h, "w/a.txt", "one\n");
+    page_save(&h, "w/a.txt", "one\n", "two\n");
+    let p = of(&h, "w/a.txt");
+    assert_eq!(
+        labels(&p),
+        [("Before save", "file.save"), ("Saved", "file.save")]
+    );
+    // The bytes on disk, and the index has them.
+    let disk = std::fs::read(h.root.join("w/a.txt")).unwrap();
+    assert_eq!(p[1].sha256.as_deref(), Some(sha(&disk).as_str()));
+    assert_eq!(p[1].group, None);
+    assert_eq!(
+        indexed(&h, "w/a.txt").unwrap().sha256.as_deref(),
+        Some(sha(&disk).as_str())
+    );
+    // The watcher's event of the same write comes: nothing more.
+    modified(&h, &["w/a.txt"]);
+    assert_eq!(of(&h, "w/a.txt").len(), 2);
+    let c = counts(&h);
+    assert_eq!((c.kept, c.unchanged), (0, 1));
+}
+
+#[test]
+fn a_change_outside_after_a_save_from_the_page_is_an_external_change() {
+    let h = own_mine("own-page-save-then-outside");
+    write(&h, "w/a.txt", "one\n");
+    page_save(&h, "w/a.txt", "one\n", "two\n");
+    write(&h, "w/a.txt", "three, from another program\n");
+    modified(&h, &["w/a.txt"]);
+    let p = of(&h, "w/a.txt");
+    assert_eq!(
+        labels(&p),
+        [
+            ("Before save", "file.save"),
+            ("Saved", "file.save"),
+            ("External change", "watch")
+        ]
+    );
+    assert_eq!(
+        p[2].sha256.as_deref(),
+        Some(sha(b"three, from another program\n").as_str())
+    );
+}
+
+#[test]
+fn a_restore_from_the_page_keeps_before_restore_and_saved() {
+    let h = own_mine("own-page-restore");
+    write(&h, "w/a.txt", "one\n");
+    page_save(&h, "w/a.txt", "one\n", "two\n");
+    let feed = h.result(
+        "history.file",
+        serde_json::json!({"project": PROJECT, "path": "w/a.txt"}),
+    );
+    let before = feed["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["label"] == "Before save")
+        .unwrap()["point"]
+        .clone();
+    h.result(
+        "history.restore",
+        serde_json::json!({"project": PROJECT, "path": "w/a.txt", "point": before, "currentHash": devtabd::api::text_hash("two\n")}),
+    );
+    let p = of(&h, "w/a.txt");
+    assert_eq!(
+        labels(&p)[2..],
+        [
+            ("Before restore", "history.restore"),
+            ("Saved", "history.restore")
+        ]
+    );
+    assert_eq!(p[3].sha256.as_deref(), Some(sha(b"one\n").as_str()));
+    modified(&h, &["w/a.txt"]);
+    assert_eq!(of(&h, "w/a.txt").len(), 4);
+}
+
+#[test]
+fn a_file_created_from_the_page_is_before_create_and_saved_even_when_empty() {
+    let h = own_mine("own-page-create");
+    h.result(
+        "file.create",
+        serde_json::json!({"project": PROJECT, "path": "w/empty.txt", "text": ""}),
+    );
+    h.result(
+        "file.create",
+        serde_json::json!({"project": PROJECT, "path": "w/new.txt", "text": "new\n"}),
+    );
+    for (rel, bytes) in [("w/empty.txt", &b""[..]), ("w/new.txt", &b"new\n"[..])] {
+        let p = of(&h, rel);
+        assert_eq!(
+            labels(&p),
+            [("Before create", "file.create"), ("Saved", "file.create")],
+            "{rel}"
+        );
+        assert_eq!(p[1].sha256.as_deref(), Some(sha(bytes).as_str()), "{rel}");
+    }
+    created(&h, &["w", "w/empty.txt", "w/new.txt"]);
+    assert_eq!(of(&h, "w/empty.txt").len(), 2);
+    assert_eq!(of(&h, "w/new.txt").len(), 2);
+}
+
+#[test]
+fn with_the_server_s_history_a_save_from_the_page_keeps_no_saved_of_the_companion() {
+    let h = Harness::mine_with("own-page-save-server", |c| {
+        c.limits.min_save_interval_ms = 0;
+    });
+    write(&h, "w/a.txt", "one\n");
+    page_save(&h, "w/a.txt", "one\n", "two\n");
+    // As before: the server's history keeps its own "Saved".
+    assert_eq!(labels(&of(&h, "w/a.txt")), [("Before save", "file.save")]);
+}
+
 #[cfg(unix)]
 #[test]
 fn known_notes_regular_files_and_links() {

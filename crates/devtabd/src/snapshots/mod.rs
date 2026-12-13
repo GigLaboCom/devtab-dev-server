@@ -31,7 +31,8 @@
 //! With `[history] watch = "own"` the companion watches each added project itself (`watch.rs`): every change of a file
 //! outside the page becomes a point, and the server's batches are not topped up; the whole folder is checked against
 //! what the companion last saw (`check.rs`) when the watching starts, after events were lost, after a burst and every
-//! hour.
+//! hour. What the page itself writes is told to the watching by the place that wrote it (`wrote.rs`: a point "Saved",
+//! the index), never guessed.
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
@@ -52,6 +53,7 @@ pub mod topup;
 pub mod tree;
 pub mod watch;
 pub mod worker;
+pub mod wrote;
 
 use crate::state::Supervisor;
 use crate::sys::MetadataExt as _;
@@ -173,6 +175,10 @@ pub trait HistorySource: Send + Sync {
     fn watch(&self) -> &watch::Watching;
     /// Checks the project's whole folder against what the companion last saw of it (a job of the history's thread).
     fn check(&self, sup: &Supervisor, project: &str, why: check::CheckWhy);
+    /// The page (or the companion for it) finished a write into the project: with the companion's own watching, a
+    /// written file gets its point "Saved" and the index takes what the write left, so that the watching never records
+    /// the write again. Called before the write's `Watching::page_writes` guard is dropped.
+    fn wrote(&self, sup: &Supervisor, project: &str, what: wrote::Wrote<'_>);
 }
 
 /// Why the companion's own watching cannot watch a project's folder at `root`: it is not there (or no longer at this
@@ -406,6 +412,15 @@ impl HistorySource for CompanionSnapshots {
             .start_facts(project)
             .map_or_else(|| self.known(project).seen_ms, |f| f.seen_ms);
         check::run(sup, self, &at, why, seen);
+    }
+
+    fn wrote(&self, sup: &Supervisor, project: &str, what: wrote::Wrote<'_>) {
+        if !own_watching(sup) {
+            return;
+        }
+        if let Some(at) = At::of(sup, project) {
+            wrote::wrote(sup, self, &at, what);
+        }
     }
 
     fn renamed(
