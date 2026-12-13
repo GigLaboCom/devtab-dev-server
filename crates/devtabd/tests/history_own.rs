@@ -692,6 +692,35 @@ fn known_notes_regular_files_and_links() {
     assert!(of(&h, "w/l.txt").is_empty());
 }
 
+#[test]
+fn the_project_s_own_watcher_hands_its_batches_to_the_pipeline() {
+    let h = own("own-real-watcher");
+    h.sup.history.sync_watching(&h.sup);
+    assert!(h.sup.history.watch().running(PROJECT).is_some());
+    // The first look at the folder: the index is filled, nothing kept.
+    h.sup.run_history_jobs();
+    assert!(points(&h).is_empty());
+    // Written until its event came (the system's watch may begin a little after the start); each write is new
+    // content, and the clock moves past the pause between two points of a file.
+    let mut n = 0;
+    common::wait_until("a point from the watcher", || {
+        n += 1;
+        write(&h, "w/outside.txt", &format!("written outside, {n}\n"));
+        h.later(FILE_GAP_MS);
+        h.sup.run_history_jobs();
+        !of(&h, "w/outside.txt").is_empty()
+    });
+    let p = of(&h, "w/outside.txt");
+    assert_eq!(
+        (p[0].label.as_str(), p[0].method.as_str()),
+        ("External change", "watch")
+    );
+    // The setting back to the server's history: the watcher stops.
+    devtabd::state::lock(&h.sup.config).history.watch = HistoryWatch::Server;
+    h.sup.history.sync_watching(&h.sup);
+    assert!(h.sup.history.watch().running(PROJECT).is_none());
+}
+
 /// Every event of the debug log on this thread while `f` runs, as text. One subscriber for the whole process, set once:
 /// a subscriber of one thread only (`with_default`) can miss events while other tests run, as the interest of each
 /// place that logs is kept for every thread.
