@@ -1326,7 +1326,7 @@ impl<'a> Pass<'a> {
         } else {
             // Not written: the index keeps what it had, and the next check reads the files again.
             self.counts.failed += n;
-            self.sup.history_report.not_kept(&self.at.id, now, n);
+            self.sup.history_report.failed(&self.at.id, now, n);
         }
     }
 

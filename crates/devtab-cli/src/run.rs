@@ -1520,22 +1520,6 @@ fn span(ms: u64) -> String {
     }
 }
 
-/// The verdict in words, with its numbers.
-fn report_verdict(
-    verdict: devtab_companion_api::admin::HistoryVerdict,
-    sessions: u64,
-    holes: u64,
-) -> String {
-    use devtab_companion_api::admin::HistoryVerdict;
-    match verdict {
-        HistoryVerdict::Met => format!("met ({holes} of {sessions})"),
-        HistoryVerdict::NotMet => format!("not met ({holes} of {sessions})"),
-        HistoryVerdict::TooLittleData => {
-            format!("too little data ({sessions} of 20 sessions)")
-        }
-    }
-}
-
 /// Lines of columns: the first left-aligned, the others right-aligned, two spaces apart.
 fn columns(rows: &[Vec<String>]) -> Vec<String> {
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -1590,44 +1574,51 @@ fn history_report_lines(
     ));
     out.push(String::new());
     out.push(format!(
-        "Working sessions: {}, with a hole: {} (while the companion was running: {})",
-        shown.sessions, shown.hole_sessions, shown.running_hole_sessions
+        "Sessions with a hole: {} of {} (while the companion was running: {})",
+        shown.hole_sessions, shown.sessions, shown.running_hole_sessions
     ));
     out.push(
         "  A working session is a project's day (UTC) with a change to its files or a version kept.".to_owned(),
     );
     out.push(
-        "  A hole: a gap with changed files, a batch of more than 500 changed files, or a batch not looked at."
+        "  A hole: a gap with changed files, file events the system lost, or a change kept without its version for \
+         lack of room."
             .to_owned(),
     );
-    out.push(format!(
-        "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): {}",
-        report_verdict(shown.verdict, shown.sessions, shown.hole_sessions)
-    ));
     out.push(String::new());
     out.extend(report_gap_lines(&shown.gaps));
-    let b = &shown.batches;
+    let c = &shown.changes;
     out.push(format!(
-        "Batches of file events: {}. Above 400 files: {}; above 500: {} — {} files without a server version, {} \
-         without any.",
-        thousands(b.count),
-        thousands(b.over400),
-        thousands(b.over500),
-        thousands(b.server_left_out),
-        thousands(b.without_point)
+        "Changes recorded: {}; without a version for lack of room: {}; failed to write: {}.",
+        thousands(c.recorded),
+        thousands(c.no_room),
+        thousands(c.failed)
     ));
-    out.push(if b.dropped_paths > 0 {
-        format!(
-            "Batches not looked at (the history's queue was full): {}, {} files in them.",
-            thousands(b.dropped),
-            thousands(b.dropped_paths)
-        )
-    } else {
-        format!(
-            "Batches not looked at (the history's queue was full): {}.",
-            thousands(b.dropped)
-        )
-    });
+    // The batches of the server's file events matter only while its history records (`devtab history watch server`).
+    if shown.watch == devtab_companion_api::admin::HistoryWatch::Server {
+        let b = &shown.batches;
+        out.push(format!(
+            "Batches of file events: {}. Above 400 files: {}; above 500: {} — {} files without a server version, {} \
+             without any.",
+            thousands(b.count),
+            thousands(b.over400),
+            thousands(b.over500),
+            thousands(b.server_left_out),
+            thousands(b.without_point)
+        ));
+        out.push(if b.dropped_paths > 0 {
+            format!(
+                "Batches not looked at (the history's queue was full): {}, {} files in them.",
+                thousands(b.dropped),
+                thousands(b.dropped_paths)
+            )
+        } else {
+            format!(
+                "Batches not looked at (the history's queue was full): {}.",
+                thousands(b.dropped)
+            )
+        });
+    }
     if !one {
         out.push(format!(
             "Starts of the companion: {}.",
@@ -1635,8 +1626,7 @@ fn history_report_lines(
         ));
     }
     out.push(
-        "Not measurable: versions overwritten while nothing watched; writes closer than 100 ms; events the system \
-         lost."
+        "Not measurable: versions overwritten while nothing watched; writes to one file closer than 2 seconds."
             .to_owned(),
     );
     if !one {
@@ -1650,7 +1640,7 @@ fn history_report_lines(
 /// The report's table of gaps by their cause.
 fn report_gap_lines(g: &devtab_companion_api::admin::HistoryReportGaps) -> Vec<String> {
     let mut rows = vec![vec![
-        "Gaps (the companion did not watch a project)".to_owned(),
+        "Gaps (the history may miss changes)".to_owned(),
         "count".to_owned(),
         "with changes".to_owned(),
         "total".to_owned(),
@@ -1668,6 +1658,10 @@ fn report_gap_lines(g: &devtab_companion_api::admin::HistoryReportGaps) -> Vec<S
         ("the project could not be opened", &g.not_open),
         ("before counting began", &g.unknown),
         ("added again after removal (not a hole)", &g.readded),
+        (
+            "file events were lost (the companion checked the whole project)",
+            &g.lost_events,
+        ),
     ] {
         let time = |ms: u64| {
             if c.count == 0 {
@@ -1696,7 +1690,7 @@ fn report_project_lines(
     if projects.is_empty() {
         return vec!["  0 projects".to_owned()];
     }
-    let rows: Vec<[String; 5]> = projects
+    let rows: Vec<[String; 4]> = projects
         .iter()
         .map(|p| {
             let sessions = if p.sessions == 0 {
@@ -1712,7 +1706,6 @@ fn report_project_lines(
                 format!("  {}", p.id),
                 p.display_path.clone().unwrap_or_default(),
                 sessions,
-                report_verdict(p.verdict, p.sessions, p.hole_sessions),
                 if p.removed {
                     "removed".to_owned()
                 } else {
@@ -1721,7 +1714,7 @@ fn report_project_lines(
             ]
         })
         .collect();
-    let widths: Vec<usize> = (0..5)
+    let widths: Vec<usize> = (0..4)
         .map(|i| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0))
         .collect();
     rows.iter()
@@ -4687,8 +4680,8 @@ fn completions(a: &CompletionsArgs) -> Done {
 mod tests {
     use super::*;
     use devtab_companion_api::admin::{
-        HistoryGapCounts, HistoryReportBatches, HistoryReportGaps, HistoryReportProject,
-        HistoryReportRule, HistoryReportShown, HistoryVerdict,
+        HistoryGapCounts, HistoryReportBatches, HistoryReportChanges, HistoryReportGaps,
+        HistoryReportProject, HistoryReportRule, HistoryReportShown, HistoryWatch,
     };
 
     fn project(
@@ -4705,12 +4698,8 @@ mod tests {
             sessions,
             hole_sessions: holes,
             running_hole_sessions: 0,
-            verdict: if sessions < 20 {
-                HistoryVerdict::TooLittleData
-            } else {
-                HistoryVerdict::NotMet
-            },
             gaps: HistoryReportGaps::default(),
+            changes: HistoryReportChanges::default(),
             batches: HistoryReportBatches::default(),
         }
     }
@@ -4732,21 +4721,23 @@ mod tests {
             since: "2026-12-20".into(),
             until: "2027-01-25".into(),
             began_ms: 1_797_724_800_000,
-            rule: HistoryReportRule {
-                min_sessions: 20,
-                one_in: 20,
-                window_days: 90,
-            },
-            verdict: HistoryVerdict::NotMet,
+            rule: HistoryReportRule { window_days: 90 },
+            watch: HistoryWatch::Own,
             sessions: 37,
-            hole_sessions: 1,
-            running_hole_sessions: 0,
+            hole_sessions: 3,
+            running_hole_sessions: 2,
             starts: 14,
             gaps: HistoryReportGaps {
                 stopped: gap(9, 0, 266_400_000, 50_520_000, 0),
                 not_stopped: gap(4, 1, 108_000_000, 47_100_000, 3),
                 unknown: gap(1, 0, 7_800_000, 7_800_000, 0),
+                lost_events: gap(2, 1, 600_000, 540_000, 4),
                 ..HistoryReportGaps::default()
+            },
+            changes: HistoryReportChanges {
+                recorded: 1204,
+                no_room: 1,
+                failed: 0,
             },
             batches: HistoryReportBatches {
                 count: 4210,
@@ -4767,12 +4758,28 @@ mod tests {
         let text = lines.join("\n");
         for want in [
             "History report, 2026-12-20 – 2027-01-25 (UTC). Counting began 2026-12-20; the last 90 days are kept.",
-            "Working sessions: 37, with a hole: 1 (while the companion was running: 0)",
-            "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): not met (1 of 37)",
+            "Sessions with a hole: 3 of 37 (while the companion was running: 2)",
+            "  A hole: a gap with changed files, file events the system lost, or a change kept without its version \
+             for lack of room.",
+            "Changes recorded: 1,204; without a version for lack of room: 1; failed to write: 0.",
+            "Starts of the companion: 14.",
+            "Not measurable: versions overwritten while nothing watched; writes to one file closer than 2 seconds.",
+        ] {
+            assert!(text.contains(want), "{want}\n{text}");
+        }
+        // No condition, no verdict; the batches of the server's file events only with its history.
+        for gone in ["Condition", "met (", "too little data", "Batches"] {
+            assert!(!text.contains(gone), "{gone}\n{text}");
+        }
+        let server = HistoryReportShown {
+            watch: HistoryWatch::Server,
+            ..shown.clone()
+        };
+        let text = history_report_lines(&server, false).join("\n");
+        for want in [
             "Batches of file events: 4,210. Above 400 files: 3; above 500: 1 — 120 files without a server version, \
              5 without any.",
             "Batches not looked at (the history's queue was full): 0.",
-            "Starts of the companion: 14.",
         ] {
             assert!(text.contains(want), "{want}\n{text}");
         }
@@ -4803,23 +4810,24 @@ mod tests {
             ["the server failed", "0", "0", "—", "—", "0", "0"]
         );
         assert_eq!(
-            row("  p_k2m4n6p7q2"),
+            row("  file events were lost"),
             [
-                "p_k2m4n6p7q2",
-                "~/code/lib",
-                "7 sessions, 0 with a hole",
-                "too little data (7 of 20 sessions)"
+                "file events were lost (the companion checked the whole project)",
+                "2",
+                "1",
+                "10 m",
+                "9 m",
+                "4",
+                "0"
             ]
         );
         assert_eq!(
+            row("  p_k2m4n6p7q2"),
+            ["p_k2m4n6p7q2", "~/code/lib", "7 sessions, 0 with a hole"]
+        );
+        assert_eq!(
             row("  p_z5y4x7w6v5"),
-            [
-                "p_z5y4x7w6v5",
-                "~/old/tool",
-                "0 sessions",
-                "too little data (0 of 20 sessions)",
-                "removed"
-            ]
+            ["p_z5y4x7w6v5", "~/old/tool", "0 sessions", "removed"]
         );
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(span(45_000), "45 s");

@@ -1386,7 +1386,10 @@ pub struct HistoryReportShown {
     /// When counting began (ms since the epoch): the first start that counted, or the last reset.
     pub began_ms: u64,
     pub rule: HistoryReportRule,
-    pub verdict: HistoryVerdict,
+    /// Who records the changes made outside the page now (`[history] watch`): with the server's history the batches
+    /// of its file events are printed too.
+    #[serde(default)]
+    pub watch: HistoryWatch,
     /// Working sessions: a project's day (UTC) with a batch of file events or a point recorded.
     pub sessions: u64,
     /// Of them, those with a hole, and those with a hole while the companion was running.
@@ -1395,30 +1398,30 @@ pub struct HistoryReportShown {
     /// Starts of the companion in the days counted.
     pub starts: u64,
     pub gaps: HistoryReportGaps,
+    pub changes: HistoryReportChanges,
     pub batches: HistoryReportBatches,
     /// Added projects first, then removed ones whose id is remembered; one project when one was asked for.
     pub projects: Vec<HistoryReportProject>,
 }
 
-/// The condition the verdict follows.
+/// What the counts keep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryReportRule {
-    /// Fewer working sessions decide nothing.
-    pub min_sessions: u64,
-    /// Holes in more than one of this many sessions: met.
-    pub one_in: u64,
     /// Days (UTC) kept.
     pub window_days: u64,
 }
 
-/// Whether the condition for the companion's own watcher is met.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum HistoryVerdict {
-    Met,
-    NotMet,
-    TooLittleData,
+/// The changes the companion recorded, and those kept without their version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReportChanges {
+    /// Points recorded in the projects' history.
+    pub recorded: u64,
+    /// Changes the companion's own watching and its checks kept without their version for lack of room (a hole).
+    pub no_room: u64,
+    /// Points that could not be written (a hole).
+    pub failed: u64,
 }
 
 /// The gaps by their cause: every cause, zeros too.
@@ -1437,6 +1440,10 @@ pub struct HistoryReportGaps {
     pub unknown: HistoryGapCounts,
     /// The project was added again after its removal: not a hole.
     pub readded: HistoryGapCounts,
+    /// The companion was running and the system did not report some changes (it said so, or a check found them): the
+    /// companion checked the whole project. A hole.
+    #[serde(default)]
+    pub lost_events: HistoryGapCounts,
 }
 
 /// The gaps of one cause.
@@ -1457,7 +1464,7 @@ pub struct HistoryGapCounts {
     pub unchecked: u64,
 }
 
-/// The batches of file events.
+/// The batches of the server's file events (with the server's history, the large ones were holes).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryReportBatches {
@@ -1488,8 +1495,8 @@ pub struct HistoryReportProject {
     pub sessions: u64,
     pub hole_sessions: u64,
     pub running_hole_sessions: u64,
-    pub verdict: HistoryVerdict,
     pub gaps: HistoryReportGaps,
+    pub changes: HistoryReportChanges,
     pub batches: HistoryReportBatches,
 }
 

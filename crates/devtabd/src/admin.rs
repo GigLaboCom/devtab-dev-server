@@ -2341,7 +2341,6 @@ fn history_watching_checks(f: &WatchingFacts) -> Vec<Check> {
 
 /// The history report in one line (always `ok`: it informs, it is not a problem).
 fn history_report_check(sup: &Supervisor, checks: &mut Vec<Check>) {
-    use crate::snapshots::report::Verdict;
     let now = sup.clock.now_ms();
     let all = sup.history_report.tally(None, now);
     let (_, since, _, _) = sup.history_report.bounds(now);
@@ -2349,15 +2348,8 @@ fn history_report_check(sup: &Supervisor, checks: &mut Vec<Check>) {
         "ok",
         "history report",
         format!(
-            "{} working sessions since {since}, {} with a hole; the condition for the companion's own watcher is {} \
-             (`devtab history report`)",
-            all.sessions,
-            all.hole_sessions,
-            match all.verdict() {
-                Verdict::Met => "met",
-                Verdict::NotMet => "not met",
-                Verdict::TooLittleData => "not decided: too little data",
-            }
+            "{} working sessions since {since}, {} with a hole (`devtab history report`)",
+            all.sessions, all.hole_sessions
         ),
     ));
 }

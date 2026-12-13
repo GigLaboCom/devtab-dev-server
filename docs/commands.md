@@ -902,7 +902,7 @@ history keep`), 2 GiB for all copies together.
   devtab history labels    list a project's labels
   devtab history relabel   rename a label
   devtab history unlabel   delete a label
-  devtab history report    count how complete the history is: working sessions, gaps, large batches
+  devtab history report    count how complete the history is: working sessions, gaps, lost events
 
 What changes on this machine: `purge` deletes the project's history folders and the server's index
 of it; `exclude`, `include`, `keep` and `watch` write config.toml; a shorter term in `keep` removes
@@ -927,8 +927,8 @@ Commands:
   labels   List the labels in a project's local history, newest first
   relabel  Rename a label in a project's local history
   unlabel  Delete a label from a project's local history
-  report   Count how complete the local history is: working sessions, gaps, large batches; whether
-           the condition for the companion's own watcher is met
+  report   Count how complete the local history is: working sessions, gaps, lost events, changes
+           kept without their version
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1374,20 +1374,21 @@ Exit codes: 0 done; 1 no such project or label; 4 the companion is not running.
 
 ```text
 Prints how often the local history had a hole, as the companion counted it on this machine: working
-sessions, the gaps by their cause, batches of file events above 400 and above 500 files, batches not
-looked at, the starts of the companion, and whether the condition for a file watcher of the
-companion's own is met: holes in more than 1 of 20 working sessions (with fewer than 20 sessions
-there is too little data). Each project too; --project for one, also a removed one whose id the
-companion remembers.
+sessions and those with a hole, the gaps by their cause, the file events the system lost, the
+changes recorded and those kept without their version, the starts of the companion; with `devtab
+history watch server` also the batches of the server's file events above 400 and above 500 files and
+those not looked at. Each project too; --project for one, also a removed one whose id the companion
+remembers.
 
 A working session is a project's day (UTC) on which its files changed or a version was kept. A hole
-is a gap with changed files (the companion did not watch the project and files changed meanwhile), a
-batch of more than 500 changed files (the server keeps the first 500), or a batch not looked at (the
-history's queue was full). A gap without changed files, and one of a project added again after its
-removal, are counted but are not holes. A gap's cause is how the companion's last run ended — devtab
-stop or the menu bar's Quit, the server failed, or it ended without devtab stop (the system's
-shutdown or log out, a crash, a kill) — or that the project could not be opened. The working session
-is not the working day of the history's term (`devtab history keep`).
+is a gap with changed files (the companion did not watch the project and files changed meanwhile),
+file events the system lost while the companion was running (it checked the whole project then), or
+a change kept without its version for lack of room or a failed write. A gap without changed files,
+and one of a project added again after its removal, are counted but are not holes. A gap's cause is
+how the companion's last run ended — devtab stop or the menu bar's Quit, the server failed, or it
+ended without devtab stop (the system's shutdown or log out, a crash, a kill) — or that the project
+could not be opened. The working session is not the working day of the history's term (`devtab
+history keep`).
 
 Only the last 90 days (UTC) are kept. Nothing leaves this machine: the counts are project ids, days
 and numbers, never a path or a file's content; --json prints them without the folders, to attach to
@@ -1425,8 +1426,8 @@ Examples:
   Start counting again:
   $ devtab history report --reset
 
-Exit codes: 0 printed (or reset), whether the condition is met or not; 1 no such project; 2 --reset
-with --project or --json; 4 the companion is not running.
+Exit codes: 0 printed (or reset), with holes or without; 1 no such project; 2 --reset with --project
+or --json; 4 the companion is not running.
 ```
 
 ## devtab open

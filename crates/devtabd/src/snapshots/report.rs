@@ -1,15 +1,17 @@
-//! The history's report (`history-report.json` in the state folder, `devtab history report`): how often the local
-//! history had a hole, counted on this machine, so that the condition for a file watcher of the companion's own —
-//! holes in more than one of 20 working sessions — is judged from numbers. Nothing leaves the machine; the file holds
-//! project ids, days and numbers, never a path.
+//! The history's report (`history-report.json` in the state folder, `devtab history report`): how complete the local
+//! history is, counted on this machine — how many working sessions had a hole, file events the system lost, changes
+//! kept without their version. Nothing leaves the machine; the file holds project ids, days and numbers, never a path.
 //!
 //! A **working session** is a project's day (UTC) on which a batch of the server's file events named at least one of
-//! its paths, or the companion recorded a point in its history (`Store::record_in`). A **hole** is a reconciliation
-//! that found changes (a gap with paths, unless the project was added again), a batch of more than 500 created and
-//! modified paths (the server keeps the first 500), or a batch dropped because the history's queue was full; each
-//! belongs to the day it was noticed. A gap without changes, a project added again and a batch of 401 to 500 paths
-//! are counted, not holes. This is not the "working day" of retention (a day on which something was kept): one says
-//! how long to keep, the other whether something could be lost, and neither changes the other.
+//! its paths, or the companion recorded a point in its history (`Store::record_many`). A **hole** is a gap that found
+//! changes (unless the project was added again), file events the system lost while the companion was running (a check
+//! of the whole project with the cause `lost-events`: the system said so, or a check found changes no event reported),
+//! or a change kept without its version for lack of room or because its point could not be written; each belongs to
+//! the day it was noticed. A gap without changes and a project added again are counted, not holes. The batches of the
+//! server's file events (above 400 and 500 paths, dropped by a full queue) are still counted: with `[history] watch =
+//! "server"` they are printed, but they are holes no more — the companion's own watching records every path. This is
+//! not the "working day" of retention (a day on which something was kept): one says how long to keep, the other
+//! whether something could be lost, and neither changes the other.
 //!
 //! Counts are added in memory, on the thread where things happen, and written every minute (`maintain`), when the
 //! companion starts, stops and when its server fails. Only the last 90 days (UTC) are kept, and the projects whose id
@@ -18,8 +20,8 @@
 use crate::changes::ChangeError;
 use crate::dirs::write_private;
 use devtab_companion_api::admin::{
-    HistoryGapCounts, HistoryReportBatches, HistoryReportGaps, HistoryReportProject,
-    HistoryReportRule, HistoryReportShown, HistoryVerdict,
+    HistoryGapCounts, HistoryReportBatches, HistoryReportChanges, HistoryReportGaps,
+    HistoryReportProject, HistoryReportRule, HistoryReportShown,
 };
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -32,10 +34,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub const VERSION: u32 = 1;
 /// Days (UTC) kept, today included.
 pub const WINDOW_DAYS: u64 = 90;
-/// Fewer working sessions than this decide nothing.
-pub const MIN_SESSIONS: u64 = 20;
-/// The condition: holes in more than one of this many working sessions.
-pub const ONE_IN: u64 = 20;
 /// The server's history takes the first this many created and modified paths of a batch.
 pub const SERVER_BATCH: usize = 500;
 /// A batch above this many created and modified paths is topped up (`topup::AFTER_PATHS`).
@@ -134,9 +132,12 @@ pub struct DayCounts {
     /// found changes no event reported (gaps with the cause `lost-events`).
     #[serde(default, skip_serializing_if = "GapCounts::is_empty")]
     pub lost_events: GapCounts,
-    /// Changes the companion's own watching or its checks kept without their version: no room, or the write failed.
+    /// Changes the companion's own watching or its checks kept without their version for lack of room.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub not_kept: u64,
+    /// Points of the companion's own watching or its checks that could not be written.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failed: u64,
 }
 
 impl DayCounts {
@@ -154,6 +155,7 @@ impl DayCounts {
         }
         self.lost_events.add(&other.lost_events);
         self.not_kept += other.not_kept;
+        self.failed += other.failed;
     }
 
     /// A gap that found changes, of a cause that is a hole.
@@ -163,16 +165,20 @@ impl DayCounts {
             .any(|(cause, g)| cause != GapCause::Readded.key() && g.with_changes > 0)
     }
 
-    /// Whether the day had a hole: a gap that found changes, a batch above 500, a dropped batch.
-    pub fn hole(&self) -> bool {
-        self.over500 > 0 || self.dropped > 0 || self.gap_hole()
+    /// Lost events, or changes kept without their version: holes while the companion was running.
+    fn running_loss(&self) -> bool {
+        self.lost_events.count > 0 || self.not_kept > 0 || self.failed > 0
     }
 
-    /// Whether the day had a hole while the companion was running: a project opened late found changes, a batch
-    /// above 500, a dropped batch.
+    /// Whether the day had a hole: a gap that found changes, lost events, a change kept without its version.
+    pub fn hole(&self) -> bool {
+        self.gap_hole() || self.running_loss()
+    }
+
+    /// Whether the day had a hole while the companion was running: lost events, a change kept without its version, a
+    /// project opened late that found changes.
     pub fn running_hole(&self) -> bool {
-        self.over500 > 0
-            || self.dropped > 0
+        self.running_loss()
             || self
                 .gaps
                 .get(GapCause::NotOpen.key())
@@ -303,26 +309,6 @@ pub fn without_point(len: usize, fates: &[PathFate]) -> u64 {
     not_looked + lost
 }
 
-/// Whether the condition is met.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    Met,
-    NotMet,
-    TooLittleData,
-}
-
-/// Fewer than [`MIN_SESSIONS`] working sessions: too little data; else met when holes are in more than one of
-/// [`ONE_IN`] (exactly one in 20 is not more).
-pub fn verdict(sessions: u64, holes: u64) -> Verdict {
-    if sessions < MIN_SESSIONS {
-        Verdict::TooLittleData
-    } else if holes.saturating_mul(ONE_IN) > sessions {
-        Verdict::Met
-    } else {
-        Verdict::NotMet
-    }
-}
-
 /// The day (`YYYY-MM-DD`, UTC) of a time.
 pub fn day_key(ms: u64) -> String {
     devtab_log::record::at_ms(ms, devtab_log::config::Time::Utc)
@@ -358,10 +344,6 @@ impl Tally {
             }
             self.counts.add(d);
         }
-    }
-
-    pub fn verdict(&self) -> Verdict {
-        verdict(self.sessions, self.hole_sessions)
     }
 }
 
@@ -529,10 +511,17 @@ impl Report {
             });
     }
 
-    /// Changes the companion's own watching kept without their version (no room, or the write failed).
+    /// Changes the companion's own watching kept without their version for lack of room.
     pub fn not_kept(&self, project: &str, now_ms: u64, changes: u64) {
         if changes > 0 && counted(project) {
             Self::day(&mut self.lock(), project, now_ms).not_kept += changes;
+        }
+    }
+
+    /// Points of the companion's own watching that could not be written.
+    pub fn failed(&self, project: &str, now_ms: u64, points: u64) {
+        if points > 0 && counted(project) {
+            Self::day(&mut self.lock(), project, now_ms).failed += points;
         }
     }
 
@@ -712,15 +701,6 @@ impl Report {
     }
 }
 
-/// The verdict as the answers say it.
-fn shown_verdict(v: Verdict) -> HistoryVerdict {
-    match v {
-        Verdict::Met => HistoryVerdict::Met,
-        Verdict::NotMet => HistoryVerdict::NotMet,
-        Verdict::TooLittleData => HistoryVerdict::TooLittleData,
-    }
-}
-
 /// Every cause's gaps, zeros too.
 fn shown_gaps(d: &DayCounts) -> HistoryReportGaps {
     let of = |cause: GapCause| {
@@ -742,6 +722,23 @@ fn shown_gaps(d: &DayCounts) -> HistoryReportGaps {
         not_open: of(GapCause::NotOpen),
         unknown: of(GapCause::Unknown),
         readded: of(GapCause::Readded),
+        lost_events: HistoryGapCounts {
+            count: d.lost_events.count,
+            with_changes: d.lost_events.with_changes,
+            ms: d.lost_events.ms,
+            longest_ms: d.lost_events.longest_ms,
+            paths: d.lost_events.paths,
+            not_kept: d.lost_events.not_kept,
+            unchecked: d.lost_events.unchecked,
+        },
+    }
+}
+
+fn shown_changes(d: &DayCounts) -> HistoryReportChanges {
+    HistoryReportChanges {
+        recorded: d.points,
+        no_room: d.not_kept,
+        failed: d.failed,
     }
 }
 
@@ -808,8 +805,8 @@ impl crate::state::Supervisor {
                     sessions: t.sessions,
                     hole_sessions: t.hole_sessions,
                     running_hole_sessions: t.running_hole_sessions,
-                    verdict: shown_verdict(t.verdict()),
                     gaps: shown_gaps(&t.counts),
+                    changes: shown_changes(&t.counts),
                     batches: shown_batches(&t.counts),
                 }
             })
@@ -825,16 +822,15 @@ impl crate::state::Supervisor {
                 until,
                 began_ms,
                 rule: HistoryReportRule {
-                    min_sessions: MIN_SESSIONS,
-                    one_in: ONE_IN,
                     window_days: WINDOW_DAYS,
                 },
-                verdict: shown_verdict(total.verdict()),
+                watch: crate::state::lock(&self.config).history.watch,
                 sessions: total.sessions,
                 hole_sessions: total.hole_sessions,
                 running_hole_sessions: total.running_hole_sessions,
                 starts,
                 gaps: shown_gaps(&total.counts),
+                changes: shown_changes(&total.counts),
                 batches: shown_batches(&total.counts),
                 projects: lines,
             },
@@ -912,14 +908,47 @@ mod tests {
     }
 
     #[test]
-    fn a_hole_is_a_gap_with_changes_a_batch_above_500_or_a_dropped_one() {
+    #[allow(clippy::too_many_lines)] // one table of cases
+    fn a_hole_is_a_gap_with_changes_lost_events_or_a_change_kept_without_its_version() {
         let seen = |paths| GapSeen {
             ms: 1000,
             paths,
             ..GapSeen::default()
         };
         // Each day has a point or a batch: a session.
-        let cases: [Case; 7] = [
+        let cases: [Case; 11] = [
+            (
+                "events lost, the check found changes",
+                Box::new(move |r, t| {
+                    r.point(A, t);
+                    r.lost_events(A, t, seen(2));
+                }),
+                true,
+            ),
+            (
+                "events lost, the check found nothing",
+                Box::new(move |r, t| {
+                    r.batch(A, t, 1, 0);
+                    r.lost_events(A, t, seen(0));
+                }),
+                true,
+            ),
+            (
+                "a change kept without its version for lack of room",
+                Box::new(|r, t| {
+                    r.point(A, t);
+                    r.not_kept(A, t, 1);
+                }),
+                true,
+            ),
+            (
+                "a point that could not be written",
+                Box::new(|r, t| {
+                    r.batch(A, t, 1, 0);
+                    r.failed(A, t, 3);
+                }),
+                true,
+            ),
             (
                 "a gap with changes",
                 Box::new(move |r, t| {
@@ -928,10 +957,11 @@ mod tests {
                 }),
                 true,
             ),
+            // The companion's own watching records every path: the server's batches are counted, not holes.
             (
                 "a batch above 500",
                 Box::new(|r, t| r.batch(A, t, 501, 0)),
-                true,
+                false,
             ),
             (
                 "a dropped batch",
@@ -939,7 +969,7 @@ mod tests {
                     r.batch(A, t, 3, 0);
                     r.dropped(A, t, 3);
                 }),
-                true,
+                false,
             ),
             (
                 "a gap without changes",
@@ -974,14 +1004,19 @@ mod tests {
         let d = &r.file().projects[A]["2026-12-20"];
         assert_eq!((d.batches, d.over400, d.over500), (2, 2, 1));
         assert_eq!(d.server_left_out, 120);
-        // Only a late opening, a batch above 500 and a dropped batch are holes while the companion ran.
+        // Lost events, a change without its version and a late opening are holes while the companion ran; a stop is
+        // not.
         let r = Report::in_memory(DAY0);
         r.point(A, DAY0);
         r.gap(A, DAY0, GapCause::NotOpen, seen(2));
         r.point(A, DAY0 + DAY_MS);
         r.gap(A, DAY0 + DAY_MS, GapCause::NotStopped, seen(2));
-        let t = r.tally(None, DAY0 + DAY_MS);
-        assert_eq!((t.hole_sessions, t.running_hole_sessions), (2, 1));
+        r.point(A, DAY0 + 2 * DAY_MS);
+        r.lost_events(A, DAY0 + 2 * DAY_MS, seen(0));
+        r.point(A, DAY0 + 3 * DAY_MS);
+        r.not_kept(A, DAY0 + 3 * DAY_MS, 1);
+        let t = r.tally(None, DAY0 + 3 * DAY_MS);
+        assert_eq!((t.hole_sessions, t.running_hole_sessions), (4, 3));
     }
 
     #[test]
@@ -1028,19 +1063,40 @@ mod tests {
     }
 
     #[test]
-    fn the_verdict_needs_20_sessions_and_holes_in_more_than_1_of_20() {
-        for (sessions, holes, want) in [
-            (0, 0, Verdict::TooLittleData),
-            (19, 19, Verdict::TooLittleData),
-            (20, 1, Verdict::NotMet),
-            (20, 2, Verdict::Met),
-            (40, 2, Verdict::NotMet),
-            (41, 3, Verdict::Met),
-            (100, 5, Verdict::NotMet),
-            (100, 6, Verdict::Met),
-        ] {
-            assert_eq!(verdict(sessions, holes), want, "{sessions}/{holes}");
+    fn sessions_with_a_hole_are_counted_whatever_their_share() {
+        // Nothing is judged from the share any more (no condition, no verdict): 1 session of 1 with a hole, and 1 of
+        // 100, are counted as they are, and the counts of each kind add up across the days.
+        let r = Report::in_memory(DAY0);
+        for day in 0..100 {
+            r.point(A, DAY0 + day * DAY_MS);
         }
+        r.not_kept(A, DAY0, 2);
+        r.failed(A, DAY0 + DAY_MS, 1);
+        r.lost_events(
+            A,
+            DAY0 + 2 * DAY_MS,
+            GapSeen {
+                ms: 500,
+                paths: 3,
+                ..GapSeen::default()
+            },
+        );
+        let t = r.tally(Some(A), DAY0 + 99 * DAY_MS);
+        assert_eq!((t.sessions, t.hole_sessions), (90, 0));
+        let t = r.tally(Some(A), DAY0 + 89 * DAY_MS);
+        // Days counted from the window's first day on (a clock set back keeps the later ones).
+        assert_eq!(
+            (t.sessions, t.hole_sessions, t.running_hole_sessions),
+            (100, 3, 3)
+        );
+        assert_eq!(
+            (
+                t.counts.not_kept,
+                t.counts.failed,
+                t.counts.lost_events.paths
+            ),
+            (2, 1, 3)
+        );
     }
 
     #[test]

@@ -1161,7 +1161,7 @@ fn history_labels_from_the_command_line() {
 }
 
 #[test]
-fn history_report_prints_the_verdict_and_its_json() {
+fn history_report_prints_its_counts_and_its_json() {
     let h = Home::new("history-report");
     let code = |args: &[&str], cwd: &Path| {
         let out = h.devtab(args, cwd);
@@ -1173,15 +1173,16 @@ fn history_report_prints_the_verdict_and_its_json() {
     let project = h.home().join("app");
     std::fs::create_dir_all(project.join(".git")).unwrap();
     assert!(h.devtab(&["add"], &project).status.success());
-    // A new installation: nothing counted yet, too little data.
+    // A new installation: nothing counted yet; no condition, no verdict.
     let (exit, said) = code(&["history", "report"], &project);
     assert_eq!(exit, Some(0), "{said}");
     assert!(
-        said.contains("Working sessions: 0, with a hole: 0 (while the companion was running: 0)")
+        said.contains("Sessions with a hole: 0 of 0 (while the companion was running: 0)")
             && said.contains(
-                "Condition for the companion's own watcher (holes in more than 1 of 20 sessions): too little \
-                 data (0 of 20 sessions)"
+                "Changes recorded: 0; without a version for lack of room: 0; failed to write: 0."
             )
+            && !said.contains("Condition")
+            && !said.contains("Batches of file events")
             && said.contains("Starts of the companion: 1.")
             && said.contains("By project")
             && said.contains("~/app"),
@@ -1202,7 +1203,9 @@ fn history_report_prints_the_verdict_and_its_json() {
     );
     let report: serde_json::Value = serde_json::from_str(&printed).unwrap();
     assert_eq!(report["version"], 1);
-    assert_eq!(report["verdict"], "too-little-data");
+    assert!(report.get("verdict").is_none(), "{report}");
+    assert_eq!(report["watch"], "own");
+    assert_eq!(report["gaps"]["lostEvents"]["count"], 0);
     assert_eq!(report["gaps"]["notStopped"]["count"], 0);
     assert_eq!(report["projects"].as_array().unwrap().len(), 1);
     // A reset; wrong usage (2); no such project (1).

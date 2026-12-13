@@ -1,6 +1,8 @@
 //! The history's report (`history-report.json`, `devtab history report`): working sessions, the gaps by their cause,
-//! batches above 400 and 500 paths with the paths left without a point, batches dropped by a full queue. The server is
-//! a fake that records what it is sent; time is the supervisor's manual clock; nothing waits.
+//! file events lost and changes kept without their version with the companion's own watching; with the server's
+//! history (`watch = "server"`) the batches above 400 and 500 paths with the paths left without a point and the
+//! batches dropped by a full queue, counted but no holes. The server is a fake that records what it is sent; time is
+//! the supervisor's manual clock; nothing waits.
 
 #![allow(
     clippy::unwrap_used,
@@ -72,12 +74,13 @@ fn a_batch_above_500_is_counted_with_the_paths_left_without_a_point() {
         ),
         (1, 1, 1, 120, 5)
     );
-    // The top-up kept the rest from the 401st on: a working session with a hole.
+    // The top-up kept the rest from the 401st on: a working session; the batch is counted, and is a hole no more
+    // (the companion's own watching, the default, records every path).
     assert_eq!(d.points, 220 - 5);
     let t = h.sup.history_report.tally(None, h.clock.now_ms());
     assert_eq!(
         (t.sessions, t.hole_sessions, t.running_hole_sessions),
-        (1, 1, 1)
+        (1, 0, 0)
     );
     // 450 paths: above 400, not a hole.
     let more = files(&h, "more", 450);
@@ -118,10 +121,11 @@ fn a_full_queue_counts_the_dropped_batch() {
     created(&h, &rels);
     let d = today(&h);
     assert_eq!((d.batches, d.dropped, d.dropped_paths), (1, 1, 3));
+    // Counted, a hole no more: with the companion's own watching a full queue ends in a check of the whole project.
     let t = h.sup.history_report.tally(None, h.clock.now_ms());
     assert_eq!(
         (t.sessions, t.hole_sessions, t.running_hole_sessions),
-        (1, 1, 1)
+        (1, 0, 0)
     );
     h.sup.run_history_jobs();
 }
@@ -257,25 +261,25 @@ fn report(
 
 #[test]
 fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
-    use devtab_companion_api::admin::HistoryVerdict;
+    use devtab_companion_api::admin::HistoryWatch;
     let h = Harness::mine_server("report-answer");
     h.sup.history_run_started();
     seen_file(&h, "notes.txt", "0\n");
     let big = files(&h, "many", 501);
     created(&h, &big);
     h.sup.run_history_jobs();
-    // All projects: one session with a hole, too little data to decide.
+    // All projects: one session; its batch above 500 is counted, and is no hole (no verdict is given).
     let all = report(&h, None, false).unwrap();
-    assert_eq!((all.version, all.sessions, all.hole_sessions), (1, 1, 1));
-    assert_eq!(all.verdict, HistoryVerdict::TooLittleData);
+    assert_eq!((all.version, all.sessions, all.hole_sessions), (1, 1, 0));
     assert_eq!(
         (all.since.as_str(), all.until.as_str()),
         ("1970-01-01", "1970-01-01")
     );
     assert_eq!(
-        (all.rule.min_sessions, all.rule.one_in, all.rule.window_days),
-        (20, 20, 90)
+        (all.rule.window_days, all.watch),
+        (90, HistoryWatch::Server)
     );
+    assert!(all.changes.recorded > 0);
     assert_eq!(
         (all.batches.count, all.batches.over500, all.starts),
         (2, 1, 1)
@@ -303,9 +307,11 @@ fn the_report_answers_for_one_project_and_for_all_and_a_reset_starts_again() {
         "notOpen",
         "unknown",
         "readded",
+        "lostEvents",
     ] {
         assert_eq!(json["gaps"][cause]["count"], 0, "{cause}");
     }
+    assert!(json.get("verdict").is_none(), "{json}");
     // No such project; a reset with a project.
     assert_eq!(
         report(&h, Some("p_zzzzzzzzzz"), false).unwrap_err(),
@@ -359,21 +365,59 @@ fn doctor_sums_the_report_up_in_one_line() {
     assert_eq!(line.level, "ok");
     assert_eq!(
         line.detail,
-        "0 working sessions since 1970-01-01, 0 with a hole; the condition for the companion's own watcher is not \
-         decided: too little data (`devtab history report`)"
+        "0 working sessions since 1970-01-01, 0 with a hole (`devtab history report`)"
     );
-    // Twenty working days, one with a batch above 500: one in 20 is not more than one in 20.
+    // Twenty working days, one with a change kept without its version for lack of room.
     for day in 0..20 {
-        let n = if day == 0 { 501 } else { 1 };
-        h.sup.history_report.batch(PROJECT, h.clock.now_ms(), n, 0);
+        h.sup.history_report.batch(PROJECT, h.clock.now_ms(), 1, 0);
+        if day == 0 {
+            h.sup.history_report.not_kept(PROJECT, h.clock.now_ms(), 1);
+        }
         h.clock.advance(24 * 3600 * 1000);
     }
     let line = doctor(&h);
-    assert!(
-        line.detail
-            .starts_with("20 working sessions since 1970-01-01, 1 with a hole;")
-            && line.detail.contains("watcher is not met"),
-        "{}",
-        line.detail
+    assert_eq!(
+        line.detail,
+        "20 working sessions since 1970-01-01, 1 with a hole (`devtab history report`)"
     );
+}
+
+#[test]
+fn with_the_own_watching_lost_events_and_a_change_without_its_version_are_holes() {
+    use devtab_companion_api::admin::HistoryWatch;
+    let h = Harness::with_config("report-own", |c| {
+        c.history.watch = HistoryWatch::Own;
+        c.projects[0].class = devtab_companion_api::methods::ProjectClass::Mine;
+    });
+    // The clock at the machine's time: the check compares the files' times.
+    let machine = devtabd::clock::SystemClock.now_ms();
+    h.clock.advance(machine + 10_000 - h.clock.now_ms());
+    assert!(h.sup.history_jobs.push(Job::Check(
+        PROJECT.into(),
+        devtabd::snapshots::check::CheckWhy::Start(devtabd::snapshots::report::GapCause::Unknown)
+    )));
+    h.sup.run_history_jobs();
+    let day = today(&h);
+    assert!(!day.hole(), "a first walk is no hole: {day:?}");
+    // The system says it lost events; the check finds the change no event reported.
+    h.clock.advance(30_000);
+    std::fs::write(h.root.join("docs/readme.md"), "no event came\n").unwrap();
+    h.sup.history.watched(
+        &h.sup,
+        PROJECT,
+        &devtab_watch::Batch {
+            rescan: true,
+            ..devtab_watch::Batch::default()
+        },
+    );
+    h.sup.run_history_jobs();
+    let day = today(&h);
+    assert_eq!((day.lost_events.count, day.lost_events.paths), (1, 1));
+    let t = h.sup.history_report.tally(None, h.clock.now_ms());
+    assert_eq!((t.hole_sessions, t.running_hole_sessions), (1, 1));
+    // The answer: the cause and the changes, no verdict.
+    let all = report(&h, None, false).unwrap();
+    assert_eq!(all.gaps.lost_events.count, 1);
+    assert_eq!((all.changes.no_room, all.changes.failed), (0, 0));
+    assert!(all.changes.recorded >= 1);
 }
