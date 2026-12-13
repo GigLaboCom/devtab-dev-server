@@ -29,8 +29,9 @@ const KEPT: &str = "kept.json";
 /// The files of the state folder the supervisor (and the menu bar program) rewrite at a start or soon after: the
 /// configuration, the browser host's, the terminal's position and its sessions' time without a view, the
 /// integration's, the browser's, the open files, the pause, the scratches' languages, the debug log's setting, the
-/// menu bar program's own. Not `update-state.json` (the helper's own) nor the counter of the server's failures
-/// (the truth of what happened).
+/// menu bar program's own. Not `update-state.json` (the helper's own), the counter of the server's failures nor the
+/// local history's counts, `history-report.json` (the truth of what happened). The history's files in `snapshots/`
+/// (`marks.jsonl`, `renames.jsonl`, `tree.json`, `watch.json`) belong to its large store, which changes only by adding.
 pub const FILES: [&str; 11] = [
     "config.toml",
     "host.toml",
