@@ -21,6 +21,9 @@
 //! - **Room:** automatic points stop with text [`AUTOMATIC_RESERVE_BYTES`] before the store's budget (the page's writes
 //!   go on to the budget itself); a point without text is kept instead. A project that grew by
 //!   [`EARLY_RETENTION_BYTES`] since its last retention is retained at once.
+//! - **The page's own writes:** a path the page is writing (a folder: everything under it) waits until the write told
+//!   the index what it left (`Watching::page_writes`); a pass that looked at a path a write touched meanwhile records
+//!   nothing for it and leaves it to the next look, which compares the disk with that index.
 //!
 //! Every outcome is counted ([`WatchCounts`]); the debug log gets the counts and the project's id, never a path.
 
@@ -170,8 +173,52 @@ fn due(w: &Waiting, last_point: Option<u64>, now_ms: u64) -> bool {
 #[derive(Default)]
 pub struct Waits {
     projects: Mutex<HashMap<String, Project>>,
-    /// Paths the page is writing now (project, path): the pipeline leaves them waiting.
-    writing: Mutex<HashSet<(String, String)>>,
+    /// The page's writes: the pipeline leaves the paths they touch waiting.
+    writes: Mutex<Writes>,
+}
+
+/// Whether `rel` is the path `written` or under it as a folder.
+fn covers(written: &str, rel: &str) -> bool {
+    rel.strip_prefix(written)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The page's writes into the projects, as the pipeline must know them: the paths being written now (a folder's
+/// covers everything under it), and the writes done while a pass of the watching ran — what such a write touched, the
+/// pass leaves to the next look, which compares the disk with the index the write left.
+#[derive(Default)]
+struct Writes {
+    /// (project, path) being written, with how many guards hold each.
+    now: HashMap<(String, String), usize>,
+    /// The writes done while a pass ran: (number, project, path).
+    done: Vec<(u64, String, String)>,
+    /// The number of the last write done.
+    last: u64,
+    /// The passes running, each by the number of the last write done when it began.
+    passes: Vec<u64>,
+}
+
+impl Writes {
+    fn writing(&self, project: &str, rel: &str) -> bool {
+        self.now.keys().any(|(p, w)| p == project && covers(w, rel))
+    }
+
+    /// Whether a write touches `rel` now, or touched it since the pass that began at `since`.
+    fn touched(&self, project: &str, rel: &str, since: u64) -> bool {
+        self.writing(project, rel)
+            || self
+                .done
+                .iter()
+                .any(|(n, p, w)| *n > since && p == project && covers(w, rel))
+    }
+
+    /// Forgets the writes done before every pass running began.
+    fn prune(&mut self) {
+        match self.passes.iter().min().copied() {
+            Some(first) => self.done.retain(|(n, _, _)| *n > first),
+            None => self.done.clear(),
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -247,11 +294,42 @@ impl Waits {
     }
 
     fn writing(&self, project: &str, rel: &str) -> bool {
-        lock(&self.writing).contains(&(project.to_owned(), rel.to_owned()))
+        lock(&self.writes).writing(project, rel)
+    }
+
+    /// A pass of the watching begins: the number it compares the writes done later with.
+    fn begin_pass(&self) -> u64 {
+        let mut writes = lock(&self.writes);
+        let since = writes.last;
+        writes.passes.push(since);
+        since
+    }
+
+    fn end_pass(&self, since: u64) {
+        let mut writes = lock(&self.writes);
+        if let Some(i) = writes.passes.iter().position(|s| *s == since) {
+            writes.passes.swap_remove(i);
+        }
+        writes.prune();
+    }
+
+    fn touched(&self, project: &str, rel: &str, since: u64) -> bool {
+        lock(&self.writes).touched(project, rel, since)
+    }
+
+    /// Puts paths back among the project's waiting ones, to be looked at again (a write of the page touched them while
+    /// a pass looked).
+    fn wait_again(&self, project: &str, rels: Vec<String>) {
+        let mut projects = lock(&self.projects);
+        let p = projects.entry(project.to_owned()).or_default();
+        for rel in rels {
+            p.waiting.entry(rel).or_default();
+        }
     }
 }
 
-/// A path the page is writing: the pipeline leaves it waiting until this is dropped (`Watching::page_writes`).
+/// A path the page is writing — a folder with everything under it: the pipeline leaves it waiting until this is
+/// dropped, and a pass that looked at it meanwhile leaves it to the next look (`Watching::page_writes`).
 pub struct PageWrite<'a> {
     waits: &'a Waits,
     key: (String, String),
@@ -259,7 +337,32 @@ pub struct PageWrite<'a> {
 
 impl Drop for PageWrite<'_> {
     fn drop(&mut self) {
-        lock(&self.waits.writing).remove(&self.key);
+        let mut writes = lock(&self.waits.writes);
+        if let Some(n) = writes.now.get_mut(&self.key) {
+            *n -= 1;
+            if *n == 0 {
+                writes.now.remove(&self.key);
+            }
+        }
+        writes.last += 1;
+        if !writes.passes.is_empty() {
+            let n = writes.last;
+            writes
+                .done
+                .push((n, self.key.0.clone(), self.key.1.clone()));
+        }
+    }
+}
+
+/// A pass of the watching running (`Pass`): the writes done meanwhile are kept for it until it ends.
+struct PassMark<'a> {
+    waits: &'a Waits,
+    since: u64,
+}
+
+impl Drop for PassMark<'_> {
+    fn drop(&mut self) {
+        self.waits.end_pass(self.since);
     }
 }
 
@@ -298,11 +401,12 @@ impl Watching {
             .note(&sup.history_jobs, sup.clock.now_ms(), project, root, batch);
     }
 
-    /// The page writes `rel` of the project until the guard is dropped: the pipeline leaves the path waiting meanwhile,
-    /// and takes it at its next look at what is due.
+    /// The page writes `rel` of the project — a file, or a folder with everything under it — until the guard is
+    /// dropped: the pipeline leaves the paths waiting meanwhile, and takes them at its next look at what is due; a pass
+    /// that looked at one of them before leaves it to that look.
     pub fn page_writes(&self, project: &str, rel: &str) -> PageWrite<'_> {
         let key = (project.to_owned(), rel.to_owned());
-        lock(&self.waits.writing).insert(key.clone());
+        *lock(&self.waits.writes).now.entry(key.clone()).or_default() += 1;
         PageWrite {
             waits: &self.waits,
             key,
@@ -363,7 +467,8 @@ impl Watching {
         let mut tokens = Vec::new();
         let mut checks = Vec::new();
         {
-            let writing = lock(&self.waits.writing).clone();
+            let writing: Vec<(String, String)> =
+                lock(&self.waits.writes).now.keys().cloned().collect();
             let mut projects = lock(&self.waits.projects);
             for (id, p) in projects.iter_mut() {
                 p.last_point
@@ -386,7 +491,7 @@ impl Watching {
                 let ready = p.rescan
                     || p.waiting.iter().any(|(rel, w)| {
                         due(w, p.last_point.get(rel).copied(), now_ms)
-                            && !writing.contains(&(id.clone(), rel.clone()))
+                            && !writing.iter().any(|(wp, wr)| wp == id && covers(wr, rel))
                     });
                 if ready {
                     p.queued = true;
@@ -804,16 +909,27 @@ pub struct Pass<'a> {
     counts: WatchCounts,
     added_bytes: u64,
     recorded: u64,
+    /// Paths a write of the page touched while the pass looked: neither a point nor the index for them; they wait to
+    /// be looked at again.
+    again: Vec<String>,
+    mark: PassMark<'a>,
 }
 
 impl<'a> Pass<'a> {
+    /// A pass begins: a write of the page done from now on leaves what it touched to a later look.
     pub fn new(
         sup: &'a Supervisor,
         source: &'a CompanionSnapshots,
         at: &'a At,
         labels: Labels,
     ) -> Self {
+        let waits = &*source.watch.waits;
         Self {
+            again: Vec::new(),
+            mark: PassMark {
+                waits,
+                since: waits.begin_pass(),
+            },
             sup,
             source,
             at,
@@ -1116,8 +1232,15 @@ impl<'a> Pass<'a> {
             return;
         }
         let now = self.sup.clock.now_ms();
-        let mut planned = std::mem::take(&mut self.planned);
+        let (touched, mut planned): (Vec<Planned>, Vec<Planned>) =
+            std::mem::take(&mut self.planned)
+                .into_iter()
+                .partition(|p| self.touched(&p.rel));
+        self.again.extend(touched.into_iter().map(|p| p.rel));
         self.planned_bytes = 0;
+        if planned.is_empty() {
+            return;
+        }
         if planned.iter().any(|p| matches!(p.kept, Kept::Bytes(_)))
             && !automatic_room(self.sup, self.at)
         {
@@ -1188,8 +1311,21 @@ impl<'a> Pass<'a> {
 
     fn apply_quiet(&mut self) {
         for after in std::mem::take(&mut self.quiet) {
-            self.apply(after);
+            let rel = match &after {
+                After::Put(rel, _) | After::Remove(rel) => rel,
+            };
+            if self.touched(rel) {
+                self.again.push(rel.clone());
+            } else {
+                self.apply(after);
+            }
         }
+    }
+
+    /// Whether a write of the page touches `rel` now or touched it since the pass began: what the pass saw of it may be
+    /// older than what the write left in the index.
+    fn touched(&self, rel: &str) -> bool {
+        self.mark.waits.touched(&self.at.id, rel, self.mark.since)
     }
 
     fn apply(&self, after: After) {
@@ -1207,6 +1343,10 @@ impl<'a> Pass<'a> {
     pub fn finish(mut self) -> Done {
         self.flush(true);
         self.apply_quiet();
+        if !self.again.is_empty() {
+            let again = std::mem::take(&mut self.again);
+            self.mark.waits.wait_again(&self.at.id, again);
+        }
         let now = self.sup.clock.now_ms();
         if self.counts.no_room > 0 {
             self.sup
@@ -1314,4 +1454,49 @@ pub fn take(sup: &Supervisor, source: &CompanionSnapshots, project: &str) {
             more: taken.more,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: &str = "p_abcdefgh23";
+
+    #[test]
+    fn a_write_of_a_folder_covers_every_path_under_it() {
+        assert!(covers("src", "src"));
+        assert!(covers("src", "src/deep/a.txt"));
+        assert!(!covers("src", "srcs/a.txt"));
+        assert!(!covers("src/a.txt", "src"));
+        let w = Watching::default();
+        let guard = w.page_writes(P, "src");
+        assert!(w.waits.writing(P, "src/deep/a.txt"));
+        assert!(!w.waits.writing(P, "srcs/a.txt"));
+        assert!(!w.waits.writing("p_k2m4n6p8q0", "src/a.txt"));
+        drop(guard);
+        assert!(!w.waits.writing(P, "src/a.txt"));
+    }
+
+    #[test]
+    fn a_pass_leaves_what_a_write_done_meanwhile_touched_and_forgets_it_once_no_pass_runs() {
+        let w = Watching::default();
+        // Done while no pass ran: nothing to keep.
+        drop(w.page_writes(P, "before.txt"));
+        assert!(lock(&w.waits.writes).done.is_empty());
+        let since = w.waits.begin_pass();
+        assert!(!w.waits.touched(P, "before.txt", since));
+        let guard = w.page_writes(P, "dir");
+        assert!(w.waits.touched(P, "dir/a.txt", since));
+        drop(guard);
+        // Done since the pass began.
+        assert!(w.waits.touched(P, "dir/a.txt", since));
+        assert!(!w.waits.touched(P, "b.txt", since));
+        // A pass that began after the write does not take it for its own.
+        let later = w.waits.begin_pass();
+        assert!(!w.waits.touched(P, "dir/a.txt", later));
+        w.waits.end_pass(since);
+        assert!(lock(&w.waits.writes).done.is_empty());
+        w.waits.end_pass(later);
+        assert!(lock(&w.waits.writes).passes.is_empty());
+    }
 }

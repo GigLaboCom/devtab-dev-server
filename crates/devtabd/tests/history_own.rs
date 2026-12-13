@@ -678,6 +678,53 @@ fn a_path_the_page_is_writing_waits_until_it_is_done() {
     assert_eq!(of(&h, "w/a.txt").len(), 1);
 }
 
+#[test]
+fn a_folder_the_page_is_writing_holds_every_path_under_it() {
+    let h = own("own-page-writes-folder");
+    write(&h, "w/deep/a.txt", "a\n");
+    write(&h, "wx/b.txt", "b\n");
+    {
+        let _writing = h.sup.history.watch().page_writes(PROJECT, "w");
+        modified(&h, &["w/deep/a.txt", "wx/b.txt"]);
+        // Only the path under the folder waits; a neighbour whose name begins the same does not.
+        assert!(of(&h, "w/deep/a.txt").is_empty());
+        assert_eq!(of(&h, "wx/b.txt").len(), 1);
+        assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    }
+    h.sup.run_history_jobs();
+    assert_eq!(of(&h, "w/deep/a.txt").len(), 1);
+}
+
+#[test]
+fn a_check_that_looks_at_a_path_the_page_is_writing_leaves_it_to_a_later_look() {
+    use devtabd::snapshots::check::CheckWhy;
+    use devtabd::snapshots::report::GapCause;
+    use devtabd::snapshots::worker::Job;
+    let h = own("own-page-writes-check");
+    let check = |why| {
+        assert!(h.sup.history_jobs.push(Job::Check(PROJECT.into(), why)));
+        h.sup.run_history_jobs();
+    };
+    check(CheckWhy::Start(GapCause::Unknown));
+    assert!(points(&h).is_empty());
+    write(&h, "w/new.txt", "being written\n");
+    {
+        let _writing = h.sup.history.watch().page_writes(PROJECT, "w/new.txt");
+        check(CheckWhy::Hourly);
+        // Neither a point nor the index: the check's look may be older than what the write leaves.
+        assert!(of(&h, "w/new.txt").is_empty());
+        assert_eq!(indexed(&h, "w/new.txt"), None);
+        assert_eq!(h.sup.history.watch().waiting(PROJECT), 1);
+    }
+    // Nobody told the index otherwise: the later look records what is there.
+    h.sup.run_history_jobs();
+    let p = of(&h, "w/new.txt");
+    assert_eq!(
+        p.iter().map(|p| p.method.as_str()).collect::<Vec<_>>(),
+        ["watch"]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn known_notes_regular_files_and_links() {

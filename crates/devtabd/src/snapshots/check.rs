@@ -139,6 +139,8 @@ pub fn run(
     // New files get points only when the index was whole: a first walk that did not end knew only some files.
     let first = !had_index;
     let points_for_new = had_index && watched.complete;
+    // Begun before the walk: a write of the page done from now on leaves what it touched to a later look.
+    let mut pass = Pass::new(sup, source, at, why.labels());
     let Some(walked) = walk(at) else {
         return Checked::default();
     };
@@ -155,7 +157,6 @@ pub fn run(
         gone,
     } = compare(source, at, &walked, reference, points_for_new);
     let read = to_read.len() as u64;
-    let mut pass = Pass::new(sup, source, at, why.labels());
     for (rel, size, mtime_ms) in remember {
         pass.remember(
             &rel,
