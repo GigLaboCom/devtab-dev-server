@@ -357,6 +357,8 @@ struct Inner {
     keep_all: bool,
     /// When a failed write was last said.
     warned_ms: Option<u64>,
+    /// This process began a run ([`Report::start`]).
+    started: bool,
 }
 
 /// The counts, in memory and in `history-report.json`.
@@ -402,6 +404,7 @@ impl Report {
                 dirty: false,
                 keep_all: false,
                 warned_ms: None,
+                started: false,
             }),
         }
     }
@@ -560,7 +563,14 @@ impl Report {
             end: None,
         });
         *inner.file.starts.entry(day_key(now_ms)).or_default() += 1;
+        inner.started = true;
         inner.dirty = true;
+    }
+
+    /// Whether this process began a run: a supervisor that leaves before (an update's version taken back, at its
+    /// start) leaves the run in the file, the last one, as it was.
+    pub fn started(&self) -> bool {
+        self.lock().started
     }
 
     /// This run ends at `now_ms`, as `end` says. Written by the caller ([`Self::write`]).
@@ -885,6 +895,14 @@ mod tests {
 
     fn remembered(ids: &[&str]) -> BTreeSet<String> {
         ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_run_is_started_only_by_start() {
+        let r = Report::in_memory(DAY0);
+        assert!(!r.started());
+        r.start(DAY0 + 1000);
+        assert!(r.started());
     }
 
     #[test]

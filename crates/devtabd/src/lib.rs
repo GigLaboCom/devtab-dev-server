@@ -311,7 +311,10 @@ pub fn leave(sup: &Supervisor, code: u8) -> ! {
     tracing::info!("stopping");
     sup.terminals.stop_all();
     sup.history_watching();
-    sup.history_run_ended(snapshots::report::RunEnd::Stop);
+    // A supervisor that leaves before its run began (an update's version taken back) leaves the last run's end.
+    if sup.history_report.started() {
+        sup.history_run_ended(snapshots::report::RunEnd::Stop);
+    }
     sup.server.stop();
     sockets::remove(&sup.layout);
     std::process::exit(i32::from(code));
