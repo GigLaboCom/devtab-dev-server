@@ -887,7 +887,8 @@ impl Supervisor {
             });
     }
 
-    /// The companion watches its open projects now: written every minute, and when it stops.
+    /// The companion watches its open projects now: written every minute, and when it stops; so is what it last saw of
+    /// each project's files, where that changed.
     pub fn history_watching(&self) {
         let now = self.clock.now_ms();
         let open: Vec<String> = lock(&self.runtime)
@@ -898,6 +899,7 @@ impl Supervisor {
         for id in open {
             self.history.watching(&id, now);
         }
+        self.history.keep_index(now);
     }
 
     /// Applies retention to every project's copies, at most once an hour, each by the values in effect for it (open

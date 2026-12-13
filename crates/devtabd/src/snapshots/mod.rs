@@ -26,6 +26,8 @@
 //! across it, and the link lives as long as the copy taken before the rename.
 //! The history's report (`report.rs`) counts working sessions, the gaps by their cause, large batches and dropped
 //! ones, so that how often the history had a hole is known from numbers (`devtab history report`).
+//! What the companion last saw of each file of a project, and when its own watching of the project began and last
+//! checked the whole folder, are kept beside the points (`tree.rs`: `tree.json`, `watch.json`).
 //!
 //! The work after an opening and after a batch of events runs on one thread of its own (`worker.rs`), never on the
 //! thread that reads the server.
@@ -42,6 +44,7 @@ pub mod report;
 pub mod retention;
 pub mod store;
 pub mod topup;
+pub mod tree;
 pub mod worker;
 
 use crate::state::Supervisor;
@@ -141,17 +144,23 @@ pub trait HistorySource: Send + Sync {
     ) -> io::Result<()>;
     /// The project's links, in the order they were kept.
     fn renames(&self, sup: &Supervisor, project: &str) -> Vec<store::Rename>;
+    /// Writes what the companion last saw of each project's files where it changed, at `now_ms` (every minute, and
+    /// when the companion stops).
+    fn keep_index(&self, now_ms: u64);
 }
 
-/// The companion's snapshots: the store of `Supervisor::snapshots` and the known state of each project.
+/// The companion's snapshots: the store of `Supervisor::snapshots`, the known state of each project, and what the
+/// companion last saw of each project's files with the state of its own watching (`tree`).
 pub struct CompanionSnapshots {
     pub known: known::KnownStore,
+    pub tree: tree::Trees,
 }
 
 impl CompanionSnapshots {
     pub fn new(root: PathBuf) -> Self {
         Self {
-            known: known::KnownStore::new(root),
+            known: known::KnownStore::new(root.clone()),
+            tree: tree::Trees::new(root),
         }
     }
 }
@@ -205,7 +214,12 @@ impl HistorySource for CompanionSnapshots {
     fn purge(&self, sup: &Supervisor, project: &str) -> io::Result<()> {
         let result = sup.snapshots.remove_project(project);
         self.known.forget(project);
+        self.tree.forget(project);
         result
+    }
+
+    fn keep_index(&self, now_ms: u64) {
+        self.tree.save_all(now_ms);
     }
 
     fn renamed(
