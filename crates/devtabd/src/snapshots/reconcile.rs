@@ -88,6 +88,8 @@ pub fn run(
         from: seen_ms,
         to: now,
         paths,
+        // A stretch nothing watched: no cause, as before.
+        cause: None,
     };
     let _ = source.known.update(&at.id, |k| {
         for rel in &regular {
@@ -119,6 +121,7 @@ pub fn run(
         from: gap.from,
         to: gap.to,
         paths: gap.paths,
+        cause: gap.cause,
     }) {
         sup.hub.publish(&at.id, "history.gap", data);
     }

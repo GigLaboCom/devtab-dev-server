@@ -75,6 +75,17 @@
         "additionalProperties": false,
         "description": "A stretch of time without history.",
         "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GapCause"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the history may miss changes in the stretch. Absent: the companion did not watch the project (it was\nstopped, or the project was removed). `lost-events`: the companion was running, and the system did not report\nsome changes of files; the companion checked the whole project then and kept what it found changed."
+          },
           "from": {
             "format": "uint64",
             "minimum": 0,
@@ -92,23 +103,33 @@
         ],
         "type": "object"
       },
+      "GapCause": {
+        "description": "Why a stretch of a project's history may miss changes while the companion was running.",
+        "oneOf": [
+          {
+            "const": "lost-events",
+            "description": "The system did not report some changes of files (it said it lost events, or the companion's queue of them\nwas full); the companion checked the whole project and kept what it found changed.",
+            "type": "string"
+          }
+        ]
+      },
       "HistoryPoint": {
         "additionalProperties": false,
         "description": "One point of `history.file`.",
         "properties": {
           "content": {
-            "description": "Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and\n`history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —\na moment the companion noted without a text (`Before create`, `Deleted while away`, a write's `Before …`\nof a binary file or of one above the text limit) or a commit that does not hold the file (the commit that\ndeleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than\nthis field do not send it.",
+            "description": "Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and\n`history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —\na moment the companion noted without a text (`Before create`, `Deleted while away`, `Deleted`, a write's\n`Before …` or a change of a binary file or of one above the text limit) or a commit that does not hold the\nfile (the commit that deleted it). Both while the path stays as it was (a symlink there serves no point).\nCompanions older than this field do not send it.",
             "type": "boolean"
           },
           "group": {
-            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The\npoints of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a\nproject; absent for a point of its own and for the server's and the commits'.",
+            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),\n`External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed\nwhile away` (what changed while the companion was not running). The points of one action have the same\n`group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its\nown and for the server's and the commits'.",
             "type": [
               "string",
               "null"
             ]
           },
           "label": {
-            "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a\ncommit's summary.",
+            "description": "The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,\n`Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when\nadded`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`,\n`Deleted`, `Saved` (the last three also from the companion's own watching of the project's files: a change\non disk, a file gone, a write of the page as it landed on disk); a commit's summary.",
             "type": "string"
           },
           "oldPath": {

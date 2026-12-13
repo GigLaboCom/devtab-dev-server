@@ -377,6 +377,7 @@ fn gaps(call: &Call, project: &str) -> Vec<Gap> {
         .map(|g| Gap {
             from: g.from,
             to: g.to,
+            cause: g.cause,
         })
         .collect()
 }

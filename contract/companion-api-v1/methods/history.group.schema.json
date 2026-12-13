@@ -75,13 +75,14 @@
             "type": "boolean"
           },
           "group": {
-            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The\npoints of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a\nproject; absent for a point of its own and for the server's and the commits'.",
+            "description": "The companion's points taken by one action together (D77), named as the history shows it: `Before deleting\nthe folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before\nswitching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),\n`External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed\nwhile away` (what changed while the companion was not running). The points of one action have the same\n`group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its\nown and for the server's and the commits'.",
             "type": [
               "string",
               "null"
             ]
           },
           "label": {
+            "description": "As `history.file`'s `label`: the server's `External change`, `Saved`, `Deleted`; the companion's `Before …`\ncopies, `Uncommitted when added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while\naway`, `External change`, `Deleted`, `Saved`; a commit's summary.",
             "type": "string"
           },
           "path": {

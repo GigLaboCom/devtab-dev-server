@@ -1753,7 +1753,8 @@ fn history_section(s: &mut String) {
          get a copy `Changed while away`, files gone a point `Deleted while away`, and the stretch becomes a gap — \
          the event `history.gap {from, to, paths}` to the pages subscribed to the project, `history.file.gaps` and \
          `project.state.historyGaps`. Versions in between that were overwritten before the companion returned are \
-         not anywhere.\n\n\
+         not anywhere. A gap may say why (`cause`, also in `history.gap`): `lost-events` — the companion ran, the \
+         system did not report some changes and the whole project was checked; absent when it did not watch.\n\n\
          **`history.restore`** works only in a `mine` project and goes through the write policy of the writes \
          (`secret-file`, `protected-path`, `outside-project`, `disk-low`, `rate-limited`). `currentHash` is the hash \
          of the file's text as the page showed it (null for a file that is gone); a file changed since is \

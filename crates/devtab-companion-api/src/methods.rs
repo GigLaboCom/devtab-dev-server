@@ -224,6 +224,20 @@ pub struct ProjectStateResult {
 pub struct Gap {
     pub from: u64,
     pub to: u64,
+    /// Why the history may miss changes in the stretch. Absent: the companion did not watch the project (it was
+    /// stopped, or the project was removed). `lost-events`: the companion was running, and the system did not report
+    /// some changes of files; the companion checked the whole project then and kept what it found changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<GapCause>,
+}
+
+/// Why a stretch of a project's history may miss changes while the companion was running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GapCause {
+    /// The system did not report some changes of files (it said it lost events, or the companion's queue of them
+    /// was full); the companion checked the whole project and kept what it found changed.
+    LostEvents,
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1585,24 +1599,27 @@ pub struct HistoryPoint {
     pub point: String,
     /// The server's `External change`, `Saved`, `Deleted`; the companion's `Before save`, `Before edit`,
     /// `Before restore`, `Before rollback`, `Before rename`, `Before delete`, `Before create`, `Uncommitted when
-    /// added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`; a
-    /// commit's summary.
+    /// added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while away`, `External change`,
+    /// `Deleted`, `Saved` (the last three also from the companion's own watching of the project's files: a change
+    /// on disk, a file gone, a write of the page as it landed on disk); a commit's summary.
     pub label: String,
     pub source: PointSource,
     pub size: u64,
     pub time_ms: u64,
     /// Whether the point keeps a version of the file. True: `history.content`, `diff.sides` (`base: {point}`) and
     /// `history.restore` give its text (`too-large` above `limits.maxTextBytes`). False: they answer `not-found` —
-    /// a moment the companion noted without a text (`Before create`, `Deleted while away`, a write's `Before …`
-    /// of a binary file or of one above the text limit) or a commit that does not hold the file (the commit that
-    /// deleted it). Both while the path stays as it was (a symlink there serves no point). Companions older than
-    /// this field do not send it.
+    /// a moment the companion noted without a text (`Before create`, `Deleted while away`, `Deleted`, a write's
+    /// `Before …` or a change of a binary file or of one above the text limit) or a commit that does not hold the
+    /// file (the commit that deleted it). Both while the path stays as it was (a symlink there serves no point).
+    /// Companions older than this field do not send it.
     pub content: bool,
     /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
     /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
-    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The
-    /// points of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a
-    /// project; absent for a point of its own and for the server's and the commits'.
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),
+    /// `External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed
+    /// while away` (what changed while the companion was not running). The points of one action have the same
+    /// `group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its
+    /// own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// With `renames: true`: the path the point was taken under, when it is not the file's path now — a point from
@@ -1744,9 +1761,12 @@ pub struct GroupSummary {
     pub group: String,
     /// The time of every point of the group; with `group`, the group's key.
     pub time_ms: u64,
-    /// The label of its points: `Before delete`, `Before rollback`, `Before checkout`.
+    /// The label of its points: `Before delete`, `Before rollback`, `Before checkout`, `External change` (the
+    /// companion's own watching), `Changed while away` (its check after a stop).
     pub label: String,
-    /// The method that took the copies: `file.delete`, `git.rollback`, `git.checkout`.
+    /// The method that took the copies: `file.delete`, `git.rollback`, `git.checkout`; `watch` and `check` (the
+    /// companion's own watching, and its check of the whole project when events were lost), `reconcile` (its check
+    /// after a stop). A name a page does not know is shown as the group's name.
     pub action: String,
     /// The group's points served now (at least 2).
     pub files: u32,
@@ -1762,6 +1782,9 @@ pub struct GroupSummary {
 pub struct ProjectPoint {
     pub point: String,
     pub path: RelPath,
+    /// As `history.file`'s `label`: the server's `External change`, `Saved`, `Deleted`; the companion's `Before …`
+    /// copies, `Uncommitted when added`, `Uncommitted when made writable`, `Changed while away`, `Deleted while
+    /// away`, `External change`, `Deleted`, `Saved`; a commit's summary.
     pub label: String,
     pub source: PointSource,
     pub size: u64,
@@ -1771,9 +1794,11 @@ pub struct ProjectPoint {
     pub content: bool,
     /// The companion's points taken by one action together (D77), named as the history shows it: `Before deleting
     /// the folder src/legacy` (`file.delete` of a folder), `Before discarding changes` (`git.rollback`), `Before
-    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`). The
-    /// points of one action have the same `group` and `timeMs`, and that pair is the group's key, one per action in a
-    /// project; absent for a point of its own and for the server's and the commits'.
+    /// switching init → main` (copies of the files a switch moved out of the way, `git.checkout` with `mode`),
+    /// `External change` (the files one burst of changes on disk touched, as its own watching saw them), `Changed
+    /// while away` (what changed while the companion was not running). The points of one action have the same
+    /// `group` and `timeMs`, and that pair is the group's key, one per action in a project; absent for a point of its
+    /// own and for the server's and the commits'.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     /// With `renames: true`, on the companion's `Before rename` copy: where the page renamed or moved the file to
