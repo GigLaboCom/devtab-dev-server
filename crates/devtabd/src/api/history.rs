@@ -10,6 +10,10 @@
 //! point). `history.content` checks that a server point's id is really in that path's history (ids are content
 //! hashes, so an id alone could name a symlink's snapshot).
 //!
+//! One writer: with the companion's own watching (`[history] watch = "own"`) the changes outside the page and the
+//! states after the page's saves are the companion's points; the server's are served only from before the project's
+//! own watching began (`server_cut`), so no change shows twice.
+//!
 //! Points are opaque to the page: `s:<server id>@<ms>:<path in hex>` for the server's history,
 //! `c:<sha256>@<ms>:<path in hex>` for the companion's copies (`c:none@…` for a point without content),
 //! `g:<commit>@<ms>:<path in hex>` for commits that changed the file. Whether a point keeps a version of the file
@@ -131,6 +135,29 @@ fn ms(t: Option<f64>) -> u64 {
 
 fn snapshot(e: &HistoryEntry) -> bool {
     e.kind.as_deref() != Some("label") && !e.id.is_empty()
+}
+
+/// One writer of the changes after a write or outside the page: with the companion's own watching, the server's points
+/// of a project are served only from before the moment its own watching began recording (its points from then on are
+/// neither listed, read, compared nor restored — `not-found`, as any point not served); `None` serves them all.
+fn server_cut(sup: &Supervisor, project: &str) -> Option<u64> {
+    sup.history.own_since(sup, project)
+}
+
+/// Whether an entry of the server's history is served under the cut of [`server_cut`].
+fn before_cut(cut: Option<u64>, e: &HistoryEntry) -> bool {
+    cut.is_none_or(|c| ms(e.timestamp_ms) < c)
+}
+
+/// The snapshots of the server's history of the file at `abs` that are served under the cut of [`server_cut`].
+fn server_entries<'a>(
+    entries: &'a [HistoryEntry],
+    abs: &'a std::path::Path,
+    cut: Option<u64>,
+) -> impl Iterator<Item = &'a HistoryEntry> + Clone {
+    entries
+        .iter()
+        .filter(move |e| snapshot(e) && before_cut(cut, e) && paths::same_server_path(&e.path, abs))
 }
 
 /// What a point stands on, for the rule of whether it keeps a version of its file.
@@ -306,10 +333,9 @@ pub fn point_content(call: &Call, point: &Point) -> Result<(Content, PathNow), E
             let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
                 path: file.abs.clone(),
             })?;
-            let of_path: Vec<&HistoryEntry> = entries
-                .iter()
-                .filter(|e| snapshot(e) && paths::same_server_path(&e.path, file.abs.as_path()))
-                .collect();
+            let cut = server_cut(&call.sup, &project.id);
+            let of_path: Vec<&HistoryEntry> =
+                server_entries(&entries, file.abs.as_path(), cut).collect();
             let allowed: Vec<&HistoryEntry> = match &now {
                 PathNow::File(_) => of_path,
                 PathNow::Gone(_) => {
@@ -428,9 +454,8 @@ fn add_stretch(
     let entries: Vec<HistoryEntry> = call.invoke_as(&Command::HistoryList {
         path: resolved.abs.clone(),
     })?;
-    let of_path = entries
-        .iter()
-        .filter(|e| snapshot(e) && paths::same_server_path(&e.path, resolved.abs.as_path()));
+    let cut = server_cut(&call.sup, &project.id);
+    let of_path = server_entries(&entries, resolved.abs.as_path(), cut);
     let served: Vec<&HistoryEntry> = match s.at {
         PathNow::File(_) => of_path.collect(),
         PathNow::Gone(_) => {
@@ -637,7 +662,13 @@ impl Holds {
     }
 
     fn of_copy(c: &store::Point) -> Self {
-        if c.label == "Deleted while away" || c.label == "Before create" {
+        if [
+            crate::snapshots::watch::DELETED,
+            crate::snapshots::reconcile::DELETED,
+            "Before create",
+        ]
+        .contains(&c.label.as_str())
+        {
             Holds::Absent
         } else if keeps_text(&Held::Copy(c)) {
             Holds::Text
@@ -647,15 +678,16 @@ impl Holds {
     }
 }
 
-/// Whether one of the companion's copies holds the file after a change (the baseline, the reconciliation, the
-/// top-up) rather than before a write from the page (`Before …`).
+/// Whether one of the companion's points holds the file after a change (the baseline, the reconciliation, the top-up,
+/// the watching and its checks, "Saved" after a write from the page) rather than before a write from the page: by its
+/// label, a copy before a write is one whose label begins with `Before ` (as retention tells them apart).
 fn after_a_change(c: &store::Point) -> bool {
-    ["baseline", "reconcile", "top-up"].contains(&c.method.as_str())
+    !c.label.starts_with("Before ")
 }
 
 /// A point of a file's feed, for the file's state at a mark: when, whether it holds the file after a change (the
-/// server's points, the copies of the baseline, the reconciliation and the top-up) or before a write (every other
-/// copy), and what it holds.
+/// server's points, the companion's points but its copies before a write) or before a write (`Before …`), and what it
+/// holds.
 #[derive(Debug, Clone, Copy)]
 pub struct FilePoint<'a> {
     pub time_ms: u64,
@@ -840,7 +872,12 @@ pub fn project(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             .or_insert_with(|| stands_now(&project.root, &call.sup.limits, rel, moved))
     };
     let mut by_path: HashMap<String, Vec<&HistoryEntry>> = HashMap::new();
-    for e in dir.entries.iter().filter(|e| snapshot(e)) {
+    let cut = server_cut(&call.sup, &project.id);
+    for e in dir
+        .entries
+        .iter()
+        .filter(|e| snapshot(e) && before_cut(cut, e))
+    {
         if let Some(rel) = paths::server_path_to_rel(&project.root, &e.path) {
             by_path.entry(rel).or_default().push(e);
         }
@@ -1491,6 +1528,78 @@ mod tests {
             copy_text(b"caf\xe9 \x80\x81\n"),
             ("café €\u{81}\n".into(), false)
         );
+    }
+
+    #[test]
+    fn a_copy_holds_the_file_after_a_change_unless_its_label_says_before_a_write() {
+        let copy = |label: &str, method: &str, sha: Option<&str>| store::Point {
+            point: String::new(),
+            time_ms: 1,
+            path: "a.txt".into(),
+            label: label.into(),
+            method: method.into(),
+            kind: if sha.is_some() { "file" } else { "none" }.into(),
+            sha256: sha.map(str::to_owned),
+            size: None,
+            group: None,
+        };
+        let text = Some("cd");
+        // Every label the companion writes: (label, method, content, after a change, what it holds).
+        for (label, method, sha, after, holds) in [
+            (
+                "Uncommitted when added",
+                "baseline",
+                text,
+                true,
+                Holds::Text,
+            ),
+            (
+                "Uncommitted when made writable",
+                "baseline",
+                text,
+                true,
+                Holds::Text,
+            ),
+            ("Changed while away", "reconcile", text, true, Holds::Text),
+            ("Deleted while away", "reconcile", None, true, Holds::Absent),
+            ("External change", "top-up", text, true, Holds::Text),
+            ("Before save", "file.save", text, false, Holds::Text),
+            ("Before edit", "file.save", text, false, Holds::Text),
+            ("Before create", "file.create", None, false, Holds::Absent),
+            (
+                "Before restore",
+                "history.restore",
+                text,
+                false,
+                Holds::Text,
+            ),
+            ("Before rename", "file.rename", text, false, Holds::Text),
+            ("Before delete", "file.delete", None, false, Holds::NoText),
+            ("Before rollback", "git.rollback", text, false, Holds::Text),
+            ("Before checkout", "git.switch", text, false, Holds::Text),
+            // The companion's own watching.
+            ("External change", "watch", text, true, Holds::Text),
+            ("External change", "check", None, true, Holds::NoText),
+            ("Deleted", "watch", None, true, Holds::Absent),
+            ("Deleted", "check", None, true, Holds::Absent),
+            ("Saved", "file.save", text, true, Holds::Text),
+        ] {
+            let c = copy(label, method, sha);
+            assert_eq!(
+                (after_a_change(&c), Holds::of_copy(&c)),
+                (after, holds),
+                "{label} ({method})"
+            );
+        }
+        // A file deleted outside before a mark is no file at the mark.
+        let deleted = copy("Deleted", "watch", None);
+        let point = FilePoint {
+            time_ms: 90,
+            after: after_a_change(&deleted),
+            holds: Holds::of_copy(&deleted),
+            point: "C",
+        };
+        assert_eq!(state_at(&[point], 100, false), MarkState::Absent);
     }
 
     #[test]

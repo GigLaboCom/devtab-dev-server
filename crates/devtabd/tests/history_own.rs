@@ -1008,6 +1008,68 @@ fn a_file_or_folder_deleted_from_the_page_gets_no_deleted() {
     assert_eq!(indexed(&h, "w/d/b.txt"), None);
 }
 
+#[test]
+fn the_server_s_points_are_served_only_from_before_the_project_s_own_watching_began() {
+    use devtab_server_client::Command;
+    let h = own("own-server-cut");
+    let since = h.clock_now();
+    // The project's own watching began at `since` (written before anything reads it).
+    let folder = h.sup.layout.snapshots().join(PROJECT);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("watch.json"),
+        format!(r#"{{"version":1,"sinceMs":{since},"complete":true}}"#),
+    )
+    .unwrap();
+    let abs = h.root.join("docs/readme.md");
+    let entries = serde_json::json!([
+        {"id": "a".repeat(64), "path": abs, "timestampMs": since - 1000, "label": "External change", "size": 3},
+        {"id": "b".repeat(64), "path": abs, "timestampMs": since + 1000, "label": "Saved", "size": 3},
+    ]);
+    let listed = entries.clone();
+    h.server.set_answer(move |c| match c {
+        Command::HistoryList { .. } => Ok(listed.clone()),
+        Command::HistoryListDir { .. } => Ok(serde_json::json!({"entries": listed, "deleted": []})),
+        Command::HistoryContent { id } => Ok(serde_json::json!(format!("text {}\n", &id[..1]))),
+        other => common::FakeServer::default_answer(other),
+    });
+    let server_points = |method: &str, params: serde_json::Value| -> Vec<String> {
+        h.result(method, params)["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["source"] == "server")
+            .map(|p| p["point"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let file = serde_json::json!({"project": PROJECT, "path": "docs/readme.md"});
+    let whole = serde_json::json!({"project": PROJECT});
+    let content = |point: &str| {
+        h.code(
+            "history.content",
+            serde_json::json!({"project": PROJECT, "point": point}),
+        )
+    };
+    // The server's history records: every point of it.
+    devtabd::state::lock(&h.sup.config).history.watch = HistoryWatch::Server;
+    let all = server_points("history.file", file.clone());
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!(server_points("history.project", whole.clone()).len(), 2);
+    let (newer, older) = (all[0].clone(), all[1].clone());
+    assert!(newer.starts_with("s:bbbb"), "{newer}");
+    assert_eq!(
+        (content(&newer), content(&older)),
+        ("ok".into(), "ok".into())
+    );
+    // The companion's own: only the older one, in the file's feed, the project's and the content.
+    devtabd::state::lock(&h.sup.config).history.watch = HistoryWatch::Own;
+    assert_eq!(server_points("history.file", file), vec![older.clone()]);
+    assert_eq!(server_points("history.project", whole), vec![older.clone()]);
+    assert_eq!(content(&older), "ok");
+    // `history.restore` and `diff.sides` read a point through the same rule as `history.content`.
+    assert_eq!(content(&newer), "not-found");
+}
+
 #[cfg(unix)]
 #[test]
 fn known_notes_regular_files_and_links() {

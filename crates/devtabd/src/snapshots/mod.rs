@@ -179,6 +179,10 @@ pub trait HistorySource: Send + Sync {
     /// written file gets its point "Saved" and the index takes what the write left, so that the watching never records
     /// the write again. Called before the write's `Watching::page_writes` guard is dropped.
     fn wrote(&self, sup: &Supervisor, project: &str, what: wrote::Wrote<'_>);
+    /// When the companion's own watching of the project began recording (`watch.json` `sinceMs`), while it is the one
+    /// that records (`[history] watch = "own"`): the server's points from then on are not served, one writer per
+    /// moment. `None` — the server's history records (or the project was never watched): all of its points are.
+    fn own_since(&self, sup: &Supervisor, project: &str) -> Option<u64>;
 }
 
 /// Why the companion's own watching cannot watch a project's folder at `root`: it is not there (or no longer at this
@@ -421,6 +425,17 @@ impl HistorySource for CompanionSnapshots {
         if let Some(at) = At::of(sup, project) {
             wrote::wrote(sup, self, &at, what);
         }
+    }
+
+    fn own_since(&self, sup: &Supervisor, project: &str) -> Option<u64> {
+        if !own_watching(sup) {
+            return None;
+        }
+        self.tree
+            .watched(project)
+            .ok()
+            .flatten()
+            .and_then(|w| w.since_ms)
     }
 
     fn renamed(
