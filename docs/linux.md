@@ -105,15 +105,33 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
 
 ## Building
 
-`cargo build --locked` and `script/check` as on macOS. The menu bar program (`-p devtab-menubar`, which `script/check`
-builds, lints and tests too) is a GPUI program and needs the desktop's development packages; on Debian and Ubuntu:
+`cargo build --locked` and `script/check` as on macOS. Besides Rust (rustup takes the version in
+`rust-toolchain.toml`), the build needs a C and C++ compiler and `git`, which fetches the server's sources
+(`.cargo/config.toml`): on Debian and Ubuntu `build-essential git`. The companion's own programs (`devtabd`,
+`devtab-host`, `devtab`, `devtab-open`) need nothing else. The menu bar program (`-p devtab-menubar`, which
+`script/check` builds, lints and tests too) is a GPUI program and needs the desktop's development packages:
 
 ```sh
-sudo apt install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev
+# Debian, Ubuntu
+sudo apt install pkg-config libfontconfig-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+# Fedora
+sudo dnf install pkgconf-pkg-config fontconfig-devel libxcb-devel libxkbcommon-devel libxkbcommon-x11-devel
+# Arch
+sudo pacman -S --needed pkgconf fontconfig libxcb libxkbcommon libxkbcommon-x11
 ```
 
-It links `libxcb`, `libxcb-xkb`, `libxkbcommon` and `libxkbcommon-x11`, and loads Wayland, fontconfig and Vulkan (or
-OpenGL) when it runs. GTK and the AppIndicator libraries are not needed: the tray is the pure-Rust StatusNotifierItem.
+They give the four pkg-config modules the build asks for: `fontconfig`, which `yeslogic-fontconfig-sys`'s build script
+looks up, and `xcb`, `xkbcommon`, `xkbcommon-x11`, the libraries `x11rb` and `xkbcommon` link (their link names,
+`libxcb.so` and the others, come with the same packages). Not needed to build: Wayland (`wayland-sys` loads
+`libwayland-client` when the program runs), FreeType (`libfontconfig-dev` brings it; without it `freetype-sys` builds
+its own copy), Vulkan and EGL (loaded when it runs). The Debian line is the one that builds on a bare Ubuntu 24.04
+with only `build-essential`, `git`, `curl` and rustup beside it; the Fedora and Arch lines give the same four modules.
+`packaging/install-dev.sh`, `script/package` and `script/check` ask pkg-config for them before they build anything:
+when one is missing they print these lines, and `install-dev.sh` and `package` their option `--no-menubar`, and
+stop, instead of failing minutes into the build.
+
+It links `libxcb`, `libxkbcommon` and `libxkbcommon-x11` (fontconfig is asked for by the build, not linked), and
+loads Wayland and Vulkan (or OpenGL) when it runs. GTK and the AppIndicator libraries are not needed: the tray is the pure-Rust StatusNotifierItem.
 `packaging/install-dev.sh --no-menubar` installs the companion without it, and takes away the tray program an earlier
 install put in `bin/` (`devtab menubar off`: its unit; one started by hand is ended; then the file). For arm64 on an
 x86_64 machine: the Rust target `aarch64-unknown-linux-gnu` and a cross C compiler and linker (Debian/Ubuntu:

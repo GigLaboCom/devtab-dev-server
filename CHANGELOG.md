@@ -66,6 +66,13 @@ and git marks, and its own watching of the projects' files.
 - The companion's own watching (`crates/devtab-watch`) is derived from OpenIDEA's `crates/ide-vfs/src/watch.rs` and
   `rules.rs` at commit `bf36cc08`, with changes: no IDE events, a batch type of its own, lost events and a full queue
   reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.
+- Changed (Linux, building): `packaging/install-dev.sh`, `script/package` and `script/check` ask pkg-config for the
+  menu bar program's development packages (`fontconfig`, `xcb`, `xkbcommon`, `xkbcommon-x11`) before they build
+  anything; when one is missing they say what to install on Debian and Ubuntu, Fedora and Arch, and the option
+  `--no-menubar`, and stop, instead of failing in `yeslogic-fontconfig-sys`'s build script minutes into the build.
+  `docs/linux.md` gives the list proven on a bare Ubuntu 24.04 (`libxcb1-dev` named, `libwayland-dev` and
+  `libfreetype-dev` no longer: Wayland is loaded when the program runs, FreeType comes with fontconfig's package) and
+  the compiler and `git` the whole build needs.
 
 ## 0.1.2
 

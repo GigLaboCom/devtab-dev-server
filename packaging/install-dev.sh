@@ -11,7 +11,8 @@
 # that was stopped before stays stopped. On Linux a tray program that runs is started again too (`devtab menubar on`).
 #
 # --no-menubar leaves the menu bar program out (on Linux its build needs the desktop's development packages:
-# docs/linux.md) and takes away the one an earlier install put in bin/ (`devtab menubar off`, then the program).
+# docs/linux.md; without them the script says what to install and stops before it builds anything) and takes away
+# the one an earlier install put in bin/ (`devtab menubar off`, then the program).
 #
 # cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
 #
@@ -44,7 +45,7 @@ while [[ $# -gt 0 ]]; do
     --no-build) build=0; shift ;;
     --no-menubar) menubar=0; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '3,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "install-dev: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -67,6 +68,9 @@ if [[ $build -eq 1 ]]; then
   # shellcheck source=../script/lib.sh
   source "$root/script/lib.sh"
   find_cargo install-dev || exit 2
+  # Linux: the menu bar program's development packages, before the minutes of the companion's own build (a dry run
+  # asks too: it only reads).
+  if [[ $menubar -eq 1 ]]; then menubar_build_deps install-dev "packaging/install-dev.sh --no-menubar" || exit 2; fi
   [[ $dry -eq 1 ]] && echo "would use cargo: $cargo ($("$cargo" --version))"
   run cargo build --locked --release --manifest-path "$root/Cargo.toml" -p devtabd -p devtab-host -p devtab-cli \
     -p devtab-open

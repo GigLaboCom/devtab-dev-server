@@ -18,6 +18,8 @@ cd "$root"
 # shellcheck source=lib.sh
 source script/lib.sh
 find_cargo check || exit 2
+# Linux: the menu bar program's development packages (clippy and the tests build it), before any build.
+menubar_build_deps check || exit 2
 
 step() { echo; echo "== $*"; }
 

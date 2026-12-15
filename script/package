@@ -54,6 +54,8 @@ if [[ $build -eq 1 ]]; then
   # shellcheck source=script/lib.sh
   source script/lib.sh
   find_cargo package || exit 2
+  # Linux: the menu bar program's development packages, before the minutes of the companion's own build.
+  if [[ $menubar -eq 1 ]]; then menubar_build_deps package "script/package --no-menubar" || exit 2; fi
   cargo build --locked --release -p devtabd -p devtab-host -p devtab-cli -p devtab-open
   # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
   if [[ $menubar -eq 1 ]]; then
