@@ -285,6 +285,9 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         Action::OpenFile
         | Action::NewScratch
         | Action::OpenLogs
+        | Action::Website
+        | Action::Source
+        | Action::ReportProblem
         | Action::About
         | Action::Settings
         | Action::TerminalLostAfterMenu

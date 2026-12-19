@@ -50,7 +50,7 @@ pub use alternative::run;
 /// The alternative implementation (feature `appkit`): the menu on Cocoa's own loop.
 #[cfg(feature = "appkit")]
 mod alternative {
-    use super::{Notifier, about, now_ms, open_folder};
+    use super::{Notifier, about, now_ms, open_folder, open_url};
     use crate::model::{self, Action, Shown};
     use crate::worker::{self, Job, Shared};
     use crate::{TEMPLATE, TEMPLATE_SIDE};
@@ -276,6 +276,12 @@ mod alternative {
             Action::About => {
                 if let Some(mtm) = MainThreadMarker::new() {
                     about(mtm);
+                }
+            }
+            // The product's links: the browser opens the build's address (the item is there only with one).
+            Action::Website | Action::Source | Action::ReportProblem => {
+                if let Some(url) = action.url(&devtab_companion_api::links::Links::built()) {
+                    open_url(url);
                 }
             }
             Action::OpenLogs => {
@@ -505,6 +511,14 @@ pub fn open_folder(path: &Path) -> bool {
     let url =
         NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&path.to_string_lossy()), true);
     NSWorkspace::sharedWorkspace().openURL(&url)
+}
+
+/// Opens a web address in the browser the system has for it; false when it is not one. The GPUI implementation has
+/// GPUI's own.
+#[cfg(feature = "appkit")]
+pub fn open_url(address: &str) -> bool {
+    NSURL::URLWithString(&NSString::from_str(address))
+        .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
 /// Dims the status item while the supervisor does not answer: the same template, as the system draws a disabled one.
