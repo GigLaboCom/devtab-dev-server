@@ -10,8 +10,8 @@ and git marks, and its own watching of the projects' files.
   when nothing is busy; a version that does not start with its server running is taken back. `devtab update` checks,
   installs and shows the state; `devtab update mode|channel|source` chooses how; the menu bar has Check for Updates…
   and an Updates submenu; `devtab init` says which mode is in effect. Versions 0.1.0, 0.1.1 and 0.1.2 do not
-  update themselves: the first version with the updater is installed by hand
-  ([docs/guide/updates.md](docs/guide/updates.md)).
+  update themselves: the first version with the updater is installed as the first time, with the one command below on
+  macOS and Linux or by hand ([docs/guide/updates.md](docs/guide/updates.md)).
 - New (macOS, Linux): an update puts the new `bin` folder in the old one's place in one step and keeps the old one as
   `bin.previous`; on macOS every new program must be signed by the same Apple developer team as the running one. On a
   Linux file system that cannot exchange two folders, `bin` becomes a link at the first update.

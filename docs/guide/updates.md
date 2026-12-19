@@ -5,9 +5,10 @@ downloads it, checks it, and restarts into it when nothing you are doing would b
 you, or ask nothing at all (`devtab update mode off`). A development install (`packaging/install-dev.sh`) never
 updates itself: run the script again.
 
-**The first version with the updater is installed by hand.** Versions before it (0.1.0–0.1.2) do not update
-themselves; install the next release as the first time
-([Install from a release](../overview.md#install-from-a-release)), and from then on it updates itself.
+**The first version with the updater is installed once more, by you.** Versions before it (0.1.0–0.1.2) do not
+update themselves; install the next release over them, as the first time: on macOS and Linux with one command,
+`curl -fsSL https://devtab.dev/install.sh | sh`, or by hand ([Install and set up](install.md#1-install)). Your
+projects, settings and history stay, and from then on it updates itself.
 
 ## When it asks, and what goes over the network
 
@@ -258,5 +259,6 @@ and change of a setting.
 ## Undo
 
 `devtab update mode off` stops the checks. A version installed stays installed: to go back, run `devtab update mode
-off` first, then install the older release by hand (the updater never installs an older version itself, but would
-offer the newer one again).
+off` first, then install the older release yourself: by hand, or, for 0.2.0 and later, with that release's own script
+(`…/releases/download/v<version>/install.sh`, [Install and set up](install.md#one-command-macos-linux)). The updater
+never installs an older version itself, but would offer the newer one again.

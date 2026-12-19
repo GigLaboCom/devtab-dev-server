@@ -57,6 +57,7 @@ signed yet) — check it against `SHA256SUMS`, put its programs in place and run
 devtab init                                # once: starts it at login and lets the extension reach it
 cd ~/code/your-project && devtab add       # read-only; devtab add --write for a writable project
 devtab doctor                              # if something does not work: what is wrong and how to fix it
+devtab uninstall                           # removes it again (macOS, Linux; --purge: your projects list and history too)
 ```
 
 Every step, for each system: [Install the companion](https://devtab.dev/docs/companion/install/). On Linux, use a
