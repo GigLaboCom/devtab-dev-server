@@ -37,6 +37,12 @@ ignore = [
   { id = "RUSTSEC-2026-0646", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
   { id = "RUSTSEC-2026-0647", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
   { id = "RUSTSEC-2026-0648", reason = "wasmtime 49.0.7; fixed in 48.0.11, 50.0.4 and 51.0.1 (published 2026-12-04), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  # The same wasmtime 49.0.7, three more (2026-12-17): fixed in 48.0.12, 50.0.5 and 51.0.2 only, 49.x again has no
+  # fix. Each needs guest code running, which the companion never does (above); besides, the build has no Winch
+  # (RUSTSEC-2026-0692) and no `gc` feature (RUSTSEC-2026-0693).
+  { id = "RUSTSEC-2026-0691", reason = "wasmtime 49.0.7; fixed in 48.0.12, 50.0.5 and 51.0.2 (published 2026-12-17), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0692", reason = "wasmtime 49.0.7, Winch only; fixed in 48.0.12, 50.0.5 and 51.0.2 (published 2026-12-17), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not built (no Winch) and not reachable, the companion installs and runs no plugin" },
+  { id = "RUSTSEC-2026-0693", reason = "wasmtime 49.0.7, GC only; fixed in 48.0.12, 50.0.5 and 51.0.2 (published 2026-12-17), which needs wasmtime raised in OpenIDEA: 49.x has no fix; not built (no `gc` feature) and not reachable, the companion installs and runs no plugin" },
   # url 2.5.8. Temporary: the fix is younger than two weeks.
   { id = "RUSTSEC-2026-0592", reason = "url 2.5.8; fixed in 2.5.9 (published 2026-11-20), younger than two weeks" },
   # curve25519-dalek 5.0.0, only its AVX-512 backend (x86_64). Temporary: the fix is younger than two weeks.
