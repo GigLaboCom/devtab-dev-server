@@ -13,6 +13,7 @@ use crate::install::Team;
 /// moves itself into the scope and runs the helper there). A scope, not a transient service: a service would end what
 /// the helper starts (the tray program) when the helper ends; a scope lasts while anything in it runs. `systemd-run`
 /// stays in the helper's place until it ends, so it is not waited for.
+#[allow(clippy::needless_pass_by_value)] // the same signature as on macOS and Windows, which take the command
 pub fn launch_detached(helper: Command) -> io::Result<()> {
     let mut command = Command::new("systemd-run");
     command
@@ -40,6 +41,7 @@ pub fn own_team() -> Team {
     Team::NotNeeded
 }
 
+#[allow(clippy::unnecessary_wraps)] // the same signature as on macOS, where the check can fail
 pub fn signature(_file: &Path, _team: &str) -> Result<(), String> {
     Ok(())
 }
