@@ -975,9 +975,9 @@ pub const STATUS_ABOUT: &str =
 pub const STATUS_LONG: &str = "\
 Prints the companion's version, who started it (launchd or a terminal), the state of the pinned OpenIDEA server \
 inside it (running, restarting, refused) and its version, the number of projects and of open browser connections, \
-whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab resume`), and any problem. With \
---verbose, also where the server comes from — OpenIDEA's repository and the commit it is built from — and how it runs \
-git (`devtab server git`).
+whether writing is on or paused (by whom, how long ago; `devtab pause`, `devtab resume`), any problem, and last the \
+product's website when the build has its address. With --verbose, also where the server comes from — OpenIDEA's \
+repository and the commit it is built from — and how it runs git (`devtab server git`).
 
 Changes nothing. For a full check use `devtab doctor`.";
 
@@ -1433,7 +1433,8 @@ pub const ABOUT_ABOUT: &str = "Print versions, licences, and the pinned server's
 pub const ABOUT_LONG: &str = "\
 Prints the companion's version and licence (Fair Core License, Version 1.0, ALv2 Future License: FCL-1.0-ALv2), \
 the version of the OpenIDEA server inside devtabd and the commit of OpenIDEA it is built from, and where the \
-server's licence (Apache License 2.0) and notices are; with --licence, prints the companion's licence and the server's licence and notice in full, and names the file of the notices of the third-party parts built into the server.
+server's licence (Apache License 2.0) and notices are, and the product's links the build has: the website, the \
+source on GitHub and where to report a problem; with --licence, prints the companion's licence and the server's licence and notice in full, and names the file of the notices of the third-party parts built into the server.
 
 Changes nothing.";
 
