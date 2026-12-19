@@ -2701,6 +2701,10 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
     for p in s.problems {
         println!("problem    {p}");
     }
+    // The product's site, the last line, in a build that has it (`devtab_companion_api::links`).
+    if let Some(site) = devtab_companion_api::links::Links::built().site {
+        println!("website    {site}");
+    }
     Ok(())
 }
 
@@ -4720,6 +4724,18 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
         "  Parts of the server's file watching are built into the companion's own code, changed (crates/devtab-watch)."
     );
     println!("state folder: {}", layout.display(&layout.root));
+    // The product's links, those the build has (`devtab_companion_api::links`): what the menu bar's "Website",
+    // "Source on GitHub" and "Report a Problem" open.
+    let links = devtab_companion_api::links::Links::built();
+    for (name, link) in [
+        ("website", links.site),
+        ("source on GitHub", links.source),
+        ("report a problem", links.issues),
+    ] {
+        if let Some(link) = link {
+            println!("{name}: {link}");
+        }
+    }
     if a.licence {
         println!("\n{COMPANION_LICENSE}");
         println!("\nopenidea-server:\n\n{SERVER_NOTICE}\n{SERVER_LICENSE}");

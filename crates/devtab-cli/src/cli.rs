@@ -1343,6 +1343,31 @@ pub fn command() -> clap::Command {
     <Cli as clap::CommandFactory>::command()
 }
 
+/// The command line as `devtab` reads it: the command tree with the product's site as the last line of the root's
+/// help, in a build that has the site (`devtab_companion_api::links`). The documents and the completions are made from
+/// [`command`], so they do not change with the build.
+pub fn parse() -> Cli {
+    let mut cmd = with_site(command(), devtab_companion_api::links::Links::built().site);
+    let mut matches = cmd.clone().get_matches();
+    <Cli as clap::FromArgMatches>::from_arg_matches_mut(&mut matches)
+        .map_err(|e| e.format(&mut cmd))
+        .unwrap_or_else(|e| e.exit())
+}
+
+/// `cmd` with `Website: <site>` after the root's help, short and long; `cmd` as it is without a site.
+pub fn with_site(cmd: clap::Command, site: Option<&str>) -> clap::Command {
+    let Some(site) = site else {
+        return cmd;
+    };
+    let line = format!("Website: {site}");
+    let after = |help: Option<&clap::builder::StyledStr>| {
+        help.map_or_else(|| line.clone(), |h| format!("{h}\n\n{line}"))
+    };
+    let short = after(cmd.get_after_help());
+    let long = after(cmd.get_after_long_help());
+    cmd.after_help(short).after_long_help(long)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1431,5 +1456,27 @@ mod tests {
             parse(&["devtab", "integrate", "--when-closed", "notify", "status"]).is_err(),
             "the flag and a command do not mix"
         );
+    }
+
+    #[test]
+    fn the_site_is_the_last_line_of_the_root_help_only_in_a_build_with_it() {
+        let help = |cmd: clap::Command, long: bool| {
+            let mut cmd = cmd;
+            if long {
+                cmd.render_long_help().to_string()
+            } else {
+                cmd.render_help().to_string()
+            }
+        };
+        for long in [false, true] {
+            let with = help(with_site(command(), Some("https://devtab.dev/")), long);
+            assert_eq!(
+                with.trim_end().lines().last(),
+                Some("Website: https://devtab.dev/")
+            );
+            let without = help(with_site(command(), None), long);
+            assert!(!without.contains("Website:"));
+            assert_eq!(without, help(command(), long));
+        }
     }
 }
