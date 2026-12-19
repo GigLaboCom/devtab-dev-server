@@ -10,7 +10,10 @@
 #
 # The build is a release build (DEVTAB_RELEASE=1) given the update's addresses: DEVTAB_UPDATE_GITHUB_REPO, this
 # repository, and DEVTAB_UPDATE_SERVICE_URL, the repository variable of that name (the release service's https base;
-# not set: the builds' update asks GitHub alone). Each archive gets a build provenance attestation.
+# not set: the builds' update asks GitHub alone). It is given the product's links too (crates/devtab-companion-api/
+# src/links_input.rs): DEVTAB_LINK_SOURCE, this repository's page, and DEVTAB_LINK_SITE and DEVTAB_LINK_ISSUES, the
+# repository variables of those names (not set: no such line or menu item). Each archive gets a build provenance
+# attestation.
 #
 # Signing: macOS programs are signed and notarized when the six APPLE_* secrets are set (none: unsigned; some: the
 # job fails). Linux and Windows archives are not signed; SHA256SUMS and the attestations vouch for every archive.
@@ -78,6 +81,9 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+          LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          LINK_SITE: ${{ vars.DEVTAB_LINK_SITE }}
+          LINK_ISSUES: ${{ vars.DEVTAB_LINK_ISSUES }}
         run: |
           # crates/devtab-update/build.rs refuses a value that is not https://<host>[:<port>]; said here, before the build.
           if [[ -n $SERVICE_URL && ! $SERVICE_URL =~ ^https://[a-z0-9.-]+(:[0-9]+)?/?$ ]]; then
@@ -97,6 +103,15 @@ jobs:
               echo "- No \`DEVTAB_UPDATE_SERVICE_URL\` (the repository variable is not set): the builds have no release" \
                 "service; their update asks GitHub alone."
             fi
+            # The product's links (crates/devtab-companion-api/build.rs refuses one that is not https on its hosts).
+            echo "- \`DEVTAB_LINK_SOURCE=$LINK_SOURCE\`: the source on GitHub (\`devtab about\`, the menu bar)."
+            for link in "DEVTAB_LINK_SITE=$LINK_SITE" "DEVTAB_LINK_ISSUES=$LINK_ISSUES"; do
+              if [[ -n ${link#*=} ]]; then
+                echo "- \`$link\` (the repository variable)."
+              else
+                echo "- No \`${link%%=*}\` (the repository variable is not set): no such line or menu item."
+              fi
+            done
             if [[ ${#keys[@]} -gt 0 ]]; then
               for key in "${keys[@]}"; do names+=("$(basename "$key" .pem)"); done
               echo "- The update keys compiled in: ${names[*]}."
@@ -222,7 +237,8 @@ jobs:
           mkdir -p ~/private_keys
           echo -n "$APPLE_API_KEY_CONTENT" > ~/private_keys/AuthKey_"$APPLE_API_KEY".p8
       # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign). A release build, given the update's addresses,
-      # which crates/devtab-update/build.rs checks (a value that is not one fails the build).
+      # which crates/devtab-update/build.rs checks (a value that is not one fails the build), and the product's links,
+      # which crates/devtab-companion-api/build.rs checks.
       - name: Build and pack
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -231,6 +247,9 @@ jobs:
           DEVTAB_RELEASE: '1'
           DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
           DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+          DEVTAB_LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          DEVTAB_LINK_SITE: ${{ vars.DEVTAB_LINK_SITE }}
+          DEVTAB_LINK_ISSUES: ${{ vars.DEVTAB_LINK_ISSUES }}
         run: script/package --out dist
       - name: Forget the certificate and the key
         if: always() && steps.signing.outputs.mode == 'developer-id'

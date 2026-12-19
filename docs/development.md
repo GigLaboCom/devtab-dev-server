@@ -4,7 +4,7 @@
 
 | Crate | What |
 |---|---|
-| `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`) |
+| `crates/devtab-companion-api` | the browser API's types, framing, chunking, the contract and `docs/api.md` generator (`--bin schema`); the product's links of the build (`src/links.rs`, checked by `build.rs`: "The product's links" below) |
 | `crates/devtab-server-client` | the client of `openidea-server`: JSON-RPC over a channel, the command enum, handshake, pin (version, protocol, commit), what the server is given (`setup`: its environment, its settings), a server process for the tests (`stdio`) |
 | `crates/devtab-server` | the server inside the companion: OpenIDEA's `ide-host` at the pinned commit, started by the companion's own code on a thread and a runtime of its own over an in-memory channel (`start`, `serve`); `devtab-server-stdio`, a development helper never packaged, runs the same start-up over stdio for the tests; the golden answers and the EditorConfig probe (`tests/`) |
 | `crates/devtabd` | the supervisor: policy, sockets, the API's handlers, the server inside it (`src/server.rs`), its own git (`src/git/`), the environment of git and the one it was started with (`src/env/`), the terminal's sessions (`src/terminal/`: the PTY seam, the shell and its environment, the ring of output, coalescing, credits and limits, the shell's marks, the notifications), journal, its debug log (`src/logging.rs`) |
@@ -621,11 +621,32 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 2. **build** — the five archives (`script/package`; Windows may fail without stopping the release, which then goes
    out without it), each a release build (`DEVTAB_RELEASE=1`) given the update's addresses: `DEVTAB_UPDATE_GITHUB_REPO`,
    this repository, and `DEVTAB_UPDATE_SERVICE_URL`, the repository variable below (`crates/devtab-update/build.rs`
-   fails the build on a value that is not one). macOS is signed and notarized with the six `APPLE_*` secrets.
+   fails the build on a value that is not one), and the product's links (below). macOS is signed and notarized with
+   the six `APPLE_*` secrets.
 3. **release** — `SHA256SUMS`, the notes, a build provenance attestation of each archive, and the GitHub release as a
    **draft**.
 4. **publish-update** — in the Environment `releases`: the update (below), then, last and always, the draft becomes
    the published release.
+
+### The product's links
+
+The site, the source and where a problem is reported are an input of the build, never an address in the source
+(`crates/devtab-companion-api/src/links_input.rs`, read with `option_env!`; `build.rs` fails the build on a value that
+is not `https://` on `devtab.dev` or `github.com`, or that carries a query, a fragment, credentials or a port). A link
+the build lacks shows nothing; a build with none — `cargo run`, the tests, `packaging/install-dev.*` — shows none.
+
+| Variable | Shown in | The release build's value |
+|---|---|---|
+| `DEVTAB_LINK_SITE` | the last line of `devtab --help` and `devtab status`; `devtab about`; the menu bar's "Website" | the repository variable `DEVTAB_LINK_SITE` |
+| `DEVTAB_LINK_SOURCE` | `devtab about`; the menu bar's "Source on GitHub" | this repository's page (`github.server_url`/`github.repository`) |
+| `DEVTAB_LINK_ISSUES` | `devtab about`; the menu bar's "Report a Problem" | the repository variable `DEVTAB_LINK_ISSUES` |
+
+`docs/commands.md`, `man/` and `completions/` are made from the command tree without the links, so they do not change
+with the build. To see them in a local build:
+
+```sh
+DEVTAB_LINK_SITE=https://devtab.dev cargo run -p devtab-cli -- --help
+```
 
 ### The update
 
@@ -651,6 +672,7 @@ What it needs, set up once (`scripts/release/update-keys.sh` prints the commands
 | | `DEVTAB_UPDATE_SIGNING_KEY_PASSWORD` | its password |
 | | `RELEASES_PUBLISH_TOKEN` | the release service's publish token |
 | a repository variable | `DEVTAB_UPDATE_SERVICE_URL` | the release service's address, `https://<host>`: given to every release build and used to publish. Not set: the builds' update asks GitHub alone, and nothing goes to the service |
+| repository variables | `DEVTAB_LINK_SITE`, `DEVTAB_LINK_ISSUES` | the product's site and where a problem is reported (the product's links above). Not set: no such line or menu item |
 
 The release service knows the companion as `devtab-companion` (published directly, not mirrored), takes signatures
 of the form `^dtc1:[0-9a-f]{16}:[A-Za-z0-9+/]{86}==$`, the platforms `macos-aarch64`, `macos-x64`, `linux-aarch64`,
