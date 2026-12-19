@@ -138,10 +138,13 @@ pushing and local history, for people: [docs/guide/writes.md](guide/writes.md),
 A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`,
 `-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz`, and the **Windows preview** `-windows-x86_64.zip` (not signed yet),
 with `SHA256SUMS`; beside each archive, `<archive>.update` is its signed statement for the companion's own update,
-nothing to do by hand. There is no installer: unpack the archive, put its `bin/` where the guide says, then run
-`devtab init`. From then on the companion updates itself ([docs/guide/updates.md](guide/updates.md)); versions
-before the updater (0.1.0–0.1.2) do not, so the first version with it is installed this way, by hand. The steps for
-each system: [docs/guide/install.md](guide/install.md) (the site's «Install the companion» page). On Linux use a
+nothing to do by hand. On macOS and Linux the release's `install.sh` installs it with one command
+(`curl -fsSL https://devtab.dev/install.sh | sh`, which leads to the latest release's script): it checks the
+archive's SHA-256 written into it, puts `bin/` in place, links `~/.local/bin/devtab` and runs `devtab init`; by hand,
+unpack the archive, put its `bin/` where the guide says, then run `devtab init`. From then on the companion updates
+itself ([docs/guide/updates.md](guide/updates.md)); versions before the updater (0.1.0–0.1.2) do not, so the first
+version with it is installed this way. `devtab uninstall` removes it. The steps for each system:
+[docs/guide/install.md](guide/install.md) (the site's «Install the companion» page). On Linux use a
 browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot start the
 companion.
 
@@ -164,7 +167,7 @@ once the companion's version knows its id there (`STORE_EXTENSION_IDS` in `crate
 
 `devtab init` registers the launchd agent (Linux: the systemd user unit) and the browser host, captures the environment for git hooks from your
 login shell and offers to trust a folder; `devtab help init` says exactly what it writes.
-Remove everything with `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
+Remove everything with `devtab uninstall` or `packaging/uninstall-dev.sh` (add `--purge` to remove the state too). The guide:
 [docs/guide/](guide/README.md); every command: [docs/commands.md](commands.md).
 
 ## Build and test

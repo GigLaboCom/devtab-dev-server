@@ -42,6 +42,13 @@ companion gives it what a browser cannot reach on its own:
 
 ## Install
 
+On macOS and Linux, one command installs the latest release and runs `devtab init`:
+
+```sh
+curl -fsSL https://devtab.dev/install.sh | sh
+```
+
+By hand, on any system:
 Download the archive for your system from the [latest release](https://github.com/GigLaboCom/devtab-dev-server/releases/latest)
 — macOS (Apple silicon, Intel; signed and notarized), Linux (x86_64, arm64) or the Windows preview (x86_64, not
 signed yet) — check it against `SHA256SUMS`, put its programs in place and run:

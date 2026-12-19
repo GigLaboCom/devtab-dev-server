@@ -1,8 +1,85 @@
 # Install and set up
 
-The companion runs on macOS. This version is installed from the repository (a signed installer comes later).
+The companion runs on macOS and Linux; Windows has a preview. On macOS and Linux one command installs a release and
+sets it up; below it, the same by hand, and a build from this repository for development.
 
 ## 1. Install
+
+### One command (macOS, Linux)
+
+```sh
+curl -fsSL https://devtab.dev/install.sh | sh
+```
+
+`https://devtab.dev/install.sh` leads to the `install.sh` of the latest release, beside its archives. The script:
+
+1. finds your system and processor (a terminal running under Rosetta on Apple silicon still gets the arm64 archive)
+   and, on Linux, checks that glibc is 2.39 or newer, as the release's programs need;
+2. downloads this release's archive for them from the release's page, over https only, and checks its SHA-256
+   against the one written into the script when the release was made: a download that differs installs nothing;
+3. puts its programs in the state folder's `bin/` (`~/Library/Application Support/DevTab.Dev/bin/` on macOS,
+   `~/.local/share/devtab/bin/` on Linux), the folder the companion's own updates replace; the programs it replaces
+   stay in `bin.previous/`;
+4. links `~/.local/bin/devtab` to `bin/devtab`;
+5. when `~/.local/bin` is not on your `PATH`, adds one line, marked `# DevTab.Dev`, to your shell's startup file:
+   `~/.zshrc` for zsh, `~/.bashrc` for bash on Linux, `~/.bash_profile` on macOS (or the `~/.bash_login` or
+   `~/.profile` bash reads there already), fish's `conf.d/devtab.fish`, `~/.profile` for other shells. It is written
+   once: running the script again finds it;
+6. runs `devtab init --yes` ([step 2](#2-set-up-once-devtab-init), asking nothing) and says what to do next.
+
+It asks for no password and installs nothing outside your home folder. Run it again to install the latest version
+over the one you have: your projects, settings and history stay.
+
+The extension you develop with is unpacked, so Chrome gives it an id of its own (32 letters a–p, shown on
+`chrome://extensions` with Developer mode on); name it after `sh -s --`:
+
+```sh
+curl -fsSL https://devtab.dev/install.sh | sh -s -- --extension-id <id>
+```
+
+To read the script before it runs, download it first:
+
+```sh
+curl -fsSL https://devtab.dev/install.sh -o install.sh
+less install.sh
+sh install.sh
+```
+
+| Option | What it does |
+| --- | --- |
+| `--extension-id <id>` | passed to `devtab init`: the browsers' host allows this extension too |
+| `--no-init` | installs only; run `devtab init` yourself later |
+| `--no-menubar` | passed to `devtab init`: no icon in the menu bar |
+| `--no-modify-path` | leaves your startup files alone (also `DEVTAB_NO_MODIFY_PATH=1`) |
+| `--dry-run` | prints what it would do, and does nothing |
+| `-h`, `--help` | what the script does and its options |
+
+To install a version of your choice, use that release's own script: the release's page lists `install.sh` beside the
+archives, and its address installs exactly that version (`…/releases/download/v<version>/install.sh`). On a machine
+that cannot reach the release's page, download the archive and `install.sh` of the same release elsewhere and run
+`DEVTAB_INSTALL_FROM=<the folder with both> sh install.sh`: the archive is checked the same way.
+
+Exit codes: 0 installed; 1 not installed (the message says why: a system it has no build for, an older glibc, a
+download that failed or differs), or installed and `devtab init` did not finish (`devtab doctor` says why); 2 a wrong
+option.
+
+### By hand, from a release
+
+A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-macos-x86_64.tar.gz`,
+`-linux-x86_64.tar.gz`, `-linux-arm64.tar.gz` and the Windows preview `-windows-x86_64.zip`, with `SHA256SUMS`.
+
+1. Download your archive and `SHA256SUMS` from the release's page and check it: `shasum -a 256 -c SHA256SUMS
+   --ignore-missing` on macOS, `sha256sum --check --ignore-missing SHA256SUMS` on Linux.
+2. Unpack it and put its `bin/` folder in the state folder: `~/Library/Application Support/DevTab.Dev/bin/` on macOS,
+   `~/.local/share/devtab/bin/` on Linux, `%LOCALAPPDATA%\DevTab.Dev\bin\` on Windows.
+3. Link the command onto your `PATH` (`ln -s "<state folder>/bin/devtab" ~/.local/bin/devtab`), and add
+   `~/.local/bin` to your `PATH` if `devtab` is not found.
+4. Run `devtab init` ([step 2](#2-set-up-once-devtab-init)).
+
+On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot
+start the companion.
+
+### From the repository (development)
 
 The server the companion uses, `openidea-server` 0.1.44 of OpenIDEA, is built into `devtabd` from its source at a
 pinned commit: the first build fetches that source and takes several minutes.
@@ -23,15 +100,15 @@ the installed `devtabd`, so an update never needs `devtab stop` first.
 
 ## 2. Set up once: `devtab init`
 
-With the extension from a browser's store nothing needs naming: its ids there are built in.
+The install script runs it for you. With the extension from a browser's store nothing needs naming: its ids there are
+built in.
 
 ```sh
 devtab init
 ```
 
-The extension you develop with is unpacked, so Chrome gives it an id of its own (32 letters a–p, shown on
-`chrome://extensions` with Developer mode on). The browser host must name that id; a version of the companion that does
-not know the store's id yet needs it too.
+The browser host must name the id of an unpacked extension; a version of the companion that does not know the store's
+id yet needs it too.
 
 ```sh
 devtab init --extension-id <id>
@@ -71,10 +148,9 @@ trusts nothing, and each project; every line that is not `ok` says what to do.
 
 ## Updates
 
-A development install never updates itself: run `packaging/install-dev.sh` again, as above. A companion installed
-from a release checks once a day for a newer version and installs it when nothing is busy; `devtab update mode off`
-stops that. The first release with the updater is installed by hand; the ones after it come by themselves
-([Updates](updates.md)).
+A companion installed from a release checks once a day for a newer version and installs it when nothing is busy;
+`devtab update mode off` stops that ([Updates](updates.md)). Running the install script again installs the latest
+version at once. A development install never updates itself: run `packaging/install-dev.sh` again, as above.
 
 ## Stop and start
 
@@ -85,10 +161,17 @@ connects and the companion is not running, the relay asks launchd to start it.
 ## Remove
 
 ```sh
-packaging/uninstall-dev.sh            # keeps your projects list and local history
-packaging/uninstall-dev.sh --purge    # removes the state folder too
+devtab uninstall              # keeps your projects list and local history
+devtab uninstall --purge      # removes the state folder too (asks first; --yes for scripts)
+devtab uninstall --dry-run    # prints what it would remove
 ```
 
+It undoes `devtab init` and the install, however it was installed: it takes off Open With and links and the menu
+bar's icon, stops the companion, removes the browsers' host manifests and the launchd agent (Linux: the systemd user
+unit), the link `~/.local/bin/devtab` and the startup file's line marked `# DevTab.Dev`, then the programs.
+`packaging/uninstall-dev.sh` does the same from the repository (and `packaging\uninstall-dev.ps1` on Windows, where
+`devtab uninstall` is not there yet).
+
 By hand: `devtab menubar off`, `devtab install-host --remove`, `launchctl bootout gui/$(id -u)/dev.devtab.companion`,
-delete `~/Library/LaunchAgents/dev.devtab.companion.plist`, `~/.local/bin/devtab` and
-`~/Library/Application Support/DevTab.Dev/`.
+delete `~/Library/LaunchAgents/dev.devtab.companion.plist`, `~/.local/bin/devtab`, the line marked `# DevTab.Dev` in
+your shell's startup file and `~/Library/Application Support/DevTab.Dev/`.
