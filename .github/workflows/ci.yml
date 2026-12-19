@@ -36,6 +36,21 @@ jobs:
       - name: Secrets in the git history
         run: gitleaks git --config .gitleaks.toml --redact --no-banner --verbose .
 
+  # The one-command install (packaging/install.sh.in) where most people run it, with dash as sh: rendered with
+  # stand-in archives and run in temporary homes, and shellcheck, which this runner has (macOS has not).
+  install-script:
+    name: install-script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DEVTAB_SHELLCHECK: required
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck --version
+      - run: scripts/release/install/selftest.sh
+
   # The companion is macOS-only: build and test on macOS. The tests that need the pinned openidea-server say
   # SKIPPED here (no server binary in CI); they run on a developer's machine with DEVTAB_TEST_SERVER.
   check:

@@ -1,0 +1,408 @@
+#!/bin/sh
+#
+# Installs the DevTab.Dev companion @VERSION@ for your account on macOS or Linux, and sets it up.
+#
+#   curl -fsSL https://devtab.dev/install.sh | sh
+#   curl -fsSL https://devtab.dev/install.sh | sh -s -- --extension-id <id>
+#   curl -fsSL https://devtab.dev/install.sh -o install.sh && less install.sh && sh install.sh
+#
+# What it does, in order. Nothing needs sudo, and nothing outside your home folder changes.
+#
+#   1. Tells your system and processor. A Mac with Apple silicon gets the arm64 build, also from a shell that runs
+#      under Rosetta. On Linux it checks that the system's C library is glibc 2.39 or newer.
+#   2. Downloads devtab-@VERSION@-<system>-<processor>.tar.gz from the companion's GitHub release, over https only,
+#      and checks its SHA-256 against the one written below when the release was made. When they differ it stops
+#      there, and nothing has changed.
+#   3. Puts the archive's bin/ folder in the companion's state folder, where an install by hand and the companion's
+#      own updates put it: ~/Library/Application Support/DevTab.Dev/bin on macOS, ~/.local/share/devtab/bin on
+#      Linux. It is unpacked beside it as bin.new; then bin becomes bin.previous, and bin.new becomes bin.
+#   4. Links ~/.local/bin/devtab to the devtab there.
+#   5. When ~/.local/bin is not on your PATH, adds one line marked "# DevTab.Dev" to your shell's startup file:
+#      zsh ~/.zshrc; bash ~/.bashrc (macOS: ~/.bash_profile, or the ~/.bash_login or ~/.profile you have);
+#      fish ~/.config/fish/conf.d/devtab.fish; any other ~/.profile. A second run finds the line and adds none.
+#   6. Runs `devtab init --yes`: the companion starts now and at every login, its icon goes in the menu bar, and
+#      the browsers' host lets the extension reach it. `devtab help init` says what it writes.
+#
+# Options:
+#   --extension-id <id>  allow this extension id too (a build not from the Chrome Web Store), given to init
+#   --no-init            only put the files in place; run `devtab init` yourself later
+#   --no-menubar         no icon in the menu bar (given to init)
+#   --no-modify-path     leave your shell's startup files alone (also DEVTAB_NO_MODIFY_PATH=1)
+#   --dry-run            say what it would do, and change nothing
+#   -h, --help           this help
+#
+# DEVTAB_INSTALL_FROM=<folder> takes the archive from that folder instead of downloading it (the release's own
+# checks); its SHA-256 is checked all the same.
+#
+# To remove what it did: devtab uninstall (with --purge, your projects list and local history go too).
+#
+# The whole script is functions, and the last line calls main: a download cut short runs nothing.
+
+set -eu
+
+# What the release wrote in when it was made.
+version='@VERSION@'
+download='@DOWNLOAD@'
+install_page='@INSTALL_PAGE@'
+
+# The SHA-256 of each archive of this release. Empty: the release has no archive for that system.
+archive_sha256() {
+    case "$1" in
+        macos-arm64) echo '@SHA256_MACOS_ARM64@' ;;
+        macos-x86_64) echo '@SHA256_MACOS_X86_64@' ;;
+        linux-x86_64) echo '@SHA256_LINUX_X86_64@' ;;
+        linux-arm64) echo '@SHA256_LINUX_ARM64@' ;;
+        *) echo '' ;;
+    esac
+}
+
+# The release builds its Linux archives on Ubuntu 24.04: an older C library cannot start them.
+glibc_needed=2.39
+
+# The line added to a shell's startup file, and fish's. `devtab uninstall` removes exactly these lines.
+# shellcheck disable=SC2016 # written as it is: the shell expands it each time it starts
+sh_path_line='export PATH="$HOME/.local/bin:$PATH" # DevTab.Dev'
+# shellcheck disable=SC2016
+fish_path_line='contains -- $HOME/.local/bin $PATH; or set -gx PATH $HOME/.local/bin $PATH # DevTab.Dev'
+
+say() {
+    printf '%s\n' "$*"
+}
+
+usage() {
+    say "Installs the DevTab.Dev companion $version for your account (macOS, Linux) and sets it up with devtab init."
+    say ""
+    say "  sh install.sh [options]"
+    say "  curl -fsSL https://devtab.dev/install.sh | sh -s -- [options]"
+    say ""
+    say "Options:"
+    say "  --extension-id <id>  allow this extension id too (a build not from the Chrome Web Store), given to init"
+    say "  --no-init            only put the files in place; run 'devtab init' yourself later"
+    say "  --no-menubar         no icon in the menu bar (given to init)"
+    say "  --no-modify-path     leave your shell's startup files alone (also DEVTAB_NO_MODIFY_PATH=1)"
+    say "  --dry-run            say what it would do, and change nothing"
+    say "  -h, --help           this help"
+    say ""
+    say "To remove it later: devtab uninstall"
+}
+
+die() {
+    printf 'devtab install: %s\n' "$*" >&2
+    exit 1
+}
+
+usage_error() {
+    printf 'devtab install: %s (see --help)\n' "$*" >&2
+    exit 2
+}
+
+# Where to read more when this script cannot install here.
+by_hand() {
+    if [ -n "$install_page" ]; then
+        printf 'install it by hand: %s' "$install_page"
+    else
+        printf "install it by hand, as the companion's install guide says"
+    fi
+}
+
+# A path under the home folder as people write it.
+shown() {
+    case "$1" in
+        "$HOME"/*) printf '%s/%s' '~' "${1#"$HOME"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# Whether version $1 is below $2 (both <major>.<minor>).
+below() {
+    [ "${1%%.*}" -lt "${2%%.*}" ] || { [ "${1%%.*}" -eq "${2%%.*}" ] && [ "${1#*.}" -lt "${2#*.}" ]; }
+}
+
+detect_target() {
+    system="$(uname -s)"
+    machine="$(uname -m)"
+    case "$system" in
+        Darwin) os=macos ;;
+        Linux) os=linux ;;
+        MINGW* | MSYS* | CYGWIN* | Windows_NT) die "on Windows the companion is a preview with no one-command install: $(by_hand)" ;;
+        *) die "the companion is built for macOS and Linux, not $system: $(by_hand)" ;;
+    esac
+    case "$machine" in
+        arm64 | aarch64) arch=arm64 ;;
+        x86_64 | amd64) arch=x86_64 ;;
+        *) die "the companion is built for arm64 and x86_64 processors, not $machine: $(by_hand)" ;;
+    esac
+    # A Mac with Apple silicon answers x86_64 in a shell that runs under Rosetta; it still runs the arm64 build.
+    if [ "$os" = macos ] && [ "$arch" = x86_64 ]; then
+        if command -v sysctl >/dev/null 2>&1; then
+            arm64="$(sysctl -n hw.optional.arm64 2>/dev/null || true)"
+        else
+            arm64="$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)"
+        fi
+        if [ "$arm64" = 1 ]; then
+            arch=arm64
+        fi
+    fi
+    target="$os-$arch"
+}
+
+# glibc prints its version at the end of `ldd --version`'s first line; musl says its name.
+check_glibc() {
+    libc="$(ldd --version 2>&1 || true)"
+    case "$libc" in
+        *musl*) die "this release needs glibc $glibc_needed or newer, and this system's C library is musl: $(by_hand)" ;;
+    esac
+    found="$(printf '%s\n' "$libc" | sed -n '1s/.*[^0-9.]\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')"
+    if [ -z "$found" ]; then
+        found="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)"
+    fi
+    if [ -z "$found" ]; then
+        say "Could not tell this system's glibc version; the companion needs $glibc_needed or newer."
+    elif below "$found" "$glibc_needed"; then
+        die "this release needs glibc $glibc_needed or newer; this system has $found (Ubuntu 24.04, Debian 13 and Fedora 40 have it): $(by_hand)"
+    fi
+}
+
+# Prints the startup file the PATH line goes in, for the shell $SHELL names.
+startup_file() {
+    shell_name="${SHELL:-}"
+    case "${shell_name##*/}" in
+        zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+        bash)
+            if [ "$os" = linux ]; then
+                printf '%s\n' "$HOME/.bashrc"
+                return 0
+            fi
+            # A login shell, as Terminal opens it, reads the first of these it finds: a new .bash_profile would hide
+            # the .profile someone has.
+            for name in .bash_profile .bash_login .profile; do
+                if [ -f "$HOME/$name" ]; then
+                    printf '%s\n' "$HOME/$name"
+                    return 0
+                fi
+            done
+            printf '%s\n' "$HOME/.bash_profile"
+            ;;
+        fish) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/devtab.fish" ;;
+        *) printf '%s\n' "$HOME/.profile" ;;
+    esac
+}
+
+# Adds the line $2 to the file $1 unless it is there already. Says what it did.
+add_line() {
+    if [ -f "$1" ] && grep -qxF -- "$2" "$1"; then
+        say "PATH: $(shown "$1") has the line already."
+        return 0
+    fi
+    mkdir -p "$(dirname "$1")"
+    # The line stands alone, also after a file whose last line has no newline.
+    if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then
+        printf '\n' >>"$1"
+    fi
+    printf '%s\n' "$2" >>"$1"
+    path_added=1
+    say "PATH: added ~/.local/bin in $(shown "$1")."
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    else
+        shasum -a 256 "$1" | cut -d ' ' -f 1
+    fi
+}
+
+main() {
+    case "$version" in
+        *@*) die "this is the template of the install script; a release writes its own (scripts/release/install/render.sh)" ;;
+    esac
+    extension_id=''
+    init=1
+    menubar=1
+    modify_path=1
+    dry_run=0
+    if [ "${DEVTAB_NO_MODIFY_PATH:-}" = 1 ]; then
+        modify_path=0
+    fi
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --extension-id)
+                [ $# -ge 2 ] || usage_error "--extension-id needs the extension's id"
+                extension_id="$2"
+                shift 2
+                ;;
+            --extension-id=*)
+                extension_id="${1#*=}"
+                shift
+                ;;
+            --no-init)
+                init=0
+                shift
+                ;;
+            --no-menubar)
+                menubar=0
+                shift
+                ;;
+            --no-modify-path)
+                modify_path=0
+                shift
+                ;;
+            --dry-run)
+                dry_run=1
+                shift
+                ;;
+            -h | --help)
+                usage
+                exit 0
+                ;;
+            *) usage_error "unknown option $1" ;;
+        esac
+    done
+    if [ -n "$extension_id" ]; then
+        case "$extension_id" in
+            *[!abcdefghijklmnop]*) usage_error "an extension id is 32 letters a to p, as chrome://extensions shows it" ;;
+        esac
+        [ ${#extension_id} -eq 32 ] || usage_error "an extension id is 32 letters a to p, as chrome://extensions shows it"
+    fi
+    case "${HOME:-}" in
+        /*) ;;
+        *) die "HOME must be an absolute path" ;;
+    esac
+
+    detect_target
+    if [ "$os" = linux ]; then
+        check_glibc
+    fi
+    sha256="$(archive_sha256 "$target")"
+    [ -n "$sha256" ] || die "release $version has no archive for $target: $(by_hand)"
+    file="devtab-$version-$target.tar.gz"
+    case "$os" in
+        macos) state="$HOME/Library/Application Support/DevTab.Dev" ;;
+        linux) state="$HOME/.local/share/devtab" ;;
+    esac
+    bin="$state/bin"
+    link="$HOME/.local/bin/devtab"
+    case ":${PATH:-}:" in
+        *":$HOME/.local/bin:"* | *":$HOME/.local/bin/:"*) on_path=1 ;;
+        *) on_path=0 ;;
+    esac
+    rc="$(startup_file)"
+    case "$rc" in
+        *.fish) path_line="$fish_path_line" ;;
+        *) path_line="$sh_path_line" ;;
+    esac
+    set -- init --yes
+    if [ -n "$extension_id" ]; then
+        set -- "$@" --extension-id "$extension_id"
+    fi
+    if [ "$menubar" = 0 ]; then
+        set -- "$@" --no-menubar
+    fi
+
+    if [ "$dry_run" = 1 ]; then
+        say "The DevTab.Dev companion $version for $target (a dry run: nothing is downloaded or changed)."
+        if [ -n "${DEVTAB_INSTALL_FROM:-}" ]; then
+            say "Would take $DEVTAB_INSTALL_FROM/$file and check its SHA-256: $sha256"
+        else
+            say "Would download $download/$file and check its SHA-256: $sha256"
+        fi
+        say "Would put its bin/ in $(shown "$bin") (the one there now kept as bin.previous)."
+        say "Would link $(shown "$link") to $(shown "$bin/devtab")."
+        if [ "$on_path" = 1 ]; then
+            say "Would leave PATH alone: ~/.local/bin is on it."
+        elif [ "$modify_path" = 0 ]; then
+            say "Would leave PATH alone (--no-modify-path)."
+        else
+            say "Would add to $(shown "$rc"), unless it has it: $path_line"
+        fi
+        if [ "$init" = 1 ]; then
+            say "Would run: devtab $* </dev/null"
+        else
+            say "Would not run devtab init (--no-init)."
+        fi
+        exit 0
+    fi
+
+    say "Installing the DevTab.Dev companion $version ($target)."
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/devtab-install.XXXXXX")"
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [ -n "${DEVTAB_INSTALL_FROM:-}" ]; then
+        say "Taking $file from $DEVTAB_INSTALL_FROM."
+        cp "$DEVTAB_INSTALL_FROM/$file" "$tmp/$file" || die "$DEVTAB_INSTALL_FROM has no $file"
+    else
+        command -v curl >/dev/null 2>&1 || die "curl is needed to download the companion"
+        say "Downloading $file."
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$tmp/$file" "$download/$file" ||
+            die "the download of $download/$file failed; nothing was changed"
+    fi
+    got="$(sha256_of "$tmp/$file")"
+    [ "$got" = "$sha256" ] ||
+        die "the download's SHA-256 is $got, and release $version says $sha256: not installed, nothing was changed"
+    say "SHA-256 checked: $sha256."
+
+    mkdir "$tmp/unpack"
+    tar -xzf "$tmp/$file" -C "$tmp/unpack"
+    unpacked="$tmp/unpack/devtab-$version-$target/bin"
+    [ -f "$unpacked/devtab" ] || die "the archive has no devtab-$version-$target/bin/devtab; nothing was changed"
+    # The version of this bin/, as the companion's update marks the folders it installs.
+    printf '%s\n' "$version" >"$unpacked/.devtab-version"
+
+    # A rename, never a copy over the programs: on Linux a running program cannot be written over ("Text file busy").
+    mkdir -p "$state"
+    chmod 700 "$state"
+    rm -rf "$state/bin.new"
+    mv "$unpacked" "$state/bin.new"
+    if [ -e "$bin" ] || [ -L "$bin" ]; then
+        rm -rf "$state/bin.previous"
+        mv "$bin" "$state/bin.previous"
+        previous=" (the one before is bin.previous)"
+    else
+        previous=''
+    fi
+    if ! mv "$state/bin.new" "$bin"; then
+        if [ -n "$previous" ]; then
+            mv "$state/bin.previous" "$bin" || true
+        fi
+        die "could not put bin.new in place of bin in $(shown "$state")"
+    fi
+    say "Installed in $(shown "$bin")$previous."
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$bin/devtab" "$link"
+    say "Linked $(shown "$link")."
+
+    path_added=0
+    if [ "$on_path" = 1 ]; then
+        :
+    elif [ "$modify_path" = 0 ]; then
+        say "PATH: left alone (--no-modify-path); ~/.local/bin is not on it, so run $(shown "$link") or add it."
+    else
+        add_line "$rc" "$path_line"
+    fi
+
+    init_failed=0
+    if [ "$init" = 1 ]; then
+        say ""
+        say "Setting it up: devtab $*"
+        # Its input is not this script: under `curl | sh` the shell reads the script from standard input.
+        "$bin/devtab" "$@" </dev/null || init_failed=1
+    fi
+
+    say ""
+    if [ "$init" = 0 ]; then
+        say "The DevTab.Dev companion $version is installed. Set it up once with: devtab init"
+    elif [ "$init_failed" = 1 ]; then
+        say "The DevTab.Dev companion $version is installed, but devtab init did not finish: devtab doctor says why."
+    else
+        say "The DevTab.Dev companion $version is installed and set up."
+        say "Go back to DevTab.Dev and press Check again."
+    fi
+    if [ "$path_added" = 1 ]; then
+        say "In a new terminal the command devtab works (or now: export PATH=\"\$HOME/.local/bin:\$PATH\")."
+    fi
+    say "To remove it: devtab uninstall"
+    [ "$init_failed" = 0 ] || exit 1
+}
+
+main "$@"
