@@ -7,6 +7,7 @@
 //! always had.
 
 use devtab_companion_api::admin::{LostAfter, MenuBarState, TerminalLine, TerminalPosition};
+use devtab_companion_api::links::Links;
 use devtab_companion_api::updates::{UpdateChecked, UpdateLine, UpdateMode};
 
 /// What the last asking found.
@@ -23,7 +24,8 @@ pub enum Link {
 }
 
 /// A choice of the menu. The ones the supervisor does are sent to it as `devtab` would; the logs folder, the
-/// about panel and the settings window are the program's own. "Open File…" asks the system's window for a file and
+/// about panel, the settings window and the product's links (opened in the browser, as `devtab about` prints them)
+/// are the program's own. "Open File…" asks the system's window for a file and
 /// sends what the person chose as `devtab open` does; "New Scratch…" opens the program's window to choose the
 /// scratch's language and sends what `devtab scratch new --language` sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,12 @@ pub enum Action {
     /// `devtab update source github`, or `auto` when it is GitHub already.
     PreferGithub,
     OpenLogs,
+    /// The product's site, in the browser (`devtab about` prints it); there while the build has its address.
+    Website,
+    /// The companion's source on GitHub, the same.
+    Source,
+    /// Where a problem is reported, the same.
+    ReportProblem,
     About,
     Settings,
     Quit,
@@ -66,7 +74,7 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 28] = [
+    pub const ALL: [Action; 31] = [
         Action::OpenPage,
         Action::OpenFile,
         Action::NewScratch,
@@ -92,6 +100,9 @@ impl Action {
         Action::UpdateMode(UpdateMode::Off),
         Action::PreferGithub,
         Action::OpenLogs,
+        Action::Website,
+        Action::Source,
+        Action::ReportProblem,
         Action::About,
         Action::Settings,
         Action::Quit,
@@ -129,6 +140,9 @@ impl Action {
             },
             Action::PreferGithub => "update-prefer-github",
             Action::OpenLogs => "open-logs",
+            Action::Website => "website",
+            Action::Source => "source",
+            Action::ReportProblem => "report-problem",
             Action::About => "about",
             Action::Settings => "settings",
             Action::Quit => "quit",
@@ -137,6 +151,16 @@ impl Action {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// The address a link's choice opens in the browser, from the build's links; `None` for every other choice.
+    pub fn url(self, links: &Links) -> Option<&'static str> {
+        match self {
+            Action::Website => links.site,
+            Action::Source => links.source,
+            Action::ReportProblem => links.issues,
+            _ => None,
+        }
     }
 
     /// The menu item's words.
@@ -164,6 +188,9 @@ impl Action {
             },
             Action::PreferGithub => "Prefer GitHub",
             Action::OpenLogs => "Open Logs Folder",
+            Action::Website => "Website",
+            Action::Source => "Source on GitHub",
+            Action::ReportProblem => "Report a Problem",
             Action::About => "About DevTab.Dev Companion",
             Action::Settings => "Settings…",
             Action::Quit => "Quit DevTab.Dev Companion",
@@ -302,8 +329,15 @@ fn ago(since_ms: u64, now_ms: u64) -> String {
 }
 
 /// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch); `windows`: the
-/// implementation has windows, so "Open File…", "New Scratch" and "Settings…" are offered.
+/// implementation has windows, so "Open File…", "New Scratch" and "Settings…" are offered. The product's links are
+/// this build's ([`shown_with`]).
 pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
+    shown_with(link, now_ms, windows, &Links::built())
+}
+
+/// [`shown`] with the product's links given: "Website", "Source on GitHub" and "Report a Problem", a group of their
+/// own after "Open Logs Folder", each there while `product` has its address; without any, no group.
+pub fn shown_with(link: &Link, now_ms: u64, windows: bool, product: &Links) -> Shown {
     let mut lines = Vec::new();
     let mut paused = false;
     let connected = matches!(link, Link::Connected(_));
@@ -391,6 +425,7 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
     items.extend(update_items);
     items.push(Some((Action::OpenLogs, true)));
     items.push(None);
+    items.extend(link_items(product));
     if windows {
         items.push(Some((Action::Settings, true)));
     }
@@ -405,6 +440,19 @@ pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
         update_label,
         tooltip,
     }
+}
+
+/// The product's links that `product` has, as a group of items with its separator after it; none: no group.
+fn link_items(product: &Links) -> Vec<Option<(Action, bool)>> {
+    let mut items: Vec<_> = [Action::Website, Action::Source, Action::ReportProblem]
+        .into_iter()
+        .filter(|a| a.url(product).is_some())
+        .map(|a| Some((a, true)))
+        .collect();
+    if !items.is_empty() {
+        items.push(None);
+    }
+    items
 }
 
 /// The terminal's items: the positions it can be moved to (the one it is in is the line of state, not an item),
@@ -433,6 +481,11 @@ fn terminal_items(t: &TerminalLine) -> Vec<(Action, bool)> {
 mod tests {
     use super::*;
     use devtab_companion_api::admin::PausedLine;
+
+    /// The menu of a build without the product's links, whatever this test build was given.
+    fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
+        shown_with(link, now_ms, windows, &Links::default())
+    }
 
     fn state() -> MenuBarState {
         MenuBarState {
@@ -789,6 +842,41 @@ mod tests {
         assert!(!s.items.iter().flatten().any(|i| matches!(
             i.0,
             Action::OpenFile | Action::NewScratch | Action::Settings
+        )));
+    }
+
+    #[test]
+    fn the_product_links_are_a_group_after_the_logs_each_with_its_address() {
+        let links = Links {
+            site: Some("https://devtab.dev/"),
+            source: Some("https://github.com/owner/companion"),
+            issues: None,
+        };
+        for windows in [true, false] {
+            let s = shown_with(&Link::NotRunning, 0, windows, &links);
+            let at = s
+                .items
+                .iter()
+                .position(|i| *i == Some((Action::OpenLogs, true)))
+                .unwrap();
+            assert_eq!(
+                s.items[at + 1..at + 5],
+                [
+                    None,
+                    Some((Action::Website, true)),
+                    Some((Action::Source, true)),
+                    None
+                ]
+            );
+        }
+        assert_eq!(Action::Website.url(&links), Some("https://devtab.dev/"));
+        assert_eq!(Action::ReportProblem.url(&links), None);
+        assert_eq!(Action::About.url(&links), None);
+        // Without links, no group: the menu as before.
+        let without = shown_with(&Link::NotRunning, 0, true, &Links::default());
+        assert!(!without.items.iter().flatten().any(|i| matches!(
+            i.0,
+            Action::Website | Action::Source | Action::ReportProblem
         )));
     }
 

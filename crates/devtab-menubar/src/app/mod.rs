@@ -541,6 +541,12 @@ fn chosen(
 ) {
     match action {
         Action::About => system::about(cx),
+        // The product's links: the browser opens the build's address (the item is there only with one).
+        Action::Website | Action::Source | Action::ReportProblem => {
+            if let Some(url) = action.url(&devtab_companion_api::links::Links::built()) {
+                cx.open_url(url);
+            }
+        }
         Action::OpenLogs => {
             if !system::open_folder(logs, cx) {
                 tell(shared, "The companion has written no logs yet.");
