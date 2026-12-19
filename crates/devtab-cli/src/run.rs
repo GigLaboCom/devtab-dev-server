@@ -4725,12 +4725,16 @@ fn about(layout: &Layout, a: &AboutArgs) -> Done {
     );
     println!("state folder: {}", layout.display(&layout.root));
     // The product's links, those the build has (`devtab_companion_api::links`): what the menu bar's "Website",
-    // "Source on GitHub" and "Report a Problem" open.
+    // "Source on GitHub" and "Report a Problem" open, and the release of this version, with its notes.
     let links = devtab_companion_api::links::Links::built();
     for (name, link) in [
-        ("website", links.site),
-        ("source on GitHub", links.source),
-        ("report a problem", links.issues),
+        ("website", links.site.map(str::to_owned)),
+        ("source on GitHub", links.source.map(str::to_owned)),
+        (
+            "what's new in this version",
+            links.release(COMPANION_VERSION),
+        ),
+        ("report a problem", links.issues.map(str::to_owned)),
     ] {
         if let Some(link) = link {
             println!("{name}: {link}");

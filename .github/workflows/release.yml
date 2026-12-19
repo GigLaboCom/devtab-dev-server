@@ -104,7 +104,7 @@ jobs:
                 "service; their update asks GitHub alone."
             fi
             # The product's links (crates/devtab-companion-api/build.rs refuses one that is not https on its hosts).
-            echo "- \`DEVTAB_LINK_SOURCE=$LINK_SOURCE\`: the source on GitHub (\`devtab about\`, the menu bar)."
+            echo "- \`DEVTAB_LINK_SOURCE=$LINK_SOURCE\`: the source on GitHub and this release (\`devtab about\`, the menu bar)."
             for link in "DEVTAB_LINK_SITE=$LINK_SITE" "DEVTAB_LINK_ISSUES=$LINK_ISSUES"; do
               if [[ -n ${link#*=} ]]; then
                 echo "- \`$link\` (the repository variable)."
