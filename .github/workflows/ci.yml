@@ -36,6 +36,21 @@ jobs:
       - name: Secrets in the git history
         run: gitleaks git --config .gitleaks.toml --redact --no-banner --verbose .
 
+  # The one-command install (packaging/install.sh.in) where most people run it, with dash as sh: rendered with
+  # stand-in archives and run in temporary homes, and shellcheck, which this runner has (macOS has not).
+  install-script:
+    name: install-script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DEVTAB_SHELLCHECK: required
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck --version
+      - run: scripts/release/install/selftest.sh
+
   # The companion is macOS-only: build and test on macOS. The tests that need the pinned openidea-server say
   # SKIPPED here (no server binary in CI); they run on a developer's machine with DEVTAB_TEST_SERVER.
   check:
@@ -58,3 +73,27 @@ jobs:
           tool: cargo-deny@0.20.2
           fallback: none
       - run: script/check
+
+  # Linux is a release target: every crate, its tests and the tray program compile and pass clippy there on every
+  # push, not first in the release build. The same clippy as script/check; the AppKit alternative is macOS only.
+  check-linux:
+    name: check-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          rustflags: ''
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The tray program's build needs the desktop's development packages (docs/linux.md), as in the release build.
+      - name: Linux development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
+            libfreetype-dev
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings

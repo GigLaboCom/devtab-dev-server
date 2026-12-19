@@ -13,6 +13,14 @@ Debian, Fedora and the others that use it), GNOME or KDE, X11 or Wayland. Not su
 (their sandbox does not start a Native Messaging host outside it; Ubuntu's own Chromium is a Snap), and systems
 without `systemd --user` (the companion still runs started by hand, without autostart).
 
+## Install a release
+
+As on macOS, one command installs the latest release for your account and runs `devtab init`:
+`curl -fsSL https://devtab.dev/install.sh | sh`. It needs glibc 2.39 or newer (the release is built on Ubuntu 24.04)
+and stops with a message on an older system. It puts the programs in `~/.local/share/devtab/bin`, links
+`~/.local/bin/devtab` and, when `~/.local/bin` is not on `PATH`, adds one line marked `# DevTab.Dev` to `~/.bashrc`
+(or the startup file of your shell). Its options and the same steps by hand: [Install and set up](guide/install.md).
+
 ## Install for development
 
 ```sh
@@ -39,7 +47,8 @@ What it writes, all derived from `$HOME`:
 | `~/.config/<browser>/NativeMessagingHosts/dev.devtab.companion.json` | the browser host manifest (`devtab install-host`), for each browser whose folder is there: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser`, `microsoft-edge`, `vivaldi` |
 | `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database`. `devtab init` copies an item again when it is another build's |
 
-Undo: `packaging/uninstall-dev.sh` (`--purge` removes the state too). By hand: `devtab menubar off`;
+Undo: `devtab uninstall`, or `packaging/uninstall-dev.sh` from the repository (`--purge` removes the state too). By
+hand: `devtab menubar off`;
 `systemctl --user disable --now dev.devtab.companion.service`, remove the unit file and `systemctl --user
 daemon-reload`; `devtab install-host --remove`; `devtab integrate off all`.
 

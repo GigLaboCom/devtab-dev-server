@@ -158,7 +158,7 @@ devtab menubar on       # put it back, now and at every login
 loads it; launchd starts it at every login and again if it fails, not after its Quit. After an update
 (`packaging/install-dev.sh`), `devtab menubar on` starts the new one; an update the companion installs itself starts
 the new one by itself. `off` unloads the agent and removes the file.
-`packaging/uninstall-dev.sh` takes it away with the rest.
+`devtab uninstall` (or `packaging/uninstall-dev.sh`) takes it away with the rest.
 
 ## What it can never do
 

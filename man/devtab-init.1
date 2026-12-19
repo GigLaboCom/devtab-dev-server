@@ -43,7 +43,7 @@ No window asks you anything: the command itself is your consent.
 To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 added; `devtab menubar off`; `devtab install\-host \-\-remove`, then
   launchctl bootout gui/$(id \-u)/dev.devtab.companion
   rm ~/Library/LaunchAgents/dev.devtab.companion.plist
-(packaging/uninstall\-dev.sh does all of it for a development install).
+(`devtab uninstall` does all of it, and removes the companion too).
 .SH OPTIONS
 .TP
 \fB\-\-extension\-id\fR \fI<ID>\fR

@@ -614,7 +614,7 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 ```
 
 `v<major>.<minor>.<patch>` is a release, `v<major>.<minor>.<patch>-beta.<n>` a pre-release (marked so on GitHub).
-`.github/workflows/release.yml` then runs four jobs:
+`.github/workflows/release.yml` then runs five jobs:
 
 1. **secrets** — the tag is the workspace's version and has its changelog section; no secret in the history
    (gitleaks). The run's summary says what the builds are given.
@@ -623,10 +623,33 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
    this repository, and `DEVTAB_UPDATE_SERVICE_URL`, the repository variable below (`crates/devtab-update/build.rs`
    fails the build on a value that is not one), and the product's links (below). macOS is signed and notarized with
    the six `APPLE_*` secrets.
-3. **release** — `SHA256SUMS`, the notes, a build provenance attestation of each archive, and the GitHub release as a
-   **draft**.
-4. **publish-update** — in the Environment `releases`: the update (below), then, last and always, the draft becomes
-   the published release.
+3. **release** — the install script (below), `SHA256SUMS`, the notes, a build provenance attestation of each archive
+   and of the script, and the GitHub release as a **draft**.
+4. **install-smoke** — on `macos-15` and `ubuntu-24.04`: the draft's `install.sh` run with the draft's archives
+   (`DEVTAB_INSTALL_FROM`) in a temporary home with `--no-init`, twice, `devtab --version` checked, then
+   `devtab uninstall`. When it fails nothing is published.
+5. **publish-update** — in the Environment `releases`, after install-smoke: the update (below), then, last and always,
+   the draft becomes the published release.
+
+### The install script
+
+`install.sh` on each release is `packaging/install.sh.in` with the release's version, where its archives are
+downloaded from (`<DEVTAB_LINK_SOURCE>/releases/download/v<version>`), the site's install page and the SHA-256 of each
+macOS and Linux archive written in by `scripts/release/install/render.sh`. The site's `https://devtab.dev/install.sh`
+leads to `<source>/releases/latest/download/install.sh`, so a release that is published is the one installed. The
+template is plain POSIX sh (dash is `sh` on Debian and Ubuntu) with the whole script in functions and `main "$@"` last,
+so a download cut short runs nothing. `scripts/release/install/selftest.sh` renders it with stand-in archives and runs
+it in temporary homes under `sh`, `bash --posix` and `dash`, with stand-ins for `uname`, `sysctl` and `ldd`; always
+with `--no-init`. `script/check` runs it, shellcheck where it is installed; CI's `install-script` job runs it on
+Linux with shellcheck required. To try it by hand:
+
+```sh
+scripts/release/install/selftest.sh
+```
+
+`devtab uninstall` undoes what the script and `devtab init` did, as `packaging/uninstall-dev.sh` does for a
+development install; it removes only the startup file's line the script writes (`SH_PATH_LINE`, `FISH_PATH_LINE` in
+`crates/devtab-cli/src/uninstall.rs`, held to the template by a test).
 
 ### The product's links
 

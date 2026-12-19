@@ -10,8 +10,8 @@ and git marks, and its own watching of the projects' files.
   when nothing is busy; a version that does not start with its server running is taken back. `devtab update` checks,
   installs and shows the state; `devtab update mode|channel|source` chooses how; the menu bar has Check for Updates…
   and an Updates submenu; `devtab init` says which mode is in effect. Versions 0.1.0, 0.1.1 and 0.1.2 do not
-  update themselves: the first version with the updater is installed by hand
-  ([docs/guide/updates.md](docs/guide/updates.md)).
+  update themselves: the first version with the updater is installed as the first time, with the one command below on
+  macOS and Linux or by hand ([docs/guide/updates.md](docs/guide/updates.md)).
 - New (macOS, Linux): an update puts the new `bin` folder in the old one's place in one step and keeps the old one as
   `bin.previous`; on macOS every new program must be signed by the same Apple developer team as the running one. On a
   Linux file system that cannot exchange two folders, `bin` becomes a link at the first update.
@@ -66,6 +66,16 @@ and git marks, and its own watching of the projects' files.
 - New: a release's programs name the product's links: the website on the last line of `devtab --help` and
   `devtab status`; the website, the source on GitHub, what is new in this version (its GitHub release, these notes)
   and where to report a problem in `devtab about`; Website, Source on GitHub and Report a Problem in the menu bar.
+- New (macOS, Linux): one command installs the companion and sets it up —
+  `curl -fsSL https://devtab.dev/install.sh | sh` (`sh -s -- --extension-id <id>` for an unpacked extension). Each
+  release carries its `install.sh`, with the SHA-256 of its archives written in: it checks the download, puts the
+  programs in the state folder's `bin/` (the one before stays in `bin.previous/`), links `~/.local/bin/devtab`, adds
+  one marked line to the shell's startup file when `~/.local/bin` is not on `PATH`, and runs `devtab init --yes`;
+  `--no-init`, `--no-menubar`, `--no-modify-path` and `--dry-run` change that. No password is asked. A release is
+  published only after its script installed it on macOS and Linux.
+- New: `devtab uninstall` removes the companion — Open With and links, the menu bar's icon, the companion itself, the
+  browsers' host, the background agent, `~/.local/bin/devtab` and the marked line, the programs; `--purge` also its
+  state folder, after asking (`--yes` for scripts). macOS and Linux.
 - The companion's own watching (`crates/devtab-watch`) is derived from OpenIDEA's `crates/ide-vfs/src/watch.rs` and
   `rules.rs` at commit `bf36cc08`, with changes: no IDE events, a batch type of its own, lost events and a full queue
   reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.

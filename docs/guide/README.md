@@ -1,6 +1,7 @@
 # The companion's guide
 
-1. [Install and set up](install.md) — the development install, `devtab init`, removing it.
+1. [Install and set up](install.md) — one command on macOS and Linux, a release by hand, the development install,
+   `devtab init`, removing it with `devtab uninstall`.
 2. [Projects](projects.md) — adding a project, read-only and writable, when you are asked to confirm, what the page
    can ask, removing a project.
 3. [Trusted folders](trusted-folders.md) — folders whose projects are writable without asking; names, read-only

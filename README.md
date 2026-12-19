@@ -42,6 +42,13 @@ companion gives it what a browser cannot reach on its own:
 
 ## Install
 
+On macOS and Linux, one command installs the latest release and runs `devtab init`:
+
+```sh
+curl -fsSL https://devtab.dev/install.sh | sh
+```
+
+By hand, on any system:
 Download the archive for your system from the [latest release](https://github.com/GigLaboCom/devtab-dev-server/releases/latest)
 — macOS (Apple silicon, Intel; signed and notarized), Linux (x86_64, arm64) or the Windows preview (x86_64, not
 signed yet) — check it against `SHA256SUMS`, put its programs in place and run:
@@ -50,6 +57,7 @@ signed yet) — check it against `SHA256SUMS`, put its programs in place and run
 devtab init                                # once: starts it at login and lets the extension reach it
 cd ~/code/your-project && devtab add       # read-only; devtab add --write for a writable project
 devtab doctor                              # if something does not work: what is wrong and how to fix it
+devtab uninstall                           # removes it again (macOS, Linux; --purge: your projects list and history too)
 ```
 
 Every step, for each system: [Install the companion](https://devtab.dev/docs/companion/install/). On Linux, use a

@@ -1219,6 +1219,15 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
 ;;
+(uninstall)
+_arguments "${_arguments_options[@]}" : \
+'--purge[Also delete the state folder\: your projects list, settings, local history, scratches kept there, the journal and the logs]' \
+'--yes[With --purge\: delete without asking (for scripts and sessions without a terminal)]' \
+'--dry-run[Print what would be removed and run, and change nothing]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
 (start)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -1830,6 +1839,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(uninstall)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (start)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1931,6 +1944,7 @@ _devtab_commands() {
 'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
 'run:Run a program in this terminal and show its screen in the extension'\''s page, which never types into it' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
+'uninstall:Remove the companion from this account; your projects and history stay unless --purge' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
 'about:Print versions, licences, and the pinned server'\''s notices' \
@@ -2182,6 +2196,7 @@ _devtab__subcmd__help_commands() {
 'terminal:The terminal in the extension'\''s page\: off, watch only, or allowed; who set it and the sessions' \
 'run:Run a program in this terminal and show its screen in the extension'\''s page, which never types into it' \
 'install-host:Register the companion with the browsers (Native Messaging host manifests)' \
+'uninstall:Remove the companion from this account; your projects and history stay unless --purge' \
 'start:Start the companion through launchd' \
 'stop:Stop the companion and its server' \
 'about:Print versions, licences, and the pinned server'\''s notices' \
@@ -2696,6 +2711,11 @@ _devtab__subcmd__help__subcmd__terminal__subcmd__watch_commands() {
 _devtab__subcmd__help__subcmd__trust_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help trust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__uninstall_commands] )) ||
+_devtab__subcmd__help__subcmd__uninstall_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help uninstall commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__untrust_commands] )) ||
 _devtab__subcmd__help__subcmd__untrust_commands() {
@@ -3495,6 +3515,11 @@ _devtab__subcmd__terminal__subcmd__watch_commands() {
 _devtab__subcmd__trust_commands() {
     local commands; commands=()
     _describe -t commands 'devtab trust commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__uninstall_commands] )) ||
+_devtab__subcmd__uninstall_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab uninstall commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__untrust_commands] )) ||
 _devtab__subcmd__untrust_commands() {

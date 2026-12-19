@@ -42,8 +42,9 @@ pub use imp::{
 };
 #[cfg(unix)]
 pub use unix::{
-    HOME_VARIABLES, canonicalize, check_absolute, create_dirs_with_mode, exe_name, is_executable,
-    mode_bits, path_of_url_path, path_segments, set_mode, url_path_of, user_id, with_mode,
+    COMMAND_LINK_IN_HOME, HOME_VARIABLES, STARTUP_FILES_IN_HOME, canonicalize, check_absolute,
+    create_dirs_with_mode, exe_name, is_executable, mode_bits, path_of_url_path, path_segments,
+    set_mode, url_path_of, user_id, with_mode,
 };
 
 #[cfg(target_os = "windows")]

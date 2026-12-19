@@ -15,7 +15,7 @@ Pushing from the page sends the current branch to its remote with your git and y
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its restricted mode, and decides what the browser may do; `devtab\-host`, the relay Chrome starts for the extension; and `devtab`, this command line. Two helpers sit beside them: `devtab\-open` for Finder\*(Aqs Open With and links devtab:// (`devtab integrate`), and the menu bar program `devtab\-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 .PP
 Commands by group:
-  Setting up:       init, install\-host
+  Setting up:       init, install\-host, uninstall
   Projects:         add, read\-only, remove, list
   Trusted folders:  trust, untrust
   Push:             push\-allow, push\-forget
@@ -130,6 +130,9 @@ Run a program in this terminal and show its screen in the extension\*(Aqs page, 
 .TP
 devtab\-install\-host(1)
 Register the companion with the browsers (Native Messaging host manifests)
+.TP
+devtab\-uninstall(1)
+Remove the companion from this account; your projects and history stay unless \-\-purge
 .TP
 devtab\-start(1)
 Start the companion through launchd
