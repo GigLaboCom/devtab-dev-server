@@ -185,6 +185,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Completions(a) => completions(&a),
         Command::ShellIntegration(a) => shell_integration(&a),
         Command::Update(a) => return crate::update::run(&layout, &a),
+        Command::Uninstall(a) => crate::uninstall::run(&layout, &a),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -3283,7 +3284,7 @@ pub(crate) fn uid(layout: &Layout) -> Option<u32> {
     devtab_companion_api::platform::user_id(&layout.home)
 }
 
-fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
+pub(crate) fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
     let status = std::process::Command::new(launchctl())
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -3292,6 +3293,20 @@ fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
         .status()
         .map_err(|e| fail(EXIT_FAILED, format!("{SERVICE_TOOL} cannot be run: {e}")))?;
     Ok(status.success())
+}
+
+/// What the service manager prints for `args`; `None` when it cannot be run or fails.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn launchctl_output(args: &[String]) -> Option<String> {
+    let out = std::process::Command::new(launchctl())
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Runs the service manager's commands for `action` on the agent `label` (file `file`), in order, stopping at the
@@ -3312,15 +3327,16 @@ pub(crate) fn run_service(
 
 /// After an agent's file was written while its agent is registered: the service manager reads it again where it reads
 /// it only when asked (Linux: `systemctl --user daemon-reload`; else systemd goes on with the old definition and says
-/// the file changed on disk). Nothing on macOS and Windows; a failure changes nothing that follows.
-fn reload_agent_files() {
+/// the file changed on disk). Nothing on macOS and Windows; a failure changes nothing that follows. Also after an
+/// agent's file was removed (`devtab uninstall`).
+pub(crate) fn reload_agent_files() {
     for args in devtab_companion_api::platform::reload_commands() {
         let _ = run_launchctl(&args);
     }
 }
 
 /// The service manager's commands for `action`, as the person reads them (the file shown with `~/`).
-fn service_line(
+pub(crate) fn service_line(
     layout: &Layout,
     uid: u32,
     action: ServiceAction,
@@ -3340,7 +3356,7 @@ fn launchctl_status(layout: &Layout) -> Option<bool> {
 
 /// Whether the service manager has the agent `label` loaded (launchd: in this user's graphical session; systemd:
 /// enabled); `None` when it cannot be asked.
-fn launchctl_loaded(layout: &Layout, label: &str) -> Option<bool> {
+pub(crate) fn launchctl_loaded(layout: &Layout, label: &str) -> Option<bool> {
     let uid = uid(layout)?;
     run_service(uid, ServiceAction::Loaded, label, Path::new("")).ok()
 }
@@ -3409,7 +3425,7 @@ fn agent_is(label: &str, text: &str) -> bool {
     }
 }
 
-fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
+pub(crate) fn wait_for_companion(layout: &Layout, limit: Duration) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if admin(layout, &AdminRequest::Status).is_ok() {
@@ -3600,7 +3616,7 @@ fn gone_or_replaced(layout: &Layout, pid: u32) -> bool {
 }
 
 /// Whether the companion stopped answering after it was asked to stop (10 seconds at most).
-fn gone(layout: &Layout) -> bool {
+pub(crate) fn gone(layout: &Layout) -> bool {
     (0..50).any(|_| {
         std::thread::sleep(Duration::from_millis(200));
         admin(layout, &AdminRequest::Status).is_err()
@@ -3868,27 +3884,37 @@ pub(crate) fn save_host_config(layout: &Layout, host: &HostConfig) -> Done {
     .map_err(|e| fail(EXIT_FAILED, format!("cannot write host.toml: {e}")))
 }
 
+/// `devtab install-host --remove`, also step 4 of `uninstall`: every manifest `host.toml` names, and `host.toml`.
+/// Says each it removes (or would); returns how many.
+pub(crate) fn remove_host(layout: &Layout, dry_run: bool) -> usize {
+    let host = read_host_config(layout);
+    #[cfg(windows)]
+    crate::windows::remove_registry_keys(&host, dry_run);
+    let mut removed = 0;
+    for path in &host.manifests {
+        let ours = path.file_name().is_some_and(|n| {
+            n == format!("{}.json", devtab_companion_api::NATIVE_HOST_NAME).as_str()
+        });
+        if !ours {
+            continue;
+        }
+        if dry_run {
+            println!("would remove {}", layout.display(path));
+            removed += 1;
+        } else if std::fs::remove_file(path).is_ok() {
+            println!("removed {}", layout.display(path));
+            removed += 1;
+        }
+    }
+    if !dry_run {
+        let _ = std::fs::remove_file(layout.host_config());
+    }
+    removed
+}
+
 fn install_host(layout: &Layout, a: &InstallHostArgs) -> Done {
     if a.remove {
-        let host = read_host_config(layout);
-        #[cfg(windows)]
-        crate::windows::remove_registry_keys(&host, a.dry_run);
-        for path in &host.manifests {
-            let ours = path.file_name().is_some_and(|n| {
-                n == format!("{}.json", devtab_companion_api::NATIVE_HOST_NAME).as_str()
-            });
-            if !ours {
-                continue;
-            }
-            if a.dry_run {
-                println!("would remove {}", layout.display(path));
-            } else if std::fs::remove_file(path).is_ok() {
-                println!("removed {}", layout.display(path));
-            }
-        }
-        if !a.dry_run {
-            let _ = std::fs::remove_file(layout.host_config());
-        }
+        remove_host(layout, a.dry_run);
         return Ok(());
     }
     #[cfg(feature = "dev")]
@@ -3979,7 +4005,7 @@ fn end_menu_bar_quit(layout: &Layout) {
 /// Before the service manager is asked to start the supervisor on purpose: a stop the person asked for is over. The
 /// file `devtab stop` left (`Layout::stop_marker`) keeps the Task Scheduler's repetition from starting the supervisor
 /// again on Windows, and the supervisor would end at once while it is there.
-fn end_stop(layout: &Layout) {
+pub(crate) fn end_stop(layout: &Layout) {
     let _ = std::fs::remove_file(layout.stop_marker());
 }
 
@@ -4048,8 +4074,8 @@ fn menubar_on(layout: &Layout, dry_run: bool) -> Done {
     }
 }
 
-/// `devtab menubar off`.
-fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
+/// `devtab menubar off`, also step 2 of `uninstall`.
+pub(crate) fn menubar_off(layout: &Layout, dry_run: bool) -> Done {
     #[cfg(target_os = "macos")]
     {
         menubar_off_agent(layout, dry_run, true)

@@ -31,7 +31,7 @@ command line. Two helpers sit beside them: `devtab-open` for Finder's Open With 
 (`devtab integrate`), and the menu bar program `devtab-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 
 Commands by group:
-  Setting up:       init, install-host
+  Setting up:       init, install-host, uninstall
   Projects:         add, read-only, remove, list
   Trusted folders:  trust, untrust
   Push:             push-allow, push-forget
@@ -109,7 +109,7 @@ To undo: `devtab untrust <folder>` and `devtab remove` for what step 5 and 6 add
 `devtab install-host --remove`, then
   launchctl bootout gui/$(id -u)/dev.devtab.companion
   rm ~/Library/LaunchAgents/dev.devtab.companion.plist
-(packaging/uninstall-dev.sh does all of it for a development install).";
+(`devtab uninstall` does all of it, and removes the companion too).";
 
 #[cfg(windows)]
 pub const INIT_LONG: &str = "\
@@ -1391,6 +1391,62 @@ Examples:
   $ devtab install-host --remove
 
 Exit codes: 0 done; 1 nothing could be written; 2 wrong usage (a bad id).";
+
+pub const UNINSTALL_ABOUT: &str =
+    "Remove the companion from this account; your projects and history stay unless --purge";
+
+pub const UNINSTALL_LONG: &str = "\
+Undoes `devtab init` and the install, whichever way it was installed: the one-command install script, an archive put \
+in place by hand, or packaging/install-dev.sh. On macOS and Linux; on Windows, remove it as the install guide says.
+
+Steps, each run even when one before it failed:
+  1. Takes DevTab.Dev out of Finder's Open With and stops links devtab:// (the same as
+     `devtab integrate off all`). A companion that does not run is started for it when one of
+     them was ever turned on.
+  2. Takes the companion's icon out of the menu bar (the same as `devtab menubar off`).
+  3. Stops the companion (the same as `devtab stop`).
+  4. Removes the browsers' host manifests (the same as `devtab install-host --remove`): the
+     extension can no longer reach the companion.
+  5. Unloads the launchd agent dev.devtab.companion and removes its file (Linux: the systemd
+     user unit).
+  6. Removes ~/.local/bin/devtab when it links into the state folder, and the line marked
+     \"# DevTab.Dev\" that the install script added to a shell's startup file (~/.zshrc,
+     ~/.bashrc, ~/.bash_profile, ~/.bash_login, ~/.profile, fish's conf.d/devtab.fish);
+     nothing else in those files changes.
+  7. Removes the programs from the state folder: bin/, bin.previous/, and what updates
+     downloaded (versions/, updates/).
+With --purge the whole state folder goes too: your projects list, settings, local history, the \
+scratches kept there, the journal and the logs. Your projects' own files and their git history are \
+never touched.
+
+What changes on this machine:
+  ~/Library/LaunchAgents/dev.devtab.companion.plist             removed
+  ~/Library/LaunchAgents/dev.devtab.menubar.plist               removed
+  <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   removed, one per browser
+  ~/.local/bin/devtab, the marked line of a startup file        removed
+  ~/Library/Application Support/DevTab.Dev/bin/                 removed, with bin.previous/,
+                                                                versions/ and updates/
+  ~/Library/Application Support/DevTab.Dev/                     kept; removed with --purge
+
+--purge asks first on this terminal; --yes skips the question (for scripts). Without a terminal and without --yes, \
+--purge is refused and nothing is removed.
+
+To undo: install the companion again and run `devtab init`; without --purge, your projects and history are still \
+there. What --purge deleted cannot be brought back.";
+
+pub const UNINSTALL_AFTER: &str = "\
+Examples:
+  Remove the companion, keeping your projects list and local history:
+  $ devtab uninstall
+
+  See what would be removed:
+  $ devtab uninstall --dry-run
+
+  Remove it with everything it kept, without a question:
+  $ devtab uninstall --purge --yes
+
+Exit codes: 0 removed; 1 a step failed (the others were still done; the message says which); 3 --purge was not \
+confirmed.";
 
 pub const START_ABOUT: &str = "Start the companion through launchd";
 

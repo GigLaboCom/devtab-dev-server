@@ -56,12 +56,12 @@ impl Home {
         // The stand-in launchctl: records every call; like launchd, `bootstrap` loads an agent once (the companion's
         // starts devtabd, which never looks at the machine's browsers: an applications folder of its own; the menu
         // bar's starts nothing), `kickstart` of the companion's loaded agent starts devtabd the same way, `bootout`
-        // unloads the menu bar's, and `print` answers whether one is loaded.
+        // unloads one (`devtab uninstall` stops the companion first), and `print` answers whether one is loaded.
         #[cfg(target_os = "macos")]
         let devtabd = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtabd");
         #[cfg(target_os = "macos")]
         let stand_in = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  kickstart) case \"$2\" in -k|*dev.devtab.menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 113; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$1\" in\n  bootstrap) case \"$3\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] && exit 5; touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 5; touch '{loaded}'; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  kickstart) case \"$2\" in -k|*dev.devtab.menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 113; HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' nohup '{devtabd}' >/dev/null 2>&1 & exit 0 ;;\n  bootout) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; *) rm -f '{loaded}' ;; esac; exit 0 ;;\n  print) case \"$2\" in *dev.devtab.menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
             log = dir.join("launchctl.log").display(),
             loaded = dir.join("loaded").display(),
             home = dir.join("home").display(),
@@ -104,7 +104,7 @@ impl Home {
                     .display(),
             );
             format!(
-                "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  enable) case \"$3\" in *menubar*) touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 0; touch '{loaded}'; {run} exit 0 ;;\n  start) case \"$2\" in *menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 5; kill -0 \"$(cat '{pid}' 2>/dev/null)\" 2>/dev/null && exit 0; {run} exit 0 ;;\n  disable) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; esac; exit 0 ;;\n  is-enabled) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
+                "#!/bin/sh\necho \"$@\" >> '{log}'\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  enable) case \"$3\" in *menubar*) touch '{loaded}-menubar'; exit 0 ;; esac; [ -e '{loaded}' ] && exit 0; touch '{loaded}'; {run} exit 0 ;;\n  start) case \"$2\" in *menubar*) exit 0 ;; esac; [ -e '{loaded}' ] || exit 5; kill -0 \"$(cat '{pid}' 2>/dev/null)\" 2>/dev/null && exit 0; {run} exit 0 ;;\n  disable) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] || exit 3; rm -f '{loaded}-menubar' ;; *) rm -f '{loaded}' ;; esac; exit 0 ;;\n  is-enabled) case \"$3\" in *menubar*) [ -e '{loaded}-menubar' ] ;; *) [ -e '{loaded}' ] ;; esac ;;\n  *) exit 0 ;;\nesac\n",
                 log = dir.join("launchctl.log").display(),
                 loaded = dir.join("loaded").display(),
                 pid = dir.join("companion.pid").display(),
@@ -2377,4 +2377,169 @@ fn menubar_on_off_and_status_write_and_load_the_agent_of_the_program_in_its_bund
         text(&init)
     );
     assert!(!plist.exists());
+}
+
+/// What an install puts beside `init`'s work: `~/.local/bin/devtab` linked into the state folder, the marked PATH line
+/// in zsh's and fish's startup files (with lines of the person's own around it), an update's folders.
+fn put_an_install(h: &Home) {
+    use devtab_cli::uninstall::{FISH_PATH_LINE, SH_PATH_LINE};
+    let state = h.state();
+    std::fs::write(state.join("bin/devtab"), "#!/bin/sh\n").unwrap();
+    for folder in ["bin.previous", "versions/0.1.9/bin", "updates/0.1.9"] {
+        std::fs::create_dir_all(state.join(folder)).unwrap();
+    }
+    let link = h.home().join(".local/bin/devtab");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(state.join("bin/devtab"), &link).unwrap();
+    std::fs::write(
+        h.home().join(".zshrc"),
+        format!("# mine\n{SH_PATH_LINE}\nalias ll='ls -l'\n"),
+    )
+    .unwrap();
+    let fish = h.home().join(".config/fish/conf.d/devtab.fish");
+    std::fs::create_dir_all(fish.parent().unwrap()).unwrap();
+    std::fs::write(&fish, format!("{FISH_PATH_LINE}\n")).unwrap();
+}
+
+#[test]
+fn uninstall_undoes_init_and_the_install_and_keeps_the_state() {
+    let h = Home::new("uninstall");
+    std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
+    let init = h.devtab(&["init", "--extension-id", ID], &h.home());
+    assert!(init.status.success(), "{}", text(&init));
+    put_an_install(&h);
+    let manifest = h
+        .home()
+        .join(chrome_dir())
+        .join("NativeMessagingHosts/dev.devtab.companion.json");
+    assert!(manifest.is_file());
+    let state = h.state();
+
+    let out = h.devtab(&["uninstall"], &h.home());
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    // Steps 1–5: Open With and links (asked of the companion: both were off), the menu bar, the companion, the host,
+    // the agent.
+    assert!(
+        t.contains("1. Open With and links\n   Open With was off")
+            && t.contains("\n   Links were off"),
+        "{t}"
+    );
+    assert!(t.contains("3. Companion\n   stopped\n"), "{t}");
+    assert_eq!(h.devtab(&["stop"], &h.home()).status.code(), Some(4));
+    assert!(!manifest.exists(), "{t}");
+    assert!(!h.layout().host_config().exists(), "{t}");
+    assert!(!h.layout().launch_agent_plist().exists(), "{t}");
+    #[cfg(target_os = "macos")]
+    assert!(!h.layout().menu_bar_agent_plist().exists(), "{t}");
+    let calls = h.launchctl_calls();
+    for command in h.commands(ServiceAction::Unload) {
+        assert!(calls.contains(&command), "{command}: {calls}");
+    }
+    // Step 6: the link and the marked lines only; a startup file left with nothing is removed.
+    assert!(
+        std::fs::symlink_metadata(h.home().join(".local/bin/devtab")).is_err(),
+        "{t}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.home().join(".zshrc")).unwrap(),
+        "# mine\nalias ll='ls -l'\n"
+    );
+    assert!(
+        !h.home().join(".config/fish/conf.d/devtab.fish").exists(),
+        "{t}"
+    );
+    // Step 7: the programs and the update's folders; the state stays.
+    for folder in ["bin", "bin.previous", "versions", "updates"] {
+        assert!(!state.join(folder).exists(), "{folder}: {t}");
+    }
+    assert!(state.is_dir());
+    assert!(t.contains("Its state stays in ~/"), "{t}");
+
+    // Again: nothing is left, and each step says so.
+    let again = h.devtab(&["uninstall"], &h.home());
+    let t = text(&again);
+    assert!(again.status.success(), "{t}");
+    for said in [
+        "   none was turned on",
+        "   not running",
+        "   no manifest to remove",
+        "   not set up",
+        "   no ~/.local/bin/devtab",
+        "   no startup file has the line marked # DevTab.Dev",
+        "   no programs in ~/",
+    ] {
+        assert!(t.contains(said), "{said}: {t}");
+    }
+}
+
+#[test]
+fn uninstall_dry_run_changes_nothing_and_runs_nothing() {
+    let h = Home::new("uninstall-dry");
+    let init = h.devtab(&["init", "--yes"], &h.home());
+    assert!(init.status.success(), "{}", text(&init));
+    put_an_install(&h);
+    let before = h.launchctl_calls().len();
+    for args in [
+        &["uninstall", "--dry-run"][..],
+        &["uninstall", "--purge", "--dry-run"][..],
+    ] {
+        let out = h.devtab(args, &h.home());
+        let t = text(&out);
+        assert!(out.status.success(), "{args:?}: {t}");
+        assert!(
+            t.contains("would stop it")
+                && t.contains("would remove ~/.local/bin/devtab")
+                && t.contains("would remove the line marked # DevTab.Dev from ~/.zshrc")
+                && t.contains("(dry run: nothing was removed or run)"),
+            "{args:?}: {t}"
+        );
+    }
+    let calls = h.launchctl_calls()[before..].to_owned();
+    for command in h.commands(ServiceAction::Unload) {
+        assert!(!calls.contains(&command), "{command}: {calls}");
+    }
+    assert!(!calls.contains("bootout"), "{calls}");
+    assert!(h.layout().launch_agent_plist().is_file());
+    assert!(h.state().join("bin/devtab").is_file());
+    assert!(h.state().join("versions/0.1.9").is_dir());
+    assert!(
+        std::fs::symlink_metadata(h.home().join(".local/bin/devtab")).is_ok_and(|m| m.is_symlink())
+    );
+    assert!(
+        std::fs::read_to_string(h.home().join(".zshrc"))
+            .unwrap()
+            .contains("# DevTab.Dev")
+    );
+    assert!(h.devtab(&["status"], &h.home()).status.success());
+}
+
+#[test]
+fn uninstall_purge_asks_first_and_takes_the_whole_state_folder() {
+    let h = Home::new("uninstall-purge");
+    let state = h.state();
+    std::fs::write(state.join("config.toml"), "# projects\n").unwrap();
+    // A link of someone else's is left where it is.
+    let link = h.home().join(".local/bin/devtab");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/true", &link).unwrap();
+    // --yes is for --purge alone.
+    let yes = h.devtab(&["uninstall", "--yes"], &h.home());
+    assert_eq!(yes.status.code(), Some(2), "{}", text(&yes));
+    // Without a terminal, --purge needs --yes, and nothing is removed.
+    let refused = h.devtab(&["uninstall", "--purge"], &h.home());
+    assert_eq!(refused.status.code(), Some(3), "{}", text(&refused));
+    assert!(text(&refused).contains("add --yes"), "{}", text(&refused));
+    assert!(state.join("config.toml").is_file() && state.join("bin").is_dir());
+    let out = h.devtab(&["uninstall", "--purge", "--yes"], &h.home());
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(!state.exists(), "{t}");
+    assert!(t.contains("8. State\n   removed ~/"), "{t}");
+    assert!(
+        t.contains("left ~/.local/bin/devtab: it links to /usr/bin/true"),
+        "{t}"
+    );
+    assert!(std::fs::symlink_metadata(&link).is_ok());
+    assert_eq!(h.launchctl_calls().matches("bootout").count(), 0);
 }

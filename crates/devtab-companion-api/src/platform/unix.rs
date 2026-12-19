@@ -1,8 +1,25 @@
-//! What every unix (macOS, Linux) answers the same way: the home folder's variable and the shape of an absolute
-//! path. Windows has its own answers in `windows.rs`.
+//! What every unix (macOS, Linux) answers the same way: the home folder's variable, the shape of an absolute path,
+//! and where an install puts the command `devtab` for the person's shells. Windows has its own answers in
+//! `windows.rs`.
 
 /// The variables that name the home folder, in order.
 pub const HOME_VARIABLES: &[&str] = &["HOME"];
+
+/// The link to the installed `devtab` in the person's own folder of commands, `~/.local/bin`, which the install
+/// script (`packaging/install.sh.in`) and `packaging/install-dev.sh` make.
+pub const COMMAND_LINK_IN_HOME: &str = ".local/bin/devtab";
+
+/// The shells' startup files, relative to the home folder, the install script may add `~/.local/bin` to `PATH` in:
+/// zsh's (also under `ZDOTDIR`), bash's, the one every other shell reads, and fish's file of its own (under
+/// `XDG_CONFIG_HOME` too).
+pub const STARTUP_FILES_IN_HOME: &[&str] = &[
+    ".zshrc",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".config/fish/conf.d/devtab.fish",
+];
 
 /// Whether `path` has the shape of an absolute path of this system: it starts with `/`.
 pub fn check_absolute(path: &str) -> Result<(), &'static str> {

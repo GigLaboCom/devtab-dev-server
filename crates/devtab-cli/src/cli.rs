@@ -130,6 +130,8 @@ pub enum Command {
     Run(RunArgs),
     #[command(about = h::INSTALL_HOST_ABOUT, long_about = h::INSTALL_HOST_LONG, after_long_help = h::INSTALL_HOST_AFTER)]
     InstallHost(InstallHostArgs),
+    #[command(about = h::UNINSTALL_ABOUT, long_about = h::UNINSTALL_LONG, after_long_help = h::UNINSTALL_AFTER)]
+    Uninstall(UninstallArgs),
     #[command(about = h::START_ABOUT, long_about = h::START_LONG, after_long_help = h::START_AFTER)]
     Start,
     #[command(about = h::STOP_ABOUT, long_about = h::STOP_LONG, after_long_help = h::STOP_AFTER)]
@@ -1296,6 +1298,20 @@ pub struct InstallHostArgs {
     #[arg(long, conflicts_with_all = ["extension_id", "browser_dir"])]
     pub remove: bool,
     /// Print what would be written, and change nothing
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct UninstallArgs {
+    /// Also delete the state folder: your projects list, settings, local history, scratches kept there, the journal
+    /// and the logs
+    #[arg(long)]
+    pub purge: bool,
+    /// With --purge: delete without asking (for scripts and sessions without a terminal)
+    #[arg(long, requires = "purge")]
+    pub yes: bool,
+    /// Print what would be removed and run, and change nothing
     #[arg(long)]
     pub dry_run: bool,
 }

@@ -249,6 +249,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "stop",
         "terminal",
         "trust",
+        "uninstall",
         "untrust",
         "update",
     ];
