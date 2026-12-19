@@ -396,7 +396,7 @@ main() {
         say "The DevTab.Dev companion $version is installed, but devtab init did not finish: devtab doctor says why."
     else
         say "The DevTab.Dev companion $version is installed and set up."
-        say "Go back to DevTab.Dev and press Check again."
+        say "Go back to DevTab.Dev to connect it."
     fi
     if [ "$path_added" = 1 ]; then
         say "In a new terminal the command devtab works (or now: export PATH=\"\$HOME/.local/bin:\$PATH\")."
