@@ -63,6 +63,9 @@ and git marks, and its own watching of the projects' files.
   go on. `devtab history status` and `devtab doctor` say how each project is watched; `devtab history watch server`
   goes back to the server's history for one release. A previous version does not read the two new files and shows
   the server's points as before.
+- New: a release's programs name the product's links: the website on the last line of `devtab --help` and
+  `devtab status`; the website, the source on GitHub, what is new in this version (its GitHub release, these notes)
+  and where to report a problem in `devtab about`; Website, Source on GitHub and Report a Problem in the menu bar.
 - The companion's own watching (`crates/devtab-watch`) is derived from OpenIDEA's `crates/ide-vfs/src/watch.rs` and
   `rules.rs` at commit `bf36cc08`, with changes: no IDE events, a batch type of its own, lost events and a full queue
   reported as a rescan, the pauses as parameters, `.ignore` files not read, no paths in the log.

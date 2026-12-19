@@ -638,7 +638,7 @@ the build lacks shows nothing; a build with none — `cargo run`, the tests, `pa
 | Variable | Shown in | The release build's value |
 |---|---|---|
 | `DEVTAB_LINK_SITE` | the last line of `devtab --help` and `devtab status`; `devtab about`; the menu bar's "Website" | the repository variable `DEVTAB_LINK_SITE` |
-| `DEVTAB_LINK_SOURCE` | `devtab about`; the menu bar's "Source on GitHub" | this repository's page (`github.server_url`/`github.repository`) |
+| `DEVTAB_LINK_SOURCE` | `devtab about`, with the release of its version (`<source>/releases/tag/v<version>`, the notes from CHANGELOG.md); the menu bar's "Source on GitHub" | this repository's page (`github.server_url`/`github.repository`) |
 | `DEVTAB_LINK_ISSUES` | `devtab about`; the menu bar's "Report a Problem" | the repository variable `DEVTAB_LINK_ISSUES` |
 
 `docs/commands.md`, `man/` and `completions/` are made from the command tree without the links, so they do not change
