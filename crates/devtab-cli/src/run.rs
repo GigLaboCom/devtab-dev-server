@@ -3370,10 +3370,12 @@ fn loaded_words(line: &str) -> &str {
 /// Where an install puts the menu bar program, for the sentence that says it is missing.
 #[cfg(target_os = "macos")]
 const MENU_BAR_MISSING: &str = "DevTab.Dev Companion.app is neither in the state folder's bin/helpers.noindex/ nor \
-                                next to devtab: install the companion again (packaging/install-dev.sh)";
+                                next to devtab: install the companion again (the install script, or \
+                                packaging/install-dev.sh for a development install)";
 #[cfg(target_os = "linux")]
 const MENU_BAR_MISSING: &str = "devtab-menubar is neither in the state folder's bin/ nor next to devtab: install the \
-                                companion again (packaging/install-dev.sh)";
+                                companion again (the install script, or packaging/install-dev.sh for a development \
+                                install)";
 #[cfg(target_os = "windows")]
 const MENU_BAR_MISSING: &str = "devtab-menubar.exe is neither in the state folder's bin\\ nor next to devtab.exe: \
                                 build it (`cargo build --release -p devtab-menubar`) and copy it there";
