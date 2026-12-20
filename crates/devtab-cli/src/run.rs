@@ -3284,13 +3284,30 @@ pub(crate) fn uid(layout: &Layout) -> Option<u32> {
     devtab_companion_api::platform::user_id(&layout.home)
 }
 
+/// How another program is run and waited for: to its end ([`to_its_end`]), or for a limited time by the helper of an
+/// update, which must come to its own end (`update::apply`).
+pub(crate) type RunProgram<'a> =
+    &'a dyn Fn(&mut std::process::Command) -> std::io::Result<std::process::ExitStatus>;
+
+/// Runs `command` and waits until it ends, however long that takes: what the person's own commands do.
+pub(crate) fn to_its_end(
+    command: &mut std::process::Command,
+) -> std::io::Result<std::process::ExitStatus> {
+    command.status()
+}
+
 pub(crate) fn run_launchctl(args: &[String]) -> Result<bool, Fail> {
-    let status = std::process::Command::new(launchctl())
+    run_launchctl_by(args, &to_its_end)
+}
+
+fn run_launchctl_by(args: &[String], run: RunProgram<'_>) -> Result<bool, Fail> {
+    let mut command = std::process::Command::new(launchctl());
+    command
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::null());
+    let status = run(&mut command)
         .map_err(|e| fail(EXIT_FAILED, format!("{SERVICE_TOOL} cannot be run: {e}")))?;
     Ok(status.success())
 }
@@ -3317,8 +3334,19 @@ pub(crate) fn run_service(
     label: &str,
     file: &Path,
 ) -> Result<bool, Fail> {
+    run_service_by(uid, action, label, file, &to_its_end)
+}
+
+/// [`run_service`], each command run by `run`.
+pub(crate) fn run_service_by(
+    uid: u32,
+    action: ServiceAction,
+    label: &str,
+    file: &Path,
+    run: RunProgram<'_>,
+) -> Result<bool, Fail> {
     for args in service_commands(action, label, uid, &file.to_string_lossy()) {
-        if !run_launchctl(&args)? {
+        if !run_launchctl_by(&args, run)? {
             return Ok(false);
         }
     }
@@ -3629,9 +3657,12 @@ pub(crate) fn gone(layout: &Layout) -> bool {
 /// are copied again (`integrate-refresh`, where the supervisor compares them: Windows, macOS and Linux). Says only what
 /// it did: nothing when every helper is this build's or none is on.
 pub(crate) fn refresh_helpers(layout: &Layout) {
-    match admin(layout, &AdminRequest::IntegrateRefresh)
-        .and_then(parse::<devtab_companion_api::admin::IntegrationShown>)
-    {
+    say_refreshed(admin(layout, &AdminRequest::IntegrateRefresh));
+}
+
+/// What [`refresh_helpers`] says of the supervisor's `answer`.
+pub(crate) fn say_refreshed(answer: Result<Value, Fail>) {
+    match answer.and_then(parse::<devtab_companion_api::admin::IntegrationShown>) {
         Ok(shown) => {
             for line in &shown.done {
                 println!("   {line}");
@@ -3955,7 +3986,7 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
         let _ = uid;
         if let Some(program) = menu_bar_program(layout)
             && devtab_companion_api::autostart::os::read(layout, &program).registered
-            && !menu_bar_running(layout)
+            && !menu_bar_running(layout, &to_its_end)
         {
             end_menu_bar_quit(layout);
             spawn_menu_bar(layout, &program);
@@ -3975,24 +4006,21 @@ fn start_menu_bar(layout: &Layout, uid: u32) {
 
 /// After an update (`devtab update apply`): the menu bar program that runs is started again on its new file — on macOS
 /// its agent restarted when it is loaded (`launchctl kickstart -k`), on Linux and Windows the running program ended and
-/// started again. Nothing when it is off or does not run.
-pub(crate) fn restart_menu_bar(layout: &Layout) {
+/// started again. Nothing when it is off or does not run. Every other program is run by `run`.
+pub(crate) fn restart_menu_bar(layout: &Layout, run: RunProgram<'_>) {
     #[cfg(target_os = "macos")]
-    if let Some(uid) = uid(layout)
-        && launchctl_loaded(layout, MENU_BAR_LAUNCHD_LABEL) == Some(true)
-    {
-        let _ = run_service(
-            uid,
-            ServiceAction::Restart,
-            MENU_BAR_LAUNCHD_LABEL,
-            Path::new(""),
-        );
+    if let Some(uid) = uid(layout) {
+        let agent =
+            |action| run_service_by(uid, action, MENU_BAR_LAUNCHD_LABEL, Path::new(""), run);
+        if agent(ServiceAction::Loaded).is_ok_and(|loaded| loaded) {
+            let _ = agent(ServiceAction::Restart);
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    if menu_bar_running(layout)
+    if menu_bar_running(layout, run)
         && let Some(program) = menu_bar_program(layout)
     {
-        stop_menu_bar(layout, &program);
+        stop_menu_bar(layout, &program, run);
         spawn_menu_bar(layout, &program);
     }
 }
@@ -4117,19 +4145,19 @@ fn menubar_autostart(layout: &Layout, state: Option<AutostartState>) -> Done {
 /// Whether a menu bar program of this user runs (Linux: `pgrep`; Windows: the lock `run\\menubar.lock` is held — a
 /// running program keeps it locked for its whole life, `startup::start` of `devtab-menubar`).
 #[cfg(not(target_os = "macos"))]
-fn menu_bar_running(layout: &Layout) -> bool {
+fn menu_bar_running(layout: &Layout, run: RunProgram<'_>) -> bool {
     #[cfg(target_os = "linux")]
     {
         let _ = layout;
-        std::process::Command::new("pgrep")
+        run(std::process::Command::new("pgrep")
             .args(["-x", "-u", &uid_string(), "devtab-menubar"])
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+            .stderr(std::process::Stdio::null()))
+        .is_ok_and(|s| s.success())
     }
     #[cfg(windows)]
     {
+        let _ = run;
         // Opened for reading only, never created: no file, no program. Its lock is released with the handle.
         std::fs::File::open(layout.menu_bar_lock())
             .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
@@ -4145,22 +4173,26 @@ fn uid_string() -> String {
 
 /// Ends the running menu bar program (Linux: SIGTERM, then a wait of up to 3 seconds; Windows: its `--quit`).
 #[cfg(not(target_os = "macos"))]
-fn stop_menu_bar(layout: &Layout, program: &Path) {
+fn stop_menu_bar(layout: &Layout, program: &Path, run: RunProgram<'_>) {
     #[cfg(target_os = "linux")]
     {
         let _ = program;
-        let _ = std::process::Command::new("pkill")
-            .args(["-x", "-u", &uid_string(), "devtab-menubar"])
-            .status();
+        let _ = run(std::process::Command::new("pkill").args([
+            "-x",
+            "-u",
+            &uid_string(),
+            "devtab-menubar",
+        ]));
         let deadline = Instant::now() + Duration::from_secs(3);
-        while menu_bar_running(layout) && Instant::now() < deadline {
+        while menu_bar_running(layout, run) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
     #[cfg(windows)]
     {
         let _ = layout;
-        if crate::windows::quit_menu_bar(program) == crate::windows::MenuBarQuit::StillRunning {
+        if crate::windows::quit_menu_bar(program, run) == crate::windows::MenuBarQuit::StillRunning
+        {
             println!("   the menu bar program did not quit within 5 seconds");
         }
     }
@@ -4277,7 +4309,7 @@ fn menubar_on_entry(layout: &Layout, dry_run: bool) -> Done {
     end_menu_bar_quit(layout);
     #[cfg(windows)]
     crate::windows::note_app_user_model_ids(&crate::windows::app_user_model_ids_note(layout));
-    stop_menu_bar(layout, &program);
+    stop_menu_bar(layout, &program, &to_its_end);
     spawn_menu_bar(layout, &program);
     #[cfg(windows)]
     let place = crate::windows::tray_place_words(true);
@@ -4309,7 +4341,7 @@ fn menubar_off_entry(layout: &Layout, dry_run: bool) -> Done {
         return Ok(());
     }
     if let Some(p) = &program {
-        stop_menu_bar(layout, p);
+        stop_menu_bar(layout, p, &to_its_end);
     }
     if old {
         menubar_off_agent(layout, false, false)?;
@@ -4414,7 +4446,8 @@ fn menubar_on_agent(layout: &Layout, dry_run: bool) -> Done {
         // Windows: the running program quits first, its icon with it, and the task only starts it; the task is ended
         // and started when it did not quit (an older build has nothing to ask).
         #[cfg(windows)]
-        let quit = crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::Quit;
+        let quit = crate::windows::quit_menu_bar(&program, &to_its_end)
+            == crate::windows::MenuBarQuit::Quit;
         #[cfg(not(windows))]
         let quit = false;
         let action = if quit {
@@ -4526,7 +4559,8 @@ fn menubar_off_agent(layout: &Layout, dry_run: bool, say: bool) -> Done {
     // it); ending the task stays the fallback.
     #[cfg(windows)]
     if let Some(program) = menu_bar_program(layout)
-        && crate::windows::quit_menu_bar(&program) == crate::windows::MenuBarQuit::StillRunning
+        && crate::windows::quit_menu_bar(&program, &to_its_end)
+            == crate::windows::MenuBarQuit::StillRunning
     {
         println!("The menu bar program did not quit within 5 seconds: it is ended.");
     }
@@ -4611,7 +4645,7 @@ fn menubar_status_rest(layout: &Layout) {
     #[cfg(windows)]
     println!(
         "icon         {}",
-        crate::windows::tray_place_words(menu_bar_running(layout))
+        crate::windows::tray_place_words(menu_bar_running(layout, &to_its_end))
     );
     #[cfg(target_os = "linux")]
     for line in linux_desktop_lines() {

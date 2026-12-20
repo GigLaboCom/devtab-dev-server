@@ -9,8 +9,9 @@
 //!   [`HEALTH_WAIT_MS`] (120 s: a real start of the server fits in it) for the new version to answer on `admin.sock`
 //!   with its server running — then the highest installed version rises, the menu bar program starts again, the
 //!   "Open With" helpers are copied again as `devtab init` does, and the kept files and older leftovers go; or the
-//!   swap goes back, the kept files are put back, the service starts again, and the version is refused from then on
-//!   (`refused_versions`, the reason a word for the journal's `update-rollback`).
+//!   swap goes back, the kept files are put back, the version is refused from then on (`refused_versions`, the reason a
+//!   word for the journal's `update-rollback`), and the service starts again. The refusal is written before that start,
+//!   which may hang and which reads it.
 //! - [`recover`] (the supervisor, at every start): finishes what a helper that died left — installed when the new
 //!   version is the one that runs, swapped back otherwise.
 //!
@@ -21,10 +22,11 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use devtab_companion_api::layout::Layout;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::EXIT_RESTART_FOR_UPDATE;
-use super::job::{Job, Step};
+use super::job::{Job, Refusal, Step};
 use super::state_before;
 use super::swap::{self, Folders, Mode, Point, Stop, SwapError, marker, prepared_bin};
 use super::sys;
@@ -45,6 +47,10 @@ pub const POLL_MS: u64 = 250;
 /// How long one question to the supervisor may take, all of it: the connection, the question and the whole answer. A
 /// version that hangs may take the connection and never answer; the waits above go on, and end, without it.
 pub const ASK_WAIT_MS: u64 = 5_000;
+
+/// How long one command the helper runs may take (the service manager's, the menu bar program's), and the renewing of
+/// the "Open With" helpers, which the supervisor does while the helper waits. A command that takes longer is ended.
+pub const COMMAND_WAIT_MS: u64 = 120_000;
 
 /// The name of the helper's copy in `updates/<version>/` where a running program's file cannot be replaced.
 pub const HELPER_COPY: &str = "devtab-update-helper";
@@ -120,11 +126,13 @@ pub trait Supervisor {
 /// The service manager and the programs around the supervisor.
 pub trait Service {
     /// The supervisor's agent started again (launchd `kickstart -k`, `systemctl --user restart`, the task ended and
-    /// run).
+    /// run), each command within [`COMMAND_WAIT_MS`].
     fn restart_companion(&self) -> Result<(), String>;
-    /// The menu bar program started again on its new file, when it runs (or its agent is loaded). Best effort.
+    /// The menu bar program started again on its new file, when it runs (or its agent is loaded). Best effort: it
+    /// always returns, each command within [`COMMAND_WAIT_MS`].
     fn restart_menu_bar(&self);
-    /// The "Open With" helpers' copies renewed as `devtab init` does (`integrate-refresh`). Best effort.
+    /// The "Open With" helpers' copies renewed as `devtab init` does (`integrate-refresh`). Best effort: it always
+    /// returns, within [`COMMAND_WAIT_MS`].
     fn refresh_helpers(&self);
 }
 
@@ -223,6 +231,7 @@ pub fn hand_over(
         mode: None,
         replaced: Vec::new(),
         added: Vec::new(),
+        refused: None,
     };
     job.write(layout).map_err(HandOverError::Job)?;
     let program = helper_program(layout, &offer.version);
@@ -248,11 +257,12 @@ pub fn hand_over(
 }
 
 /// Why the update was undone.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Rollback {
     /// The new version did not answer with its server running in [`HEALTH_WAIT_MS`].
     NotHealthy,
-    /// The service manager did not start the service.
+    /// The service manager did not start the service, or did not end within [`COMMAND_WAIT_MS`].
     RestartFailed(String),
     /// `bin` could not be swapped all the way.
     SwapFailed(String),
@@ -350,41 +360,40 @@ pub fn apply(
     }
     // The files the new version may rewrite at its start, for a rollback to put back (nothing swapped yet).
     if let Err(e) = state_before::keep(layout, version) {
-        return Ok(roll_back(
+        return roll_back(
             layout,
             &mut job,
             seams,
             Rollback::SwapFailed(format!("the state files could not be kept: {e}")),
-        ));
+            stop,
+        );
     }
     match swap::swap_in(layout, &mut job, mode, seams.folders, &mut *stop) {
         Ok(()) => {}
         Err(SwapError::Stopped(point)) => return Err(ApplyError::Stopped(point)),
         Err(e) => {
-            return Ok(roll_back(
+            return roll_back(
                 layout,
                 &mut job,
                 seams,
                 Rollback::SwapFailed(e.to_string()),
-            ));
+                stop,
+            );
         }
     }
     if let Err(why) = seams.service.restart_companion() {
-        return Ok(roll_back(
-            layout,
-            &mut job,
-            seams,
-            Rollback::RestartFailed(why),
-        ));
+        return roll_back(layout, &mut job, seams, Rollback::RestartFailed(why), stop);
     }
+    // Before the step is written: whoever sees the step knows that the wait has begun.
+    let deadline = seams.clock.now_ms().saturating_add(HEALTH_WAIT_MS);
     job.at(Step::Restarted, layout).map_err(ApplyError::Job)?;
     if stop("after-restart") {
         return Err(ApplyError::Stopped("after-restart"));
     }
-    if healthy(version, seams) {
+    if healthy(version, seams, deadline) {
         Ok(installed(layout, version, seams))
     } else {
-        Ok(roll_back(layout, &mut job, seams, Rollback::NotHealthy))
+        roll_back(layout, &mut job, seams, Rollback::NotHealthy, stop)
     }
 }
 
@@ -404,9 +413,9 @@ fn wait_gone(pid: u32, seams: &Seams<'_>) -> Result<(), ApplyError> {
     }
 }
 
-/// Whether `version` answers with its server running within [`HEALTH_WAIT_MS`] (a start of the server fits in it).
-fn healthy(version: &Version, seams: &Seams<'_>) -> bool {
-    let deadline = seams.clock.now_ms().saturating_add(HEALTH_WAIT_MS);
+/// Whether `version` answers with its server running before `deadline`, [`HEALTH_WAIT_MS`] after its start was asked (a
+/// start of the server fits in it).
+fn healthy(version: &Version, seams: &Seams<'_>, deadline: u64) -> bool {
     let expected = version.to_string();
     loop {
         if let Asked::Answered(answer) = seams.supervisor.ask()
@@ -433,22 +442,51 @@ fn installed(layout: &Layout, version: &Version, seams: &Seams<'_>) -> Applied {
     }
 }
 
-/// Back to the old version: the swap undone, the state files it had put back, the service started again, the version
-/// refused.
-fn roll_back(layout: &Layout, job: &mut Job, seams: &Seams<'_>, reason: Rollback) -> Applied {
-    let _ = swap::swap_back(layout, job, seams.folders);
-    let _ = state_before::restore(layout, &job.version);
-    let _ = seams.service.restart_companion();
-    let at_ms = seams.clock.now_ms();
-    refuse(layout, &job.version, &reason, at_ms);
-    Applied::RolledBack {
-        version: job.version.clone(),
+/// Back to the old version: the swap undone, the state files it had put back, the version refused and its job over, and
+/// only then the service started again: that command may hang, and the version it starts reads how the update ended.
+/// The job says from the first step on why the version is refused, so a helper that dies here leaves the next start
+/// ([`recover`]) the same refusal to write, never a second one.
+fn roll_back(
+    layout: &Layout,
+    job: &mut Job,
+    seams: &Seams<'_>,
+    reason: Rollback,
+    stop: Stop<'_>,
+) -> Result<Applied, ApplyError> {
+    let refusal = Refusal {
         reason,
+        at_ms: seams.clock.now_ms(),
+    };
+    job.refused = Some(refusal.clone());
+    let _ = swap::swap_back(layout, job, seams.folders);
+    if stop("back-swapped") {
+        return Err(ApplyError::Stopped("back-swapped"));
     }
+    let _ = state_before::restore(layout, &job.version);
+    refuse(layout, &job.version, &refusal);
+    if stop("back-refused") {
+        return Err(ApplyError::Stopped("back-refused"));
+    }
+    drop_refused(layout, &job.version);
+    if stop("back-dropped") {
+        return Err(ApplyError::Stopped("back-dropped"));
+    }
+    let _ = seams.service.restart_companion();
+    Ok(Applied::RolledBack {
+        version: job.version.clone(),
+        reason: refusal.reason,
+    })
 }
 
-fn refuse(layout: &Layout, version: &Version, reason: &Rollback, at_ms: u64) {
-    remember(layout, |state| state.refuse(version, reason.code(), at_ms));
+/// The refusal in `update-state.json`; written twice, it is still one.
+fn refuse(layout: &Layout, version: &Version, refusal: &Refusal) {
+    remember(layout, |state| {
+        state.refuse(version, refusal.reason.code(), refusal.at_ms);
+    });
+}
+
+/// What a refused version leaves: its programs, its job and its download.
+fn drop_refused(layout: &Layout, version: &Version) {
     let _ = remove_all(&layout.versions().join(version.to_string()));
     finish(layout, version);
 }
@@ -543,10 +581,16 @@ pub fn recover(
         return Ok(Recovered::NotSwapped { version });
     }
     let _ = state_before::restore(layout, &version);
-    refuse(layout, &version, &Rollback::Interrupted, at_ms);
+    // The helper's own refusal, when it had decided to take the version back before it died.
+    let refusal = job.refused.unwrap_or(Refusal {
+        reason: Rollback::Interrupted,
+        at_ms,
+    });
+    refuse(layout, &version, &refusal);
+    drop_refused(layout, &version);
     Ok(Recovered::RolledBack {
         version,
-        reason: Rollback::Interrupted,
+        reason: refusal.reason,
     })
 }
 

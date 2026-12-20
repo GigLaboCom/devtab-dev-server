@@ -278,6 +278,7 @@ impl Home {
             mode: None,
             replaced: Vec::new(),
             added: Vec::new(),
+            refused: None,
         };
         job.write(&self.layout).unwrap();
         job

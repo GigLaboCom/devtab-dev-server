@@ -8,8 +8,8 @@
 
 mod apply;
 
-/// For its test on every system (`tests/update_ask.rs`), which needs a process of its own.
-pub use apply::ask_within;
+/// For their test on every system (`tests/update_ask.rs`), which needs a process of its own.
+pub use apply::{ask_within, status_within};
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -309,7 +309,7 @@ fn came_back(layout: &Layout, version: &str, before: Option<u32>, known: &Update
                 .ok()
                 .and_then(|state| refused_since(known, &state, version));
             if let Some(reason) = refused
-                && Some(status.pid) != before
+                && runs_again(&status, before, version)
             {
                 return Ended::Rolled(reason);
             }
@@ -317,6 +317,12 @@ fn came_back(layout: &Layout, version: &str, before: Option<u32>, known: &Update
         std::thread::sleep(Duration::from_millis(500));
     }
     Ended::Silent
+}
+
+/// Whether the version before runs again: not the process that left for its helper (`before`), and not `version`, which
+/// may still answer, its server not running, between its refusal and its end.
+fn runs_again(status: &Status, before: Option<u32>, version: &str) -> bool {
+    Some(status.pid) != before && status.companion != version
 }
 
 /// Why `version` was refused between `known` and `now`; a refusal `known` already has is an earlier installation's. Told
@@ -513,6 +519,22 @@ mod tests {
                 Some("not-healthy")
             );
         }
+    }
+
+    /// The refusal is written before the version before is started again: until that one answers, the command waits.
+    #[test]
+    fn the_version_before_runs_again_only_once_it_answers() {
+        let status = |companion: &str, pid: u32| -> Status {
+            serde_json::from_value(serde_json::json!({
+                "companion": companion, "pid": pid, "startedBy": "terminal", "serverState": "restarting",
+                "serverVersion": null, "projects": 0, "browserConnections": 0, "problems": [],
+            }))
+            .unwrap()
+        };
+        assert!(!runs_again(&status("0.2.0", 7), Some(7), "0.3.0"));
+        assert!(!runs_again(&status("0.3.0", 8), Some(7), "0.3.0"));
+        assert!(runs_again(&status("0.2.0", 9), Some(7), "0.3.0"));
+        assert!(runs_again(&status("0.2.0", 9), None, "0.3.0"));
     }
 
     #[test]
