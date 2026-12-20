@@ -35,7 +35,7 @@ pub trait SystemCheck {
 pub enum CheckFailed {
     /// A program did not say the statement's version (or could not be run).
     Version { program: String, said: String },
-    /// macOS: a Mach-O is not signed by the team, or not whole, or without the hardened runtime.
+    /// macOS: a file that can run is not signed by the team, or not whole, or without the hardened runtime.
     Signature { file: String, why: String },
     /// macOS: the running program has no team to hold the new ones to.
     NotSigned,
@@ -156,6 +156,25 @@ fn check(
     team: &Team,
     checks: &dyn SystemCheck,
 ) -> Result<(), CheckFailed> {
+    // The signatures first: nothing of the archive runs before they hold.
+    match team {
+        Team::NotNeeded => {}
+        Team::None => return Err(CheckFailed::NotSigned),
+        Team::Of(team) => {
+            for file in code_files(bin) {
+                checks
+                    .signature(&file, team)
+                    .map_err(|why| CheckFailed::Signature {
+                        file: file
+                            .strip_prefix(bin)
+                            .unwrap_or(&file)
+                            .display()
+                            .to_string(),
+                        why,
+                    })?;
+            }
+        }
+    }
     for program in ["devtabd", "devtab"] {
         let path = bin.join(format!("{program}{exe}"));
         let expected = format!("{program} {version}");
@@ -169,29 +188,12 @@ fn check(
             });
         }
     }
-    match team {
-        Team::NotNeeded => Ok(()),
-        Team::None => Err(CheckFailed::NotSigned),
-        Team::Of(team) => {
-            for file in mach_o_files(bin) {
-                checks
-                    .signature(&file, team)
-                    .map_err(|why| CheckFailed::Signature {
-                        file: file
-                            .strip_prefix(bin)
-                            .unwrap_or(&file)
-                            .display()
-                            .to_string(),
-                        why,
-                    })?;
-            }
-            Ok(())
-        }
-    }
+    Ok(())
 }
 
-/// Every Mach-O file under `dir` (not through links), in a stable order.
-pub fn mach_o_files(dir: &Path) -> Vec<PathBuf> {
+/// Every file under `dir` (not through links) that can run: a Mach-O, or any file marked executable — a script in a
+/// program's place is no Mach-O, and `codesign` refuses it. In a stable order.
+pub fn code_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -204,7 +206,7 @@ pub fn mach_o_files(dir: &Path) -> Vec<PathBuf> {
             };
             if kind.is_dir() {
                 folders.push(entry.path());
-            } else if kind.is_file() && is_mach_o(&entry.path()) {
+            } else if kind.is_file() && (is_mach_o(&entry.path()) || is_executable(&entry)) {
                 found.push(entry.path());
             }
         }
@@ -223,6 +225,22 @@ fn is_mach_o(path: &Path) -> bool {
             u32::from_be_bytes(head),
             0xFEED_FACE | 0xFEED_FACF | 0xCEFA_EDFE | 0xCFFA_EDFE | 0xCAFE_BABE | 0xBEBA_FECA
         )
+}
+
+/// Whether the file is marked executable (Unix: any execute bit).
+#[cfg(unix)]
+fn is_executable(entry: &fs::DirEntry) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    // A file whose mode cannot be read is held to the signature too.
+    entry
+        .metadata()
+        .map_or(true, |meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Windows has no such mark, and no team to hold a program to.
+#[cfg(not(unix))]
+fn is_executable(_entry: &fs::DirEntry) -> bool {
+    false
 }
 
 #[cfg(test)]

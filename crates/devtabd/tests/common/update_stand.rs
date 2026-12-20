@@ -150,6 +150,7 @@ impl UpdateSystem for Stand {
     ) -> Result<Prepared, PrepareError> {
         let checks = FakeChecks {
             signed: std::cell::RefCell::new(Vec::new()),
+            ran: std::cell::RefCell::default(),
             unsigned: Vec::new(),
         };
         prepare::prepare(
