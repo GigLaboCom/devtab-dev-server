@@ -12,7 +12,7 @@ use devtab_companion_api::admin::TerminalPosition;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::limits::Limits;
-use devtab_companion_api::methods::{ProjectClass, ProjectRunState, Via};
+use devtab_companion_api::methods::{ProjectClass, ProjectRunState, ServerRunState, Via};
 use devtab_server_client::{AbsPath, Command, Window};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -88,7 +88,8 @@ pub struct Supervisor {
     /// Held by each job of the history and by a purge: a purge never runs in the middle of a job.
     pub history_turn: Mutex<()>,
     /// Held from writing a project's history term into the server's settings until the server answered its opening
-    /// (it reads the file while it opens the project): two openings never mix their values.
+    /// (it reads the file while it opens the project) and the project's state was noted: two openings never mix their
+    /// values, and the state kept is the last opening's.
     server_open: Mutex<()>,
     /// When retention last ran.
     retention_ms: AtomicU64,
@@ -1180,8 +1181,12 @@ impl Supervisor {
         why: Option<crate::snapshots::Opened>,
     ) -> ProjectRunState {
         let now = self.clock.now_ms();
+        let actual = devtab_companion_api::platform::canonicalize(&entry.root);
+        // Until the state is noted below: a project added while the server starts is opened by `add` (refused, the
+        // server is not ready) and by `server_ready`, and the refusal must not be noted over the opening.
+        let opening = lock(&self.server_open);
         let state = match (
-            devtab_companion_api::platform::canonicalize(&entry.root),
+            actual,
             Window::for_project(&entry.id),
             AbsPath::new(entry.root.clone()),
         ) {
@@ -1189,7 +1194,6 @@ impl Supervisor {
                 ProjectRunState::Error
             }
             (Ok(actual), Some(window), Some(root)) if actual == entry.root => {
-                let _open = lock(&self.server_open);
                 if let Err(e) = self.write_server_settings(&entry.id) {
                     tracing::warn!(
                         "{} not opened: the server's settings could not be written",
@@ -1226,6 +1230,7 @@ impl Supervisor {
                 active_ms: now,
             },
         );
+        drop(opening);
         if state == ProjectRunState::Open
             && let Some(why) = why
         {
@@ -1259,8 +1264,9 @@ impl Supervisor {
     }
 
     /// Reopens projects that are due (see `reopen_due`) — unless their settings layer changed what the server keeps
-    /// (S8): then the reopening is skipped and the problem shown — and opens projects whose layer was refused once
-    /// the person removed the keys.
+    /// (S8): then the reopening is skipped and the problem shown — and opens the projects that are not open: one whose
+    /// layer was refused once the person removed the keys, and one the server did not open (a command over its limit
+    /// on a busy machine, say), which nothing else would open again before `devtabd` starts anew.
     pub fn maintain(&self) {
         // A project's folder that came back is watched again, one that went is not.
         self.history.sync_watching(self);
@@ -1272,11 +1278,12 @@ impl Supervisor {
         self.write_history_report(false);
         let now = self.clock.now_ms();
         let entries = lock(&self.config).projects.clone();
+        // While the server starts nothing opens, and `server_ready` opens every project.
+        let running = self.server.status().state == ServerRunState::Running;
         for entry in entries {
-            let refused = lock(&self.project_problems).contains_key(&entry.id);
             let state = lock(&self.runtime).get(&entry.id).map(|r| r.state);
-            if refused && state == Some(ProjectRunState::Error) {
-                if self.layer_allows(&entry) {
+            if state == Some(ProjectRunState::Error) {
+                if self.layer_allows(&entry) && running {
                     self.open_project_as(&entry, Some(crate::snapshots::Opened::Retried));
                 }
                 continue;

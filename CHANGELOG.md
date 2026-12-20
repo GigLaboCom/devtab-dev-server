@@ -56,6 +56,9 @@ and git marks, and its own watching of the projects' files.
   one; `devtab history status` shows them, and so does the extension's Settings. They are `[history]` in
   `config.toml`, which versions 0.1.x do not read: before installing one of those by hand, see "Undo" in
   [docs/guide/updates.md](docs/guide/updates.md).
+- Fixed: a project the server did not open once — a busy machine right after the start, say — stayed in `error`
+  until the companion started again or the next day's reopening; the companion now tries it again every minute. And a
+  project added at the very moment the server became ready could stay in `error` although the server had it open.
 - Fixed: `git.hunks` of a folder that `git.status` lists (a repository inside the project) answers
   `reason: submodule` instead of failing, so the page's Commit view shows the chunks of the other files again.
 - Changed: the companion watches every added project's files itself and records the changes made outside the page in

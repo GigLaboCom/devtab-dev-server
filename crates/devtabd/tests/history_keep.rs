@@ -18,7 +18,7 @@ mod common;
 use common::{FakeServer, Harness, PROJECT};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse, HistoryKeepFrom, HistoryKept};
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, Via};
-use devtab_server_client::Command;
+use devtab_server_client::{Command, ServerError};
 use devtabd::config::{HistoryKeep, ProjectEntry};
 use devtabd::snapshots::store::Before;
 use devtabd::state::lock;
@@ -175,6 +175,37 @@ fn a_project_whose_settings_cannot_be_written_is_not_opened_and_is_tried_again()
     assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
     let problems = h.result("companion.state", json!({}))["problems"].clone();
     assert_eq!(problems, json!([]), "{problems}");
+}
+
+#[test]
+fn a_project_the_server_did_not_open_once_is_opened_within_a_minute() {
+    let h = Harness::new("se-open-again");
+    let fail = Arc::new(Mutex::new(Some(ServerError::Timeout)));
+    let answer = fail.clone();
+    h.server.set_answer(move |command| match command {
+        Command::OpenProject { .. } => match answer.lock().unwrap().clone() {
+            Some(e) => Err(e),
+            None => Ok(serde_json::Value::Null),
+        },
+        other => FakeServer::default_answer(other),
+    });
+    let openings = || {
+        let calls = h.server.calls();
+        calls.iter().filter(|c| *c == "open_project").count()
+    };
+    h.sup.open_all();
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Error);
+    // Still failing a minute later: tried once more.
+    h.sup.maintain();
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Error);
+    assert_eq!(openings(), 2);
+    // The server opens it now: the minute's look is enough, nothing else has to happen.
+    *fail.lock().unwrap() = None;
+    h.sup.maintain();
+    assert_eq!(h.sup.project_state(PROJECT), ProjectRunState::Open);
+    // Open: not opened again before its daily reopening.
+    h.sup.maintain();
+    assert_eq!(openings(), 3);
 }
 
 fn keep_request(project: Option<&str>, days: Option<u32>, yes: bool) -> AdminRequest {
