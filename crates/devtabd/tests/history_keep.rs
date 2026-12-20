@@ -15,7 +15,7 @@
 
 mod common;
 
-use common::{FakeServer, Harness, PROJECT};
+use common::{Canonical as _, FakeServer, Harness, PROJECT};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse, HistoryKeepFrom, HistoryKept};
 use devtab_companion_api::methods::{ProjectClass, ProjectRunState, Via};
 use devtab_server_client::{Command, ServerError};
@@ -107,7 +107,7 @@ fn watch_openings(h: &Harness) -> Seen {
 fn add_other(h: &Harness) -> PathBuf {
     let root = h.dir.path().join("other");
     std::fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = root.canonical().unwrap();
     lock(&h.sup.config).projects.push(ProjectEntry {
         id: OTHER.into(),
         root: root.clone(),

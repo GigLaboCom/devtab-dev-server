@@ -18,7 +18,7 @@ mod common;
 use common::Canonical as _;
 
 use common::{Harness, repo};
-use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+use devtab_companion_api::admin::{AdminRequest, AdminResponse, HistoryWatch};
 use devtab_companion_api::methods::{CreatedVia, LocationMode};
 use devtabd::policy::locations::{FolderRules, check_folder, check_name};
 use serde_json::{Value, json};
@@ -281,7 +281,13 @@ fn inside_means_the_canonical_root_inside_the_canonical_folder() {
 
 #[test]
 fn a_folder_that_moved_is_lost_and_trusts_nothing() {
-    let h = Harness::new("lost");
+    // Windows renames no folder while something in it is open, and the companion's own watching keeps the project's
+    // folder open: there the folder moves while nothing watches it.
+    let h = Harness::with_config("lost", |c| {
+        if cfg!(windows) {
+            c.history.watch = HistoryWatch::Server;
+        }
+    });
     let work = h.dir.path().join("work");
     let app = repo(&work, "app");
     ok(&h, &trust(&h, &work, Some("Work"), None));
