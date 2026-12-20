@@ -1151,6 +1151,7 @@ fn the_project_s_own_watcher_hands_its_batches_to_the_pipeline() {
 /// Every event of the debug log on this thread while `f` runs, as text. One subscriber for the whole process, set once:
 /// a subscriber of one thread only (`with_default`) can miss events while other tests run, as the interest of each
 /// place that logs is kept for every thread.
+#[cfg(unix)] // as the one test that uses it
 fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     use std::cell::RefCell;
     thread_local! {
