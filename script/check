@@ -52,7 +52,10 @@ cargo run --locked -q -p xtask -- gen-docs --check
 cargo run --locked -q -p devtab-companion-api --bin schema -- --check
 
 step "cargo deny"
-cargo deny check
+# CI's check job passes "bans licenses sources": the advisories, which change with the advisory database and not
+# with the tree, have a workflow of their own there (.github/workflows/advisories.yml). Locally: all four.
+# shellcheck disable=SC2086 # the names of the checks, split on purpose
+cargo deny check ${DEVTAB_CHECK_DENY:-}
 
 echo
 echo "check: all passed"

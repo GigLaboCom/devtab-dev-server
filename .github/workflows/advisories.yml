@@ -1,0 +1,39 @@
+# cargo deny's advisories: the RustSec database grows every day, so a tree that passed yesterday can fail today
+# without a change. Apart from ci's check (which runs bans, licences and sources), so that a new advisory fails here,
+# on its own, and once a day on main even without a push. A new advisory is the owner's decision (docs/development.md):
+# an update, or an entry with its reason in deny.toml.
+# Every action is pinned to a full commit SHA, its tag in the comment.
+
+name: advisories
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    name: advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          rustflags: ''
+      - name: Install cargo-deny (prebuilt, checksum verified)
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-deny@0.20.2
+          fallback: none
+      - run: cargo deny check advisories
