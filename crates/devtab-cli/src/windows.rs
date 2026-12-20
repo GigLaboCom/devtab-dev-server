@@ -43,13 +43,13 @@ pub enum MenuBarQuit {
 /// closes the program's own message-only window and waits for the process, a few seconds at most. Its icon goes with
 /// it; the Task Scheduler's `/end` would leave the icon in the notification area until the pointer passes over it.
 /// `devtab menubar off` and `devtab menubar on` ask before they end the task, which stays the fallback.
-pub fn quit_menu_bar(program: &Path) -> MenuBarQuit {
-    let status = std::process::Command::new(program)
+/// `run` runs it and waits for it.
+pub(crate) fn quit_menu_bar(program: &Path, run: crate::run::RunProgram<'_>) -> MenuBarQuit {
+    let status = run(std::process::Command::new(program)
         .arg("--quit")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        .stderr(std::process::Stdio::null()));
     match status.ok().and_then(|s| s.code()) {
         Some(0) => MenuBarQuit::Quit,
         Some(1) => MenuBarQuit::NoneRunning,

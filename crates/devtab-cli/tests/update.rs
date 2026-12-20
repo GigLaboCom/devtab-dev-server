@@ -2,7 +2,7 @@
 //! the release service and GitHub (`devtab_update::testing::Server`) that serves releases signed by a key made for
 //! the run. The supervisor is pointed there and told to trust that key by a debug build's variables
 //! (`DEVTAB_UPDATE_BASE`, `DEVTAB_UPDATE_TEST_KEY`); it stands in for a release build with
-//! `DEVTAB_UPDATE_TEST_RELEASE=1`, and its clock is the test's file (`DEVTAB_TEST_CLOCK`), which never moves here.
+//! `DEVTAB_UPDATE_TEST_RELEASE=1`, and its clock is the test's file (`DEVTAB_TEST_CLOCK`), which only the test moves.
 //! The service manager is a stand-in on `PATH` (`launchctl` on macOS, `systemctl` and `systemd-run` on Linux) that
 //! starts the supervisor as launchd would: apart, its parent gone. Nothing here reaches a network, launchd or systemd.
 //!
@@ -16,15 +16,17 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use devtab_companion_api::layout::Layout;
-use devtab_update::Platform;
+use devtab_update::install::apply::{COMMAND_WAIT_MS, HEALTH_WAIT_MS};
+use devtab_update::install::job::{Job, Step, helper_running};
 use devtab_update::install::swap::{VERSION_MARKER, live_version};
 use devtab_update::state::UpdateState;
 use devtab_update::testing::install::{Entry, archive, release_entries};
 use devtab_update::testing::{Release, Server, World};
+use devtab_update::{Platform, Version};
 
 /// A guard against a hang only, never the check (AGENTS.md: `PATIENCE`).
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -77,6 +79,16 @@ impl Stand {
     /// The sources serve `versions` (archives made by `archive_of`); `release`: the supervisor stands in for a release
     /// build; `in_bin`: its programs are the state folder's `bin` (else this build's own, where nothing installs).
     fn new(label: &str, versions: &[&str], release: bool, in_bin: bool) -> Stand {
+        Stand::of(label, versions, release, in_bin, newer_archive)
+    }
+
+    fn of(
+        label: &str,
+        versions: &[&str],
+        release: bool,
+        in_bin: bool,
+        archive_of: fn(&str, Platform) -> Vec<u8>,
+    ) -> Stand {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.state/test-tmp")
             .join(format!("cli-update-{label}-{}", std::process::id()));
@@ -93,7 +105,7 @@ impl Stand {
             server.port(),
             versions
                 .iter()
-                .map(|v| Release::new(v, platform, &newer_archive(v, platform)))
+                .map(|v| Release::new(v, platform, &archive_of(v, platform)))
                 .collect(),
         );
         server.routes(&world.routes());
@@ -125,7 +137,8 @@ impl Stand {
         bin.join("devtabd")
     }
 
-    /// `start.sh` (the supervisor started apart, after the one before ended) and the service manager that runs it.
+    /// `start.sh` (the supervisor started apart, after the one before ended; another program than the installed one
+    /// when it is given) and the service manager that runs it, through `restart.sh`.
     fn write_stand_ins(&self, devtabd: &Path, release: bool) {
         let dir = self.dir.display();
         let key = key_hex(&self.world);
@@ -143,7 +156,7 @@ impl Stand {
                  HOME='{home}' PATH='{dir}/sbin:/usr/bin:/bin' SHELL=/bin/sh DEVTAB_APPLICATIONS='{dir}/Applications' \
                  DEVTAB_TEST_CLOCK='{dir}/clock' DEVTAB_UPDATE_BASE='http://127.0.0.1:{port}' \
                  DEVTAB_UPDATE_TEST_KEY='{key}' DEVTAB_UPDATE_TEST_RELEASE='{release}' DEVTAB_CGROUP='{cgroup}' \
-                 nohup '{devtabd}' >> '{dir}/devtabd.out' 2>&1 &\necho $! > '{dir}/pid'\n",
+                 nohup \"${{1:-{devtabd}}}\" >> '{dir}/devtabd.out' 2>&1 &\necho $! > '{dir}/pid'\n",
                 home = self.layout.home.display(),
                 port = self.world.endpoints.manifest_url().unwrap().port().unwrap(),
                 release = u8::from(release),
@@ -151,12 +164,16 @@ impl Stand {
                 devtabd = devtabd.display(),
             ),
         );
+        executable(
+            &self.dir.join("restart.sh"),
+            &format!("#!/bin/sh\nexec '{dir}/start.sh'\n"),
+        );
         // macOS: `kickstart` of the companion's agent starts it again; `print` says the menu bar's is not loaded.
         executable(
             &self.dir.join("sbin/launchctl"),
             &format!(
                 "#!/bin/sh\necho \"$@\" >> '{dir}/service.log'\ncase \"$1 $*\" in\n  kickstart*dev.devtab.companion) \
-                 exec '{dir}/start.sh' ;;\n  print*) exit 113 ;;\nesac\nexit 0\n"
+                 exec '{dir}/restart.sh' ;;\n  print*) exit 113 ;;\nesac\nexit 0\n"
             ),
         );
         // Linux: `systemctl --user restart` of the companion's unit, and the helper's scope run in place.
@@ -164,7 +181,7 @@ impl Stand {
             &self.dir.join("sbin/systemctl"),
             &format!(
                 "#!/bin/sh\necho \"$@\" >> '{dir}/service.log'\ncase \"$*\" in\n  *restart*dev.devtab.companion.service*) \
-                 exec '{dir}/start.sh' ;;\n  *is-active*|*is-enabled*) exit 3 ;;\nesac\nexit 0\n"
+                 exec '{dir}/restart.sh' ;;\n  *is-active*|*is-enabled*) exit 3 ;;\nesac\nexit 0\n"
             ),
         );
         executable(
@@ -173,10 +190,80 @@ impl Stand {
         );
     }
 
+    /// The service manager starts the old version again before the new one, as it does when the supervisor left and
+    /// its helper has not replaced the programs yet: the old one answers until the test writes the file `go`
+    /// ([`Stand::the_old_one_answered`]).
+    fn starts_the_old_one_first(&self) {
+        let dir = self.dir.display();
+        executable(
+            &self.dir.join("restart.sh"),
+            &format!(
+                "#!/bin/sh\nif [ ! -f '{dir}/go' ]; then\n  '{dir}/start.sh' '{old}'\n  : > '{dir}/old'\n  \
+                 while [ ! -f '{dir}/go' ]; do sleep 0.05; done\nfi\nexec '{dir}/start.sh'\n",
+                old = built("devtabd").display(),
+            ),
+        );
+    }
+
+    /// The first command the helper runs for the menu bar program never ends (Linux: `pgrep`; macOS: `launchctl print`
+    /// of its agent); it writes its pid into the file `tray`.
+    fn the_tray_hangs(&self) {
+        let dir = self.dir.display();
+        let hangs = format!("echo $$ > '{dir}/tray'\nexec sleep 600\n");
+        if cfg!(target_os = "macos") {
+            let launchctl = self.dir.join("sbin/launchctl");
+            let text = std::fs::read_to_string(&launchctl).unwrap();
+            let body = text.strip_prefix("#!/bin/sh\n").unwrap();
+            executable(
+                &launchctl,
+                &format!(
+                    "#!/bin/sh\ncase \"$*\" in print*dev.devtab.menubar)\n{hangs};;\nesac\n{body}"
+                ),
+            );
+        } else {
+            executable(&self.dir.join("sbin/pgrep"), &format!("#!/bin/sh\n{hangs}"));
+        }
+    }
+
+    /// Waits until `devtab update` (the only one that asks meanwhile: the helper waits for the service manager) has
+    /// asked the old version, started again, how it is, and asked once more; then lets the new version start.
+    fn the_old_one_answered(&self, update: &mut Child) {
+        let asked = || self.journal().matches("\"method\":\"status\"").count();
+        let started = Instant::now();
+        let mut before = None;
+        while before.is_none_or(|before| asked() < before + 2) {
+            if before.is_none() && self.dir.join("old").exists() {
+                before = Some(asked());
+            }
+            assert!(
+                update.try_wait().unwrap().is_none(),
+                "devtab update ended before the new version was started"
+            );
+            assert!(
+                started.elapsed() < PATIENCE,
+                "devtab update never asked the old version"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::write(self.dir.join("go"), "").unwrap();
+    }
+
+    /// `version` taken back by an earlier installation.
+    fn taken_back_before(&self, version: &str) {
+        let mut state = UpdateState::default();
+        state.refuse(&Version::parse(version).unwrap(), "interrupted", 1);
+        state.write(&self.layout.root).unwrap();
+    }
+
     /// `devtab` with this home, the stand-ins first on `PATH`, and the debug build's variables of the stand-in
     /// sources (for the check without a supervisor).
     fn devtab(&self, args: &[&str]) -> Output {
-        Command::new(built("devtab"))
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(built("devtab"));
+        command
             .args(args)
             .env("HOME", &self.layout.home)
             .env(
@@ -195,9 +282,8 @@ impl Stand {
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CONFIG_HOME")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(std::process::Stdio::null());
+        command
     }
 
     /// The supervisor started apart; returns once it answers.
@@ -250,6 +336,16 @@ impl Drop for Stand {
 
 /// A release's archive whose `devtabd` and `devtab` say `version` and run this build's programs.
 fn newer_archive(version: &str, platform: Platform) -> Vec<u8> {
+    archive_with(version, platform, "")
+}
+
+/// One whose `devtabd` says its version and ends at once when it is started.
+fn failing_archive(version: &str, platform: Platform) -> Vec<u8> {
+    archive_with(version, platform, "exit 1; ")
+}
+
+/// `first`: what its `devtabd` does when it is started, before it runs this build's.
+fn archive_with(version: &str, platform: Platform, first: &str) -> Vec<u8> {
     let script = |name: &str, extra: &str| {
         format!(
             "#!/bin/sh\ncase \"$1\" in --version) echo '{name} {version}' ;; *) {extra}exec '{}' \"$@\" ;; esac\n",
@@ -264,7 +360,7 @@ fn newer_archive(version: &str, platform: Platform) -> Vec<u8> {
                 path,
                 script(
                     "devtabd",
-                    &format!("DEVTAB_TEST_COMPANION_VERSION={version} "),
+                    &format!("{first}DEVTAB_TEST_COMPANION_VERSION={version} "),
                 ),
                 true,
             ),
@@ -460,4 +556,125 @@ fn an_update_is_installed_end_to_end() {
     );
     let service = std::fs::read_to_string(stand.dir.join("service.log")).unwrap_or_default();
     assert!(service.contains("dev.devtab.companion"), "{service}");
+}
+
+/// A version taken back before and installed again by hand, taken back again: the command waits for this
+/// installation's end, though the old version answers meanwhile and the refusal from before is still there.
+#[test]
+fn a_version_taken_back_again_is_waited_for() {
+    let stand = Stand::of("again-back", &["9.0.0"], true, true, failing_archive);
+    stand.taken_back_before("9.0.0");
+    stand.starts_the_old_one_first();
+    stand.start();
+    let mut update = stand
+        .command(&["update", "--yes"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stand.the_old_one_answered(&mut update);
+    // The helper waits for the new version once the service manager's command ended; that wait passes on its clock.
+    let started = Instant::now();
+    while Job::find(&stand.layout)
+        .unwrap()
+        .is_none_or(|job| job.step != Step::Restarted)
+    {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the helper never waited for the new version"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after = 1_000_000 + HEALTH_WAIT_MS + 1_000;
+    devtab_companion_api::test_clock::write(&stand.dir.join("clock"), &after.to_string()).unwrap();
+    let update = update.wait_with_output().unwrap();
+    let said = out(&update);
+    assert_eq!(update.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains(&format!(
+            "9.0.0 was taken back (not-healthy); {RUNNING} runs again"
+        )),
+        "{said}"
+    );
+    assert_eq!(live_version(&stand.layout).as_deref(), Some(RUNNING));
+}
+
+/// A version taken back before and installed again by hand, which starts this time: the command says it is installed,
+/// and it is not among the versions taken back any more.
+#[test]
+fn a_version_taken_back_before_is_installed_again() {
+    let stand = Stand::new("again-ok", &["9.0.0"], true, true);
+    stand.taken_back_before("9.0.0");
+    stand.starts_the_old_one_first();
+    stand.start();
+    let mut update = stand
+        .command(&["update", "--yes"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    stand.the_old_one_answered(&mut update);
+    let update = update.wait_with_output().unwrap();
+    let said = out(&update);
+    assert_eq!(update.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("DevTab.Dev companion 9.0.0 is installed and running"),
+        "{said}"
+    );
+    // The helper writes the state once it saw the new version too.
+    let started = Instant::now();
+    while stand.state().highest_installed.is_none() {
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the helper never said it is installed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(stand.state().refused_versions.is_empty());
+    let status = stand.devtab(&["update", "status"]);
+    assert!(!out(&status).contains("taken back"), "{}", out(&status));
+}
+
+/// The new version runs, and the command that looks for the menu bar program never ends: it is ended at its limit, the
+/// version stays installed, and the helper comes to its end and lets go of its lock, which the next update needs. Red by
+/// a command that is waited for without a limit.
+#[test]
+fn a_menu_bar_program_that_hangs_does_not_hold_the_helper() {
+    let stand = Stand::new("tray-hangs", &["9.0.0"], true, true);
+    stand.the_tray_hangs();
+    stand.start();
+    let update = stand.devtab(&["update", "--yes"]);
+    assert_eq!(update.status.code(), Some(0), "{}", out(&update));
+    let wait = |what: &str, until: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !until() {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{what}: {}",
+                std::fs::read_to_string(stand.dir.join("devtabd.out")).unwrap_or_default()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait("the tray was never looked for", &|| {
+        std::fs::read_to_string(stand.dir.join("tray")).is_ok_and(|pid| pid.ends_with('\n'))
+    });
+    assert!(helper_running(&stand.layout));
+    let after = 1_000_000 + COMMAND_WAIT_MS + 1_000;
+    devtab_companion_api::test_clock::write(&stand.dir.join("clock"), &after.to_string()).unwrap();
+    wait("the helper never ended", &|| !helper_running(&stand.layout));
+    let log = std::fs::read_to_string(stand.dir.join("devtabd.out")).unwrap();
+    assert!(
+        log.contains("did not end in 120 seconds and was ended"),
+        "{log}"
+    );
+    assert!(log.contains("9.0.0 is installed"), "{log}");
+    assert_eq!(live_version(&stand.layout).as_deref(), Some("9.0.0"));
+    assert_eq!(Job::find(&stand.layout).unwrap(), None);
+    let state = stand.state();
+    assert_eq!(
+        state.highest_installed.map(|v| v.to_string()).as_deref(),
+        Some("9.0.0")
+    );
+    assert!(state.refused_versions.is_empty());
 }

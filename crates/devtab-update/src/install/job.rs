@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use devtab_companion_api::layout::Layout;
 use serde::{Deserialize, Serialize};
 
+use super::apply::Rollback;
 use super::swap::Mode;
 use crate::Version;
 
@@ -55,6 +56,17 @@ pub struct Job {
     /// Windows: the new ones put where none was.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
+    /// Once it is being taken back: why and since when the version is refused. Whoever finishes it after a helper that
+    /// died writes this refusal, not one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<Refusal>,
+}
+
+/// Why a version is taken back, and when that was decided.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    pub reason: Rollback,
+    pub at_ms: u64,
 }
 
 impl Job {

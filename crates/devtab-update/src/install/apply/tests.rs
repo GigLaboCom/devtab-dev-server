@@ -399,6 +399,77 @@ fn a_helper_that_dies_mid_exchange_leaves_a_working_bin() {
     }
 }
 
+/// A helper that dies while it takes a version back, at every point before the old one is started again: the next start
+/// ends the installation as that helper would have — one refusal, with the helper's own reason and time, and never an
+/// installed version — and the start after it finds nothing more. Red by a refusal written again as "interrupted".
+#[test]
+fn a_helper_that_dies_on_its_way_back_leaves_one_refusal() {
+    const FAILED_AT: u64 = 1_000_000;
+    for (mode, folders) in ways() {
+        for (behaviour, reason, at_ms) in [
+            (
+                Behaviour::NewNeverAnswers,
+                Rollback::NotHealthy,
+                FAILED_AT + HEALTH_WAIT_MS,
+            ),
+            (
+                Behaviour::RestartFails,
+                Rollback::RestartFailed("the service manager said no".to_owned()),
+                FAILED_AT,
+            ),
+        ] {
+            for (point, recorded, found) in [
+                ("back-swapped", false, true),
+                ("back-refused", true, true),
+                ("back-dropped", true, false),
+            ] {
+                let case = format!("{mode:?} {reason:?} {point}");
+                let (home, _) = handed_over("apply-die-back");
+                let world = World::new(&home, behaviour, "0.1.1", "0.2.0", PID).handed_over();
+                let clock = ManualClock::new(FAILED_AT);
+                let seams = Seams {
+                    service: &world,
+                    supervisor: &world,
+                    clock: &clock,
+                    folders,
+                };
+                let died = apply(&home.layout, &v("0.2.0"), mode, &seams, &mut |p| p == point);
+                assert!(
+                    matches!(died, Err(ApplyError::Stopped(p)) if p == point),
+                    "{case}: {died:?}"
+                );
+                // The old programs are back before the version is refused, and it is refused before the old one starts.
+                assert_eq!(home.working().as_deref(), Some("0.1.1"), "{case}");
+                assert_eq!(*world.calls.borrow(), ["restart-companion"], "{case}");
+                let refused = state(&home).refused_versions;
+                assert_eq!(refused.len(), usize::from(recorded), "{case}");
+
+                let expected = if found {
+                    Recovered::RolledBack {
+                        version: v("0.2.0"),
+                        reason: reason.clone(),
+                    }
+                } else {
+                    Recovered::Nothing
+                };
+                assert_eq!(next_start(&home, folders, "0.1.1"), expected, "{case}");
+                let ended = state(&home);
+                assert_eq!(ended.refused_versions.len(), 1, "{case}");
+                assert_eq!(ended.refused_versions[0].version, v("0.2.0"), "{case}");
+                assert_eq!(ended.refused_versions[0].reason, reason.code(), "{case}");
+                assert_eq!(ended.refused_versions[0].at_ms, at_ms, "{case}");
+                assert_eq!(ended.highest_installed, None, "{case}");
+                assert_eq!(home.working().as_deref(), Some("0.1.1"), "{case}");
+                assert_eq!(Job::find(&home.layout).unwrap(), None, "{case}");
+                assert!(!home.layout.versions().join("0.2.0").exists(), "{case}");
+
+                assert_eq!(next_start(&home, folders, "0.1.1"), Recovered::Nothing);
+                assert_eq!(state(&home), ended, "{case}");
+            }
+        }
+    }
+}
+
 /// The old version runs while the new one is in `bin` (the helper died before the restart, and the service manager
 /// started the old program again before the swap): the next start swaps back and refuses the version.
 #[cfg(unix)]
@@ -613,6 +684,39 @@ fn a_start_without_an_installation_under_way_tidies() {
     ] {
         assert_eq!(reason.code(), code);
     }
+}
+
+/// A version that takes the question and never answers it is not healthy: the health wait ends without its answer.
+#[test]
+fn a_silent_version_is_rolled_back() {
+    let (home, _) = handed_over("apply-silent");
+    let world = World::new(&home, Behaviour::NewIsSilent, "0.1.1", "0.2.0", PID).handed_over();
+    let clock = ManualClock::new(0);
+    let outcome = run(&home, &world, &clock, sys::swap_mode(), &System).unwrap();
+    assert_eq!(
+        outcome,
+        Applied::RolledBack {
+            version: v("0.2.0"),
+            reason: Rollback::NotHealthy
+        }
+    );
+    assert_eq!(clock.paused.get(), HEALTH_WAIT_MS);
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+}
+
+/// The supervisor that handed over and went silent is not gone: nothing is replaced under it, and the helper gives up.
+#[test]
+fn a_silent_supervisor_is_not_gone() {
+    let (home, _) = handed_over("apply-stays-silent");
+    let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).gone_silent();
+    let clock = ManualClock::new(0);
+    assert!(matches!(
+        run(&home, &world, &clock, sys::swap_mode(), &System),
+        Err(ApplyError::SupervisorStays)
+    ));
+    assert_eq!(clock.paused.get(), GONE_WAIT_MS);
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+    assert!(world.calls.borrow().is_empty());
 }
 
 /// A version that answers while its server never runs is not healthy: a supervisor whose server cannot start ends

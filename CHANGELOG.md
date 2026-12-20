@@ -56,6 +56,15 @@ and git marks, and its own watching of the projects' files.
   one; `devtab history status` shows them, and so does the extension's Settings. They are `[history]` in
   `config.toml`, which versions 0.1.x do not read: before installing one of those by hand, see "Undo" in
   [docs/guide/updates.md](docs/guide/updates.md).
+- Fixed, in the new update itself: `devtab update` of a version that was taken back before waits for how this
+  installation ends, instead of answering at once with the end of the one before; a version installed after all is no
+  longer listed as taken back (`devtab update status`, `update.status`), and the journal does not give an earlier
+  refusal as the reason when an installation stopped before it replaced anything.
+- Fixed, in the new update itself: a new version that takes the helper's question and never answers is taken back after
+  the two minutes as one that does not start; one question of the helper now takes 5 seconds at most.
+- Fixed, in the new update itself: a command of the service manager or of the menu bar program that never ends no
+  longer holds an update for good. It is ended after two minutes: a new version that could not be started is taken back,
+  one that runs stays installed. Why a version was taken back is written before the one before is started again.
 - Fixed: a project the server did not open once — a busy machine right after the start, say — stayed in `error`
   until the companion started again or the next day's reopening; the companion now tries it again every minute. And a
   project added at the very moment the server became ready could stay in `error` although the server had it open.

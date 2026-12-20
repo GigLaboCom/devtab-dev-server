@@ -13,7 +13,8 @@
 //!
 //! - `highest_installed`: the highest version this installation installed itself — nothing below it is offered, even
 //!   by hand (the guard against a downgrade). It only rises.
-//! - `refused_versions`: versions this installation rolled back; an automatic check passes them over.
+//! - `refused_versions`: versions this installation rolled back; an automatic check passes them over. One installed
+//!   after all (by hand) goes from the list.
 //! - `last_check`: the last check a source answered, which source, and why the first was left when it was.
 //! - `waiting`: the version found and not yet installed, and the source it came from.
 //! - `handed`: the supervisor handed over to its helper, from which version to which; the next start says how it
@@ -238,7 +239,8 @@ impl UpdateState {
         };
     }
 
-    /// `version` was installed: the highest installed rises to it (never falls), and it no longer waits.
+    /// `version` was installed: the highest installed rises to it (never falls), it no longer waits, and a refusal of
+    /// it from before is over.
     pub fn installed(&mut self, version: &Version) {
         if self
             .highest_installed
@@ -247,6 +249,8 @@ impl UpdateState {
         {
             self.highest_installed = Some(version.clone());
         }
+        self.refused_versions
+            .retain(|refused| refused.version != *version);
         if self.waiting.as_ref().is_some_and(|w| w.version == *version) {
             self.waiting = None;
         }
@@ -397,6 +401,17 @@ mod tests {
         assert_eq!(wanted.highest_installed, Some(Version::new(0, 3, 0)));
         assert_eq!(wanted.rolled_back, [Version::new(0, 4, 0)]);
         assert!(wanted.automatic);
+    }
+
+    /// A version taken back and then installed by hand is not among the refused any more; another one stays.
+    #[test]
+    fn an_installed_version_is_refused_no_more() {
+        let mut state = UpdateState::default();
+        state.refuse(&Version::new(0, 4, 0), "not-healthy", 1);
+        state.refuse(&Version::new(0, 5, 0), "not-healthy", 2);
+        state.installed(&Version::new(0, 4, 0));
+        assert_eq!(state.rolled_back(), [Version::new(0, 5, 0)]);
+        assert_eq!(state.highest_installed, Some(Version::new(0, 4, 0)));
     }
 
     /// A check remembers its source and why the first was left; the version found waits; nothing newer clears it; a

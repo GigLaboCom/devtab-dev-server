@@ -418,6 +418,15 @@ fn the_next_start_says_how_it_ended() {
     );
     assert!(stand.told()[0].contains("0.2.0 did not start properly"));
 
+    // Handed over again after it was taken back, and never swapped in: the refusal from before is not how it ended.
+    let (h, _) = harness("update-started-again", &[], None);
+    let mut s = state(&h);
+    s.refuse(&v("0.2.0"), "not-healthy", 0);
+    s.write(&h.sup.layout.root).unwrap();
+    handed(&h, "0.2.0");
+    assert_eq!(h.sup.update_started(Ok(Recovered::Nothing)), None);
+    assert_eq!(lines(&h, "update-rollback")[0]["outcome"], "not-installed");
+
     // Windows: the version running was taken back under it — it leaves for the one in bin.
     let (h, stand) = harness("update-started-leave", &[], None);
     *stand.running.lock().unwrap() = v("0.2.0");
