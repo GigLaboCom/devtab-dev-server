@@ -56,6 +56,8 @@ and git marks, and its own watching of the projects' files.
   one; `devtab history status` shows them, and so does the extension's Settings. They are `[history]` in
   `config.toml`, which versions 0.1.x do not read: before installing one of those by hand, see "Undo" in
   [docs/guide/updates.md](docs/guide/updates.md).
+- New: the extension from Microsoft Edge Add-ons connects without its id being given, as the one from the Chrome Web
+  Store does. A browser is registered for it by `devtab init`.
 - Fixed, in the new update itself: `devtab update` of a version that was taken back before waits for how this
   installation ends, instead of answering at once with the end of the one before; a version installed after all is no
   longer listed as taken back (`devtab update status`, `update.status`), and the journal does not give an earlier
