@@ -1,5 +1,5 @@
-//! Steps 7–8: a prepared version is unpacked, its programs say its version, on macOS every Mach-O is signed by the
-//! running program's team, and its `bin` carries the marker; anything else is refused and removed.
+//! Steps 7–8: a prepared version is unpacked, its programs say its version, on macOS everything that runs is signed by
+//! the running program's team, and its `bin` carries the marker; anything else is refused and removed.
 
 use super::*;
 use crate::install::Team;
@@ -96,11 +96,12 @@ fn a_program_of_another_version_is_refused() {
     }
 }
 
-/// macOS: every Mach-O under `bin` is held to the running program's team; one that is not refuses the version; a
+/// macOS: everything under `bin` that can run is held to the running program's team, before any of it runs; a Mach-O or
+/// a script in a program's place that is not refuses the version; a
 /// running program with no team refuses it outright.
 #[cfg(unix)]
 #[test]
-fn every_mach_o_is_held_to_the_running_programs_team() {
+fn everything_that_runs_is_held_to_the_running_programs_team() {
     let mach_o = |name: &str| {
         let mut bytes = 0xCFFA_EDFE_u32.to_be_bytes().to_vec();
         bytes.extend_from_slice(b"rest of a program");
@@ -132,7 +133,37 @@ fn every_mach_o_is_held_to_the_running_programs_team() {
         .iter()
         .map(|(file, team)| format!("{} {team}", file.file_name().unwrap().to_string_lossy()))
         .collect();
-    assert_eq!(signed, ["helper ABCDE12345", "other ABCDE12345"]);
+    assert_eq!(
+        signed,
+        [
+            "devtab ABCDE12345",
+            "devtab-host ABCDE12345",
+            "devtab-open ABCDE12345",
+            "devtabd ABCDE12345",
+            "helper ABCDE12345",
+            "other ABCDE12345"
+        ]
+    );
+
+    // `devtabd` here is a script, not a Mach-O: held to the team as well, and nothing ran before that was known.
+    let checks = FakeChecks {
+        unsigned: vec!["devtabd".to_owned()],
+        ..FakeChecks::default()
+    };
+    let refused = prepare(
+        &home.layout,
+        &offer,
+        &path,
+        &team,
+        &checks,
+        Limits::default(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&refused, PrepareError::Check(CheckFailed::Signature { file, .. }) if file == "devtabd")
+    );
+    assert!(checks.ran.borrow().is_empty(), "nothing of it ran");
+    assert!(!home.layout.versions().join("0.2.0").exists());
 
     let checks = FakeChecks {
         unsigned: vec!["other".to_owned()],
@@ -240,7 +271,7 @@ fn the_real_check_runs_the_unpacked_programs() {
 }
 
 #[test]
-fn mach_o_files_are_known_by_their_first_bytes() {
+fn mach_o_files_are_known_by_their_first_bytes_and_scripts_by_their_mark() {
     let dir = crate::testing::TempDir::new("mach-o");
     for (name, head) in [
         ("thin", 0xCFFA_EDFE_u32),
@@ -251,11 +282,22 @@ fn mach_o_files_are_known_by_their_first_bytes() {
         fs::write(dir.path().join(name), head.to_be_bytes()).unwrap();
     }
     fs::write(dir.path().join("short"), b"ab").unwrap();
-    let found: Vec<String> = mach_o_files(dir.path())
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let program = dir.path().join("a-marked-script");
+        fs::write(&program, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let found: Vec<String> = code_files(dir.path())
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(found, ["thin", "thin-be", "universal"]);
+    let mut expected = vec!["thin", "thin-be", "universal"];
+    if cfg!(unix) {
+        expected.insert(0, "a-marked-script");
+    }
+    assert_eq!(found, expected);
     for (error, code) in [
         (PrepareError::NotThisArchive, "file"),
         (PrepareError::Write(io::ErrorKind::Other), "write"),

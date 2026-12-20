@@ -314,11 +314,14 @@ fn write_program(path: &Path, bytes: &[u8]) {
 #[derive(Default)]
 pub struct FakeChecks {
     pub signed: RefCell<Vec<(PathBuf, String)>>,
+    /// The programs asked for their version, in order.
+    pub ran: RefCell<Vec<PathBuf>>,
     pub unsigned: Vec<String>,
 }
 
 impl SystemCheck for FakeChecks {
     fn version_line(&self, program: &Path) -> Result<String, String> {
+        self.ran.borrow_mut().push(program.to_path_buf());
         says(program)
     }
 

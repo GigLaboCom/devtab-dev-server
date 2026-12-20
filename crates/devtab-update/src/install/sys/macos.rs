@@ -126,6 +126,9 @@ mod tests {
         assert!(signed.status.success(), "{signed:?}");
         assert!(signature(&file, "ABCDE12345").is_err());
         assert!(signature(&file, "abc\" or true").is_err());
+        let script = dir.path().join("script");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        assert!(signature(&script, "ABCDE12345").is_err());
         assert_eq!(team_of(&describe(&file).unwrap()), Team::None);
         assert_eq!(own_team(), Team::None);
     }

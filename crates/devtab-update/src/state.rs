@@ -364,10 +364,14 @@ mod tests {
         let file = TempDir::new("state-file");
         let not_a_folder = file.path().join("x");
         fs::write(&not_a_folder, "x").unwrap();
-        assert!(matches!(
-            UpdateState::read(&not_a_folder),
-            Err(StateError::Io(_))
-        ));
+        let read = UpdateState::read(&not_a_folder);
+        if cfg!(windows) {
+            // Windows says "path not found" below a file, as below no folder at all: no state. The guard is not
+            // lifted by it: where the state folder is no folder there are no programs either, and nothing is kept.
+            assert!(read.is_ok_and(|s| s.highest_installed.is_none()));
+        } else {
+            assert!(matches!(read, Err(StateError::Io(_))));
+        }
         assert!(UpdateState::default().write(&not_a_folder).is_err());
     }
 

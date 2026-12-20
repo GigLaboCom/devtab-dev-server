@@ -280,15 +280,17 @@ fn an_archive_over_its_limits_is_refused() {
 /// An archive without a program every release has, or that is not an archive at all.
 #[test]
 fn an_incomplete_or_damaged_archive_is_refused() {
-    let mut entries = release_entries("0.2.0", MAC);
-    entries.retain(|e| !matches!(e, Entry::File(p, _, _) if p.ends_with("/bin/devtab")));
+    // This system's own archive: Windows makes no link of another system's (`bin/devtab-git`).
+    let program = format!("bin/devtab{}", crate::install::prepare::exe(HERE));
+    let mut entries = release_entries("0.2.0", HERE);
+    entries.retain(|e| !matches!(e, Entry::File(p, _, _) if p.ends_with(&format!("/{program}"))));
     let dir = TempDir::new("unpack-missing");
     assert_eq!(
-        unpacked(&dir, &entries, MAC, Limits::default()),
-        Err(Refused::Incomplete("bin/devtab".to_owned()))
+        unpacked(&dir, &entries, HERE, Limits::default()),
+        Err(Refused::Incomplete(program))
     );
     nothing_left(&dir);
-    for platform in [MAC, WINDOWS] {
+    for platform in [HERE, WINDOWS] {
         let dir = TempDir::new("unpack-corrupt");
         let file = dir.path().join("archive");
         let into = dir.path().join("versions").join("0.2.0");

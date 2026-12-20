@@ -901,8 +901,8 @@ What it installs rests on one thing: a key compiled into the program.
   format, file name, size and sha256. The service's manifest is never taken as a statement: the statement is rebuilt
   from its fields and must verify; a `.update` file from GitHub must name its archive and that archive's version. A
   source whose newer version does not verify counts as failed, and the other is asked with the same code. A build
-  without a key asks nothing. On macOS every unpacked Mach-O must also be signed by the running program's own
-  Developer ID team, with the hardened runtime; on Linux and Windows the statement's signature is the only one (the
+  without a key asks nothing. On macOS every unpacked file that can run must also be signed by the running program's own
+  Developer ID team, with the hardened runtime, before any of it runs; on Linux and Windows the statement's signature is the only one (the
   Windows programs are not code-signed yet).
 - **Before anything is installed:** the statement's platform, format and channel are this installation's; the version
   is above the running one and not below the highest this installation installed itself (`update-state.json`), so
