@@ -837,10 +837,11 @@ impl Supervisor {
                     .notify("DevTab.Dev", &shown::installed_message(&previous.to));
             }
         } else {
+            // A refusal from before this hand-over is an earlier installation's.
             let reason = state
                 .refused_versions
                 .iter()
-                .find(|r| r.version == previous.to)
+                .find(|r| r.version == previous.to && r.at_ms >= previous.at_ms)
                 .map_or_else(|| "not-installed".to_owned(), |r| r.reason.clone());
             if !said {
                 self.journal.record_detail(

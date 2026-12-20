@@ -191,7 +191,8 @@ does), the copies of the settings files and older downloads are removed. `bin.pr
 **Not healthy:** the old programs and the kept settings files are put back, the old version is started again, and
 the new version is **taken back**: it is not installed again by itself. `devtab update status` lists it with the
 reason (it did not start properly, the system did not restart it, its files could not be put in place, its
-installation was interrupted); `devtab update` installs it again only if you ask. A later version is offered as usual.
+installation was interrupted); `devtab update` installs it again only if you ask, and once it runs it is no longer
+listed. A later version is offered as usual.
 
 ## On each system
 

@@ -242,6 +242,7 @@ fn install(layout: &Layout, yes: bool) -> ExitCode {
     let before: Option<Status> = admin(layout, &AdminRequest::Status)
         .ok()
         .and_then(|v| parse(v).ok());
+    let known = UpdateState::read(&layout.root).unwrap_or_default();
     let request = |end_busy| AdminRequest::Update {
         end_busy,
         via: None,
@@ -269,7 +270,7 @@ fn install(layout: &Layout, yes: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     };
     println!("Installing DevTab.Dev companion {version}: the companion restarts…");
-    match came_back(layout, &version, before.map(|s| s.pid)) {
+    match came_back(layout, &version, before.map(|s| s.pid), &known) {
         Ended::Installed => {
             println!("DevTab.Dev companion {version} is installed and running.");
             ExitCode::SUCCESS
@@ -291,21 +292,19 @@ enum Ended {
 }
 
 /// Waits for the companion to answer again after it left for its helper: the new version with its server running,
-/// or the one before with the new one refused in `update-state.json`.
-fn came_back(layout: &Layout, version: &str, before: Option<u32>) -> Ended {
+/// or the one before with the new one refused in `update-state.json` since `known` was read. The one before may answer
+/// too while the helper is still at work (the service manager starts it again before its programs are replaced): that
+/// alone ends nothing, even when an earlier installation of the same version was taken back.
+fn came_back(layout: &Layout, version: &str, before: Option<u32>, known: &UpdateState) -> Ended {
     let started = Instant::now();
     while started.elapsed() < BACK_WITHIN {
         if let Ok(status) = admin(layout, &AdminRequest::Status).and_then(parse::<Status>) {
             if status.companion == version && status.server_state == "running" {
                 return Ended::Installed;
             }
-            let refused = UpdateState::read(&layout.root).ok().and_then(|state| {
-                state
-                    .refused_versions
-                    .iter()
-                    .find(|r| r.version.to_string() == version)
-                    .map(|r| r.reason.clone())
-            });
+            let refused = UpdateState::read(&layout.root)
+                .ok()
+                .and_then(|state| refused_since(known, &state, version));
             if let Some(reason) = refused
                 && Some(status.pid) != before
             {
@@ -315,6 +314,21 @@ fn came_back(layout: &Layout, version: &str, before: Option<u32>) -> Ended {
         std::thread::sleep(Duration::from_millis(500));
     }
     Ended::Silent
+}
+
+/// Why `version` was refused between `known` and `now`; a refusal `known` already has is an earlier installation's. Told
+/// apart by its time being another, not later: the system's clock may have been set back.
+fn refused_since(known: &UpdateState, now: &UpdateState, version: &str) -> Option<String> {
+    let of = |state: &UpdateState| {
+        state
+            .refused_versions
+            .iter()
+            .find(|r| r.version.to_string() == version)
+            .cloned()
+    };
+    let refused = of(now)?;
+    let earlier = of(known).is_some_and(|r| r.at_ms == refused.at_ms);
+    (!earlier).then_some(refused.reason)
 }
 
 /// `devtab update status`.
@@ -473,6 +487,30 @@ fn set(
 mod tests {
     use super::*;
     use devtab_companion_api::updates::{UpdateAsked, UpdateBuilt, UpdateLine, UpdatePassed};
+
+    /// Only a refusal made since is this installation's: another version's, and the same version's from before, are not.
+    #[test]
+    fn a_refusal_from_before_is_not_this_installations() {
+        let version = devtab_update::Version::new(0, 3, 0);
+        let other = devtab_update::Version::new(0, 2, 9);
+        let mut known = UpdateState::default();
+        known.refuse(&version, "interrupted", 5);
+        let mut now = known.clone();
+        now.refuse(&other, "not-healthy", 9);
+        assert_eq!(refused_since(&known, &now, "0.3.0"), None);
+        assert_eq!(
+            refused_since(&UpdateState::default(), &known, "0.3.0").as_deref(),
+            Some("interrupted")
+        );
+        // The system's clock was set back in between.
+        for at in [4, 6] {
+            now.refuse(&version, "not-healthy", at);
+            assert_eq!(
+                refused_since(&known, &now, "0.3.0").as_deref(),
+                Some("not-healthy")
+            );
+        }
+    }
 
     #[test]
     fn a_check_in_lines() {
