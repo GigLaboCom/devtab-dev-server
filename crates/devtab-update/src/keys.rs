@@ -21,7 +21,18 @@ use sha2::{Digest as _, Sha256};
 
 // BEGIN KEYS — each entry is (role, key id, the raw 32-byte public key in lowercase hex), and keys/<role>-<id>.pem is
 // the same key as PEM. Roles: working, next, backup.
-const COMPILED: &[(&str, &str, &str)] = &[];
+const COMPILED: &[(&str, &str, &str)] = &[
+    (
+        "working",
+        "5b8d8c94efa6f5b3",
+        "9e9ffe6df4ae615185359231bbb43791a81fd557c322a9cacfe226b2c2cb7a36",
+    ),
+    (
+        "backup",
+        "61f576be6c4a834f",
+        "0aa325ae6ab7ab5c80ecc6d68c9cbef0ebaedf1ed5de0bce2bea5ae32784ed4c",
+    ),
+];
 // END KEYS
 
 /// The DER prefix of an Ed25519 `SubjectPublicKeyInfo` (RFC 8410): what `openssl pkey -pubout` writes before the 32
