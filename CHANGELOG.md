@@ -51,6 +51,13 @@ and git marks, and its own watching of the projects' files.
   change), gaps by their cause, file events the system lost, changes kept without their version for lack of room or
   a failed write; `--json` without paths, `--reset`; one line in `devtab doctor`. The counts stay on this machine in
   `history-report.json`, which a previous version does not read.
+- New: the local history's term and size are a setting. `devtab history keep` sets how many working days (1–365,
+  5 by default) and how much room (64–2048 MiB, 512 by default) each project's history keeps, for every project or
+  one; `devtab history status` shows them, and so does the extension's Settings. They are `[history]` in
+  `config.toml`, which versions 0.1.x do not read: before installing one of those by hand, see "Undo" in
+  [docs/guide/updates.md](docs/guide/updates.md).
+- Fixed: `git.hunks` of a folder that `git.status` lists (a repository inside the project) answers
+  `reason: submodule` instead of failing, so the page's Commit view shows the chunks of the other files again.
 - Changed: the companion watches every added project's files itself and records the changes made outside the page in
   its own history (`External change`, `Deleted`), from its start, whether or not its server has the project open, and
   keeps `Saved` after each write from the page. Nothing is dropped: a batch of any size is recorded whole, as one

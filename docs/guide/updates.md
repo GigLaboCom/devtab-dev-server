@@ -262,3 +262,8 @@ and change of a setting.
 off` first, then install the older release yourself: by hand, or, for 0.2.0 and later, with that release's own script
 (`…/releases/download/v<version>/install.sh`, [Install and set up](install.md#one-command-macos-linux)). The updater
 never installs an older version itself, but would offer the newer one again.
+
+Versions 0.1.x have no updater, and they do not read a `config.toml` with the sections `[update]` or `[history]`: they
+start without your projects. To go back to one of them, do not set the mode: run `devtab stop`, delete from
+`config.toml` the sections `[update]`, `[history]` and `[history.projects.…]` that are there, each from its name to the
+next section, and then install the older release by hand.
