@@ -103,13 +103,21 @@ fn main() {
 
     assert!(devtabd::adopt_server_environment(&layout, None));
     // The system's own variables stay as they were (`sys::SYSTEM_VARIABLES`); everything else is the server's.
-    let system = |k: &str| devtabd::sys::SYSTEM_VARIABLES.contains(&k);
+    // Windows' names have no case, and a shell may have changed it (Git Bash gives `SYSTEMROOT`).
+    let same = |a: &str, b: &str| {
+        if cfg!(windows) {
+            a.eq_ignore_ascii_case(b)
+        } else {
+            a == b
+        }
+    };
+    let system = |k: &str| devtabd::sys::SYSTEM_VARIABLES.iter().any(|s| same(s, k));
     for name in devtabd::sys::SYSTEM_VARIABLES {
         assert_eq!(
             std::env::var_os(name),
             started_with
                 .iter()
-                .find(|(k, _)| k == name)
+                .find(|(k, _)| k.to_str().is_some_and(|k| same(k, name)))
                 .map(|(_, v)| v.clone())
         );
     }
@@ -199,9 +207,9 @@ fn main() {
         .iter()
         .cloned()
         .chain(
-            devtabd::sys::SYSTEM_VARIABLES
-                .iter()
-                .filter_map(|name| std::env::var(name).ok().map(|v| (*name, v))),
+            std::env::vars()
+                .filter(|(k, _)| system(k))
+                .map(|(k, v)| (&*k.leak(), v)),
         )
         .collect();
     let mut child = child_command(&common::test_server(), &vars, stderr)

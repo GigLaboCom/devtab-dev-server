@@ -1151,7 +1151,8 @@ mod tests {
     fn the_file_round_trips_leaves_zeros_out_and_a_broken_or_newer_one_is_put_aside() {
         let dir = std::env::temp_dir().join(format!("devtabd-report-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        // Private as the state folder is: on Windows a file has its folder's access, no mode of its own.
+        crate::dirs::ensure_private_dir(&dir).unwrap();
         let path = dir.join("history-report.json");
         let r = Report::load(path.clone(), DAY0);
         r.start(DAY0 + 30_000);

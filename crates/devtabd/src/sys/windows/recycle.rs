@@ -628,7 +628,8 @@ mod tests {
             use windows_sys::Win32::Storage::FileSystem::{DefineDosDeviceW, GetLogicalDrives};
             // SAFETY: plain call.
             let used = unsafe { GetLogicalDrives() };
-            let letter = (b'M'..=b'Z')
+            // Not Z: to the tests of `terminal::path_worker`, in this process too, it is no drive of this computer.
+            let letter = (b'M'..=b'Y')
                 .rev()
                 .find(|l| used & (1 << (l - b'A')) == 0)
                 .expect("a free drive letter");

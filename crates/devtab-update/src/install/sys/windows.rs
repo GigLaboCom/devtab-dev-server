@@ -17,6 +17,7 @@ const ERROR_ACCESS_DENIED: i32 = 5;
 /// The Task Scheduler keeps a task's processes in a job object and may end the whole job: the helper asks to leave it
 /// (`CREATE_BREAKAWAY_FROM_JOB`). A job that does not allow it refuses the start with "access denied"; the helper is
 /// then started inside it, detached, and the report says what that leaves to try.
+#[allow(clippy::needless_pass_by_value)] // the same signature as on macOS and Linux, which take the command
 pub fn launch_detached(helper: Command) -> io::Result<()> {
     let start = |flags: u32| {
         let mut command = Command::new(helper.get_program());
@@ -49,6 +50,7 @@ pub fn own_team() -> Team {
     Team::NotNeeded
 }
 
+#[allow(clippy::unnecessary_wraps)] // the same signature as on macOS, where the check can fail
 pub fn signature(_file: &Path, _team: &str) -> Result<(), String> {
     Ok(())
 }

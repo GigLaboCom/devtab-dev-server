@@ -22,7 +22,9 @@ use devtabd::snapshots::report::GapCause;
 use devtabd::snapshots::store::Point;
 use devtabd::snapshots::watch::{FILE_GAP_MS, PENDING_MAX};
 use devtabd::snapshots::worker::Job;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// A supervisor whose history is the companion's own watching, its clock moved to the machine's time (ten seconds on):
 /// the files' times, which the check compares, are the machine's.
