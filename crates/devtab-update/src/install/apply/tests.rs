@@ -615,6 +615,39 @@ fn a_start_without_an_installation_under_way_tidies() {
     }
 }
 
+/// A version that takes the question and never answers it is not healthy: the health wait ends without its answer.
+#[test]
+fn a_silent_version_is_rolled_back() {
+    let (home, _) = handed_over("apply-silent");
+    let world = World::new(&home, Behaviour::NewIsSilent, "0.1.1", "0.2.0", PID).handed_over();
+    let clock = ManualClock::new(0);
+    let outcome = run(&home, &world, &clock, sys::swap_mode(), &System).unwrap();
+    assert_eq!(
+        outcome,
+        Applied::RolledBack {
+            version: v("0.2.0"),
+            reason: Rollback::NotHealthy
+        }
+    );
+    assert_eq!(clock.paused.get(), HEALTH_WAIT_MS);
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+}
+
+/// The supervisor that handed over and went silent is not gone: nothing is replaced under it, and the helper gives up.
+#[test]
+fn a_silent_supervisor_is_not_gone() {
+    let (home, _) = handed_over("apply-stays-silent");
+    let world = World::new(&home, Behaviour::Healthy, "0.1.1", "0.2.0", PID).gone_silent();
+    let clock = ManualClock::new(0);
+    assert!(matches!(
+        run(&home, &world, &clock, sys::swap_mode(), &System),
+        Err(ApplyError::SupervisorStays)
+    ));
+    assert_eq!(clock.paused.get(), GONE_WAIT_MS);
+    assert_eq!(home.working().as_deref(), Some("0.1.1"));
+    assert!(world.calls.borrow().is_empty());
+}
+
 /// A version that answers while its server never runs is not healthy: a supervisor whose server cannot start ends
 /// soon after, and the helper could not reach the old one then.
 #[test]

@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use super::TempDir;
 use crate::check::Offer;
 use crate::endpoints::SourceId;
-use crate::install::apply::{Answer, Clock, Service, Supervisor};
+use crate::install::apply::{Answer, Asked, Clock, Service, Supervisor};
 use crate::install::job::{Job, Step};
 use crate::install::prepare::SystemCheck;
 use crate::install::swap::{self, VERSION_MARKER};
@@ -371,6 +371,8 @@ pub enum Behaviour {
     Healthy,
     /// The new version never answers; the old one does once it is back in `bin`.
     NewNeverAnswers,
+    /// The new version takes the question and never answers it; the old one does once it is back in `bin`.
+    NewIsSilent,
     /// The new version answers, but its server never runs (it would end soon after).
     NewServerNeverRuns,
     /// The service manager refuses to restart.
@@ -383,7 +385,7 @@ pub struct World<'a> {
     pub home: &'a Home,
     pub behaviour: Behaviour,
     pub new_version: String,
-    answering: RefCell<Option<Answer>>,
+    answering: RefCell<Asked>,
     pub calls: RefCell<Vec<String>>,
     /// The new version rewrites `config.toml` when it starts, as a new format would.
     rewrites: bool,
@@ -395,7 +397,7 @@ impl<'a> World<'a> {
             home,
             behaviour,
             new_version: new.to_owned(),
-            answering: RefCell::new(Some(Answer {
+            answering: RefCell::new(Asked::Answered(Answer {
                 version: old.to_owned(),
                 pid,
                 server_running: true,
@@ -415,7 +417,14 @@ impl<'a> World<'a> {
     /// The supervisor that handed over has ended (as it does right after handing over).
     #[must_use]
     pub fn handed_over(self) -> World<'a> {
-        *self.answering.borrow_mut() = None;
+        *self.answering.borrow_mut() = Asked::Nobody;
+        self
+    }
+
+    /// The supervisor that handed over is still there and answers nothing any more.
+    #[must_use]
+    pub fn gone_silent(self) -> World<'a> {
+        *self.answering.borrow_mut() = Asked::Silent;
         self
     }
 }
@@ -431,14 +440,15 @@ impl Service for World<'_> {
             std::fs::write(self.home.layout.config(), "version = 2\n").unwrap();
         }
         let answers = match (&running, self.behaviour) {
-            (Some(v), Behaviour::NewNeverAnswers) if *v == self.new_version => None,
-            (Some(v), _) => Some(Answer {
+            (Some(v), Behaviour::NewNeverAnswers) if *v == self.new_version => Asked::Nobody,
+            (Some(v), Behaviour::NewIsSilent) if *v == self.new_version => Asked::Silent,
+            (Some(v), _) => Asked::Answered(Answer {
                 version: v.clone(),
                 pid: 9000 + u32::try_from(self.calls.borrow().len()).unwrap(),
                 server_running: !(self.behaviour == Behaviour::NewServerNeverRuns
                     && *v == self.new_version),
             }),
-            (None, _) => None,
+            (None, _) => Asked::Nobody,
         };
         *self.answering.borrow_mut() = answers;
         Ok(())
@@ -454,7 +464,7 @@ impl Service for World<'_> {
 }
 
 impl Supervisor for World<'_> {
-    fn answer(&self) -> Option<Answer> {
+    fn ask(&self) -> Asked {
         self.answering.borrow().clone()
     }
 }

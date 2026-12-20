@@ -8,6 +8,8 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 use devtab_companion_api::LAUNCHD_LABEL;
 use devtab_companion_api::admin::{AdminRequest, Status};
@@ -15,7 +17,7 @@ use devtab_companion_api::layout::Layout;
 use devtab_companion_api::platform::ServiceAction;
 use devtab_update::Version;
 use devtab_update::install::apply::{
-    self, Answer, Applied, ApplyError, Seams, Service, Supervisor, SystemClock,
+    self, Answer, Applied, ApplyError, Asked, Seams, Service, Supervisor, SystemClock,
 };
 use devtab_update::install::{Build, NeverInstalls, swap, sys};
 
@@ -114,16 +116,39 @@ impl Service for Companion<'_> {
 }
 
 impl Supervisor for Companion<'_> {
-    fn answer(&self) -> Option<Answer> {
+    fn ask(&self) -> Asked {
         self.looks.set(self.looks.get() + 1);
-        let status: Status =
-            serde_json::from_value(crate::run::admin(self.layout, &AdminRequest::Status).ok()?)
-                .ok()?;
-        Some(Answer {
-            version: status.companion,
-            pid: status.pid,
-            server_running: status.server_state == "running",
-        })
+        ask_within(self.layout, Duration::from_millis(apply::ASK_WAIT_MS))
+    }
+}
+
+/// Asks the supervisor for its `status` and takes no longer than `limit` for all of it. The question runs on a thread
+/// of its own that is left behind when the time is over: a limit on the socket would hold for one read only (an
+/// answer that comes byte by byte passes it), not for the connection, and not in the same way on every system. The
+/// helper asks every few seconds for two minutes at most and then ends, and the threads end with it.
+pub fn ask_within(layout: &Layout, limit: Duration) -> Asked {
+    let (tell, told) = mpsc::sync_channel(1);
+    let asked = layout.clone();
+    let asking = std::thread::Builder::new()
+        .name("ask".into())
+        .spawn(move || {
+            let _ = tell.send(crate::run::admin(&asked, &AdminRequest::Status));
+        });
+    if asking.is_err() {
+        return Asked::Silent;
+    }
+    match told.recv_timeout(limit) {
+        Ok(Ok(status)) => {
+            serde_json::from_value::<Status>(status).map_or(Asked::Nobody, |status| {
+                Asked::Answered(Answer {
+                    version: status.companion,
+                    pid: status.pid,
+                    server_running: status.server_state == "running",
+                })
+            })
+        }
+        Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => Asked::Nobody,
+        Err(RecvTimeoutError::Timeout) => Asked::Silent,
     }
 }
 

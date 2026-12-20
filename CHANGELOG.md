@@ -60,6 +60,8 @@ and git marks, and its own watching of the projects' files.
   installation ends, instead of answering at once with the end of the one before; a version installed after all is no
   longer listed as taken back (`devtab update status`, `update.status`), and the journal does not give an earlier
   refusal as the reason when an installation stopped before it replaced anything.
+- Fixed, in the new update itself: a new version that takes the helper's question and never answers is taken back after
+  the two minutes as one that does not start; one question of the helper now takes 5 seconds at most.
 - Fixed: a project the server did not open once — a busy machine right after the start, say — stayed in `error`
   until the companion started again or the next day's reopening; the companion now tries it again every minute. And a
   project added at the very moment the server became ready could stay in `error` although the server had it open.

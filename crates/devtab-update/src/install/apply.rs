@@ -42,6 +42,10 @@ pub const GONE_WAIT_MS: u64 = 60_000;
 /// How often the helper asks.
 pub const POLL_MS: u64 = 250;
 
+/// How long one question to the supervisor may take, all of it: the connection, the question and the whole answer. A
+/// version that hangs may take the connection and never answer; the waits above go on, and end, without it.
+pub const ASK_WAIT_MS: u64 = 5_000;
+
 /// The name of the helper's copy in `updates/<version>/` where a running program's file cannot be replaced.
 pub const HELPER_COPY: &str = "devtab-update-helper";
 
@@ -97,10 +101,20 @@ pub struct Answer {
     pub server_running: bool,
 }
 
+/// What a question to the supervisor came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    Answered(Answer),
+    /// Something is there and did not answer within [`ASK_WAIT_MS`]: not healthy, and not gone either.
+    Silent,
+    /// None is there.
+    Nobody,
+}
+
 /// The supervisor, asked over `admin.sock` (`status`).
 pub trait Supervisor {
-    /// Its answer, or `None` when none answers.
-    fn answer(&self) -> Option<Answer>;
+    /// Asks it once, for no longer than [`ASK_WAIT_MS`].
+    fn ask(&self) -> Asked;
 }
 
 /// The service manager and the programs around the supervisor.
@@ -374,16 +388,14 @@ pub fn apply(
     }
 }
 
-/// Waits until the supervisor `pid` no longer answers (none answers, or another one does).
+/// Waits until the supervisor `pid` is gone: none is there, or another one answers. One that is silent may be it.
 fn wait_gone(pid: u32, seams: &Seams<'_>) -> Result<(), ApplyError> {
     let deadline = seams.clock.now_ms().saturating_add(GONE_WAIT_MS);
     loop {
-        if seams
-            .supervisor
-            .answer()
-            .is_none_or(|answer| answer.pid != pid)
-        {
-            return Ok(());
+        match seams.supervisor.ask() {
+            Asked::Nobody => return Ok(()),
+            Asked::Answered(answer) if answer.pid != pid => return Ok(()),
+            Asked::Answered(_) | Asked::Silent => {}
         }
         if seams.clock.now_ms() >= deadline {
             return Err(ApplyError::SupervisorStays);
@@ -397,10 +409,9 @@ fn healthy(version: &Version, seams: &Seams<'_>) -> bool {
     let deadline = seams.clock.now_ms().saturating_add(HEALTH_WAIT_MS);
     let expected = version.to_string();
     loop {
-        if seams
-            .supervisor
-            .answer()
-            .is_some_and(|answer| answer.version == expected && answer.server_running)
+        if let Asked::Answered(answer) = seams.supervisor.ask()
+            && answer.version == expected
+            && answer.server_running
         {
             return true;
         }

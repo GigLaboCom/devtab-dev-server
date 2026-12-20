@@ -8,6 +8,9 @@
 
 mod apply;
 
+/// For its test on every system (`tests/update_ask.rs`), which needs a process of its own.
+pub use apply::ask_within;
+
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};

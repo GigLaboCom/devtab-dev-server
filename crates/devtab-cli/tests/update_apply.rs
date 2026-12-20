@@ -2,17 +2,18 @@
 //! folder's `bin` (a stand-in `devtabd` beside it), version 0.2.0 prepared and handed over, a stand-in service manager on
 //! `PATH` that records what it is asked, and the test's clock in a file (`DEVTAB_TEST_CLOCK`). No companion answers on
 //! `admin.sock`, so the new version never does: once the helper has restarted the service and waits, the test moves
-//! the clock past the 120 seconds (`HEALTH_WAIT_MS`), and the helper must take the update back — for real, on this machine's file system.
+//! the clock past the 120 seconds (`HEALTH_WAIT_MS`), and the helper must take the update back — for real, on this
+//! machine's file system. The same when the new version takes the connection and then says nothing.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // test code
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use devtab_companion_api::layout::Layout;
+use devtab_companion_api::layout::{ADMIN_SOCKET, Layout};
 use devtab_update::install::job::{Job, Step};
 use devtab_update::install::swap::{VERSION_MARKER, live_version};
 use devtab_update::install::{Team, prepare, unpack};
@@ -96,6 +97,69 @@ fn stand_in_service(tools: &Path, log: &Path) {
     );
 }
 
+/// The helper, `devtab update apply 0.2.0`, on the test's clock.
+fn start_helper(dir: &Path, layout: &Layout, tools: &Path, clock: &Path) -> Child {
+    Command::new(layout.bin().join("devtab"))
+        .args(["update", "apply", "0.2.0"])
+        .env("HOME", dir)
+        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env(devtab_update::install::TEST_RELEASE_VARIABLE, "1")
+        .env(devtab_companion_api::test_clock::VAR, clock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn said(helper: &mut Child) -> String {
+    let mut err = String::new();
+    std::io::Read::read_to_string(helper.stderr.as_mut().unwrap(), &mut err).unwrap();
+    err
+}
+
+/// The helper put the new version in place, restarted the service and waits for an answer.
+fn wait_for_restarted(layout: &Layout, version: &Version, helper: &mut Child) {
+    let started = Instant::now();
+    loop {
+        let step = Job::read(layout, version)
+            .ok()
+            .flatten()
+            .map(|job| job.step);
+        if step == Some(Step::Restarted) {
+            return;
+        }
+        if let Some(status) = helper.try_wait().unwrap() {
+            panic!(
+                "the helper ended before it waited: {status}: {}",
+                said(helper)
+            );
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "the helper never reached its wait"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// How the helper ended, and what it said.
+fn ended(mut helper: Child) -> (ExitStatus, String) {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = helper.try_wait().unwrap() {
+            let err = said(&mut helper);
+            return (status, err);
+        }
+        if started.elapsed() > PATIENCE {
+            let _ = helper.kill();
+            let _ = helper.wait();
+            panic!("the helper did not end");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_helper_takes_back_a_version_that_never_answers() {
     let dir = home("update-apply");
@@ -109,39 +173,9 @@ fn the_helper_takes_back_a_version_that_never_answers() {
     let clock = dir.join("clock");
     std::fs::write(&clock, "1000000").unwrap();
 
-    let mut helper = Command::new(bin.join("devtab"))
-        .args(["update", "apply", "0.2.0"])
-        .env("HOME", &dir)
-        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
-        .env(devtab_update::install::TEST_RELEASE_VARIABLE, "1")
-        .env(devtab_companion_api::test_clock::VAR, &clock)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-
     // It swapped, restarted the service and waits: the new version is live in bin.
-    let started = Instant::now();
-    loop {
-        let step = Job::read(&layout, &version)
-            .ok()
-            .flatten()
-            .map(|job| job.step);
-        if step == Some(Step::Restarted) {
-            break;
-        }
-        if let Some(status) = helper.try_wait().unwrap() {
-            let mut err = String::new();
-            std::io::Read::read_to_string(helper.stderr.as_mut().unwrap(), &mut err).unwrap();
-            panic!("the helper ended before it waited: {status}: {err}");
-        }
-        assert!(
-            started.elapsed() < PATIENCE,
-            "the helper never reached its wait"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let mut helper = start_helper(&dir, &layout, &tools, &clock);
+    wait_for_restarted(&layout, &version, &mut helper);
     assert_eq!(live_version(&layout).as_deref(), Some("0.2.0"));
     assert_eq!(
         std::fs::read_to_string(layout.bin_previous().join("devtabd")).unwrap(),
@@ -151,18 +185,7 @@ fn the_helper_takes_back_a_version_that_never_answers() {
     // The health wait passes on its clock, and nothing answered.
     let after = 1_000_000 + devtab_update::install::apply::HEALTH_WAIT_MS + 1_000;
     devtab_companion_api::test_clock::write(&clock, &after.to_string()).unwrap();
-    let status = loop {
-        if let Some(status) = helper.try_wait().unwrap() {
-            break status;
-        }
-        if started.elapsed() > PATIENCE {
-            let _ = helper.kill();
-            panic!("the helper did not end");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut err = String::new();
-    std::io::Read::read_to_string(helper.stderr.as_mut().unwrap(), &mut err).unwrap();
+    let (status, err) = ended(helper);
     assert_eq!(status.code(), Some(1), "{err}");
     assert!(err.contains("0.2.0 was taken back (not-healthy)"), "{err}");
 
@@ -187,5 +210,48 @@ fn the_helper_takes_back_a_version_that_never_answers() {
         })
         .count();
     assert_eq!(restarts, 2, "{asked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The new version takes the connection on `admin.sock` and then says nothing (it hangs): that is no answer, and the
+/// update is taken back as when none listens. Red by a question that waits for its answer without a limit.
+#[test]
+fn the_helper_takes_back_a_version_that_takes_the_question_and_says_nothing() {
+    let dir = home("update-silent");
+    let layout = Layout::for_home(&dir);
+    installed(&layout);
+    let version = handed_over(&layout);
+    let tools = dir.join("tools");
+    stand_in_service(&tools, &dir.join("service.log"));
+    let clock = dir.join("clock");
+    devtab_companion_api::test_clock::write(&clock, "1000000").unwrap();
+
+    let mut helper = start_helper(&dir, &layout, &tools, &clock);
+    wait_for_restarted(&layout, &version, &mut helper);
+    // Bound by its name inside its folder: a socket's path is short. Nothing else here uses the current folder.
+    std::fs::create_dir_all(layout.run()).unwrap();
+    std::env::set_current_dir(layout.run()).unwrap();
+    let silent = std::os::unix::net::UnixListener::bind(ADMIN_SOCKET).unwrap();
+    silent.set_nonblocking(true).unwrap();
+    let started = Instant::now();
+    let _asked = loop {
+        match silent.accept() {
+            Ok((asked, _)) => break asked,
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}"),
+        }
+        assert!(started.elapsed() < PATIENCE, "the helper never asked");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    // The helper has asked and has no answer; the health wait passes on its clock.
+    let after = 1_000_000 + devtab_update::install::apply::HEALTH_WAIT_MS + 1_000;
+    devtab_companion_api::test_clock::write(&clock, &after.to_string()).unwrap();
+    let (status, err) = ended(helper);
+    assert_eq!(status.code(), Some(1), "{err}");
+    assert!(err.contains("0.2.0 was taken back (not-healthy)"), "{err}");
+    assert_eq!(live_version(&layout).as_deref(), Some("0.1.0"));
+    let state = UpdateState::read(&layout.root).unwrap();
+    assert_eq!(state.refused_versions.len(), 1);
+    assert_eq!(state.refused_versions[0].reason, "not-healthy");
     let _ = std::fs::remove_dir_all(&dir);
 }
