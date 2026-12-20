@@ -296,6 +296,8 @@ fn a_burst_of_700_files_is_one_group_and_every_file_has_a_point() {
     let dir = TempDir::new("hw-burst");
     let root = common::fixture(&dir.path().join("fx"));
     let live = Live::start(dir.path(), &root, HistoryWatch::Own);
+    // Not before the copies of the uncommitted files: a burst they meet is "Uncommitted when added".
+    live.wait_baseline();
     live.wait_watching();
     // The watching runs (a change of its own seen), then 700 files come into the project at once: a folder made
     // outside it and moved in with one rename, as a checkout or an unpacked archive brings them.
@@ -329,9 +331,21 @@ fn a_burst_of_700_files_is_one_group_and_every_file_has_a_point() {
         .filter(|p| p.path.starts_with("burst/"))
         .collect();
     assert_eq!(points.len(), 700);
-    assert!(points.iter().all(|p| p.label == "External change"
-        && p.method == "watch"
-        && p.group.as_deref() == Some("External change")));
+    let odd: Vec<String> = points
+        .iter()
+        .filter(|p| {
+            p.label != "External change"
+                || p.method != "watch"
+                || p.group.as_deref() != Some("External change")
+        })
+        .map(|p| {
+            format!(
+                "{} {} {} {:?} {}",
+                p.path, p.label, p.method, p.group, p.time_ms
+            )
+        })
+        .collect();
+    assert!(odd.is_empty(), "{} points: {odd:?}", odd.len());
     let times: std::collections::BTreeSet<u64> = points.iter().map(|p| p.time_ms).collect();
     assert_eq!(times.len(), 1, "one group, one time");
 }

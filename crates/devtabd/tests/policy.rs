@@ -14434,7 +14434,11 @@ mod update {
             "{events:?}"
         );
         assert_eq!(stand.handed(), [Version::new(0, 2, 0)]);
-        assert_eq!(stand.left(), [75], "after the answer");
+        // It leaves once the answer is written, on the connection's thread: the page may read it a moment sooner.
+        common::wait_until("the supervisor did not leave after the answer", || {
+            !stand.left().is_empty()
+        });
+        assert_eq!(stand.left(), [75]);
         let state = UpdateState::read(&h.sup.layout.root).unwrap();
         assert_eq!(state.page_restarted, Some(Version::new(0, 2, 0)));
         assert_eq!(state.handed.unwrap().by, "page");
