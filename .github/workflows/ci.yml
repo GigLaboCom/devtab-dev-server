@@ -50,6 +50,8 @@ jobs:
           persist-credentials: false
       - run: shellcheck --version
       - run: scripts/release/install/selftest.sh
+      # The release's own scripts (scripts/release/), against stand-ins of GitHub and of the archives.
+      - run: scripts/release/selftest.sh
 
   # The companion is macOS-only: build and test on macOS. The tests that need the pinned openidea-server say
   # SKIPPED here (no server binary in CI); they run on a developer's machine with DEVTAB_TEST_SERVER.

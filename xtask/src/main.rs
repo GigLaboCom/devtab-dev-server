@@ -1,7 +1,7 @@
 //! Repository tasks.
 //!
 //!   cargo run -p xtask -- gen-docs [--check]
-//!   cargo run -p xtask -- assemble-apps [--release] [--no-menubar]
+//!   cargo run -p xtask -- assemble-apps [--release] [--no-menubar] [--target <triple>]
 //!   cargo run -p xtask -- seed-lock <the server's Cargo.lock>
 //!
 //! Generates from the definitions — never edited by hand: `docs/commands.md`, `man/devtab*.1` and
@@ -14,8 +14,10 @@
 //! `packaging/app/open/` and `DevTab.Dev Link.app` from `packaging/app/link/`, each with a built `devtab-open`, and
 //! the menu bar program's `DevTab.Dev Companion.app` from `packaging/app/menubar/` with a built `devtab-menubar`.
 //! With `--no-menubar` (macOS; `packaging/install-dev.sh --no-menubar`) the menu bar program's bundle is left out, and
-//! `devtab-menubar` need not be built. Each gets `Contents/Resources/AppIcon.icns`, drawn from the product's mark in
-//! `packaging/icons/` (`app_icon`) and packed by the system's `iconutil`; nothing rendered is kept in the repository.
+//! `devtab-menubar` need not be built. With `--target` (macOS; `script/package --arch`) the programs are those built
+//! for that target, and the bundles go beside them, `target/<triple>/<profile>/helpers.noindex/`. Each gets
+//! `Contents/Resources/AppIcon.icns`, drawn from the product's mark in `packaging/icons/` (`app_icon`) and packed by
+//! the system's `iconutil`; nothing rendered is kept in the repository.
 //!
 //! `seed-lock` is a step of raising the server's pinned commit (`docs/development.md`): it adds to the workspace's
 //! `Cargo.lock` the packages of the server's own `Cargo.lock` at that commit, so that the next resolution takes the
@@ -278,10 +280,11 @@ fn write_icns(out: &Path) -> Result<(), String> {
 /// `devtab init` does not copy a placed helper again for nothing. Without `menubar` the menu bar program's bundle is
 /// left out, and `devtab-menubar` need not be built.
 #[cfg(target_os = "macos")]
-fn assemble_apps(release: bool, menubar: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, menubar: bool, target: Option<&str>) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
+        .join(target.unwrap_or_default())
         .join(if release { "release" } else { "debug" });
     let exes: &[&str] = if menubar {
         &["devtab-open", "devtab-menubar"]
@@ -354,7 +357,7 @@ fn assemble_apps(release: bool, menubar: bool) -> Result<(), String> {
 /// program yet. Assembles only; nothing is registered with the system or copied anywhere else. `_menubar` (macOS
 /// only) changes nothing here.
 #[cfg(target_os = "linux")]
-fn assemble_apps(release: bool, _menubar: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, _menubar: bool, _target: Option<&str>) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     let profile = root()
         .join("target")
@@ -401,7 +404,7 @@ fn assemble_apps(release: bool, _menubar: bool) -> Result<(), String> {
 /// registry. The tray program is a bare program in `bin\` (`packaging\install-dev.ps1`), not assembled here, so
 /// `_menubar` (macOS only) changes nothing.
 #[cfg(windows)]
-fn assemble_apps(release: bool, _menubar: bool) -> Result<(), String> {
+fn assemble_apps(release: bool, _menubar: bool, _target: Option<&str>) -> Result<(), String> {
     let profile = root()
         .join("target")
         .join(if release { "release" } else { "debug" });
@@ -506,12 +509,16 @@ fn main() -> ExitCode {
             assemble_apps(
                 args.iter().any(|a| a == "--release"),
                 !args.iter().any(|a| a == "--no-menubar"),
+                args.iter()
+                    .position(|a| a == "--target")
+                    .and_then(|at| args.get(at + 1))
+                    .map(String::as_str),
             )
         }
         Some("seed-lock") => seed_lock(args.get(1)),
         _ => Err(
-            "usage: cargo run -p xtask -- gen-docs [--check] | assemble-apps [--release] [--no-menubar] | seed-lock \
-             <Cargo.lock>"
+            "usage: cargo run -p xtask -- gen-docs [--check] | assemble-apps [--release] [--no-menubar] \
+             [--target <triple>] | seed-lock <Cargo.lock>"
                 .to_owned(),
         ),
     };

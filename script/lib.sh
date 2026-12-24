@@ -5,6 +5,7 @@
 #   source "$root/script/lib.sh"
 #   find_cargo <the calling script's name> || exit 2
 #   menubar_build_deps <the calling script's name> [<its option that leaves the menu bar program out>] || exit 2
+#   remap_build_paths <the calling script's name> <the repository's folder> || exit 2
 
 # Finds cargo: on PATH, then in $CARGO_HOME/bin, then in ~/.cargo/bin (rustup's default). A shell started without the
 # profile (from an editor, by ssh, by another program) often lacks rustup's folder on PATH. The folder found outside
@@ -77,4 +78,43 @@ menubar_build_deps() {
     fi
   } >&2
   return 1
+}
+
+# macOS: the build under neutral names. A program keeps the path of each source file that can panic or write a log line
+# (`file!()`), `strip` or not: cargo's registry and git checkouts, the server's sources among them, and what build
+# scripts wrote under target/. Built on a person's Mac that is their home folder, thousands of times. Sets the array
+# `cargo_remap`, cargo's options that have rustc write these folders as
+#   /companion  the repository (target/ is in it)    /cargo  $CARGO_HOME    /rustup  $RUSTUP_HOME
+# and exports CFLAGS and CXXFLAGS with the same for C, C++, Objective-C and assembly built by build scripts. So the
+# release workflow's Mac and any other give the same names. A panic, a log line and a crash report then name
+# /cargo/registry/src/…/<crate>-<version>/src/<file>.rs:<line>: the crate, the file and the line as before, only the
+# folder above them is gone. Nothing on Linux and Windows (cargo_remap is empty). Returns 1 when a folder cannot be
+# named to the compilers.
+remap_build_paths() {
+  local who="$1" root="$2" pair from real rust='' c=''
+  cargo_remap=()
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  # RUSTFLAGS, set, would replace the options given to cargo here and in .cargo/config.toml.
+  if [[ -n "${RUSTFLAGS+set}${CARGO_ENCODED_RUSTFLAGS+set}" ]]; then
+    echo "$who: RUSTFLAGS and CARGO_ENCODED_RUSTFLAGS must not be set: they replace the build's own flags" >&2
+    return 1
+  fi
+  for pair in "${RUSTUP_HOME:-$HOME/.rustup}=/rustup" "${CARGO_HOME:-$HOME/.cargo}=/cargo" "$root=/companion"; do
+    from="${pair%=*}"
+    real="$(cd "$from" 2>/dev/null && pwd -P)" || real="$from"
+    # The folder as it is given and as the system names it (/tmp is /private/tmp).
+    for from in "$from" "$real"; do
+      case "$from" in
+        *[\"\\=]* | *[[:space:]]*)
+          echo "$who: a release is not built in a folder whose path has a space, a quote, '=' or a backslash" >&2
+          return 1
+          ;;
+      esac
+      rust="$rust${rust:+, }\"--remap-path-prefix=$from=${pair##*=}\""
+      c="$c -ffile-prefix-map=$from=${pair##*=}"
+    done
+  done
+  # shellcheck disable=SC2034 # read by the script that calls this
+  cargo_remap=(--config "target.'cfg(target_os = \"macos\")'.rustflags=[$rust]")
+  export CFLAGS="${CFLAGS:-}$c" CXXFLAGS="${CXXFLAGS:-}$c"
 }
