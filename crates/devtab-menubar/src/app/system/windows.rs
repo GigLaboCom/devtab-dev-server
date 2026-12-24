@@ -87,6 +87,9 @@ pub fn started(cx: &mut App) {
     }
 }
 
+/// The system's font has a bold face of its own: gpui-component keeps to it.
+pub fn keep_font(_cx: &mut App) {}
+
 /// Whether `devtab menubar off` (`devtab-menubar --quit`) asked the program to quit.
 pub fn asked_to_quit() -> bool {
     win32::asked_to_quit()

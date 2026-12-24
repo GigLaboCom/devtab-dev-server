@@ -243,6 +243,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
         .run(move |cx: &mut App| {
             system::started(cx);
             gpui_component::init(cx);
+            system::keep_font(cx);
             gpui_component::Theme::sync_system_appearance(None, cx);
 
             let (settings, file_problem) = match MenuBarSettings::read(&settings_file) {

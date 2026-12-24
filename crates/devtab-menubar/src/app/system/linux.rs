@@ -9,6 +9,7 @@
 use crate::tray_look::{self, Look, Surroundings};
 use devtab_companion_api::menubar::{Hotkey, System, TrayIconStyle};
 use gpui::{App, Window, WindowKind};
+use gpui_component::Theme;
 use muda::accelerator::Accelerator;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -48,6 +49,20 @@ pub fn application() -> gpui::Application {
 /// Once the loop runs: the name the notifications come under.
 pub fn started(cx: &mut App) {
     cx.set_app_identity("dev.devtab.menubar", "DevTab.Dev");
+}
+
+/// Keeps the windows in the desktop's font. gpui-component would leave a family whose only file is variable (Ubuntu's
+/// own, since 24.04) for `DejaVu Sans`, so that bold text looks bold; these windows have none. It asks only while the
+/// theme names no font, so right after its `init`.
+pub fn keep_font(cx: &mut App) {
+    let text = cx.text_system();
+    // Without any font there is nothing to find, and GPUI panics looking.
+    if text.all_font_names().is_empty() {
+        return;
+    }
+    if let Some(font) = text.get_font_for_id(text.resolve_font(&gpui::font(".SystemUIFont"))) {
+        Theme::update(cx, |theme| theme.font_family = font.family);
+    }
 }
 
 /// Whether something outside asked the program to quit: never here (`devtab menubar off` stops its systemd unit,

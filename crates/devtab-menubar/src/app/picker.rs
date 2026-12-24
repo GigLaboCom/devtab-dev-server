@@ -31,9 +31,17 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The open window, if one is, and the application that was in front when it opened.
+/// The window, if there is one.
 #[derive(Default)]
-struct Open(Option<(WindowHandle<Root>, Option<Previous>)>);
+enum Open {
+    #[default]
+    No,
+    /// Asked for: GPUI opens it a moment later. Pressed again meanwhile, it is not wanted any more and closes as it
+    /// comes.
+    Coming { wanted: bool },
+    /// It is there; with the application that was in front when it was asked for.
+    Yes(WindowHandle<Root>, Option<Previous>),
+}
 
 /// The application in front before the window, to give the keyboard back to (macOS only remembers one).
 type Previous = system::Frontmost;
@@ -60,12 +68,18 @@ pub struct Companion {
 
 /// Opens the window of New Scratch…, or closes it when it is open (the shortcut pressed again, as a palette does).
 pub fn toggle(companion: Companion, cx: &mut App) {
-    if let Some(handle) = cx
-        .try_global::<Open>()
-        .and_then(|o| o.0.as_ref().map(|o| o.0))
-        && handle.update(cx, |_, window, cx| close(window, cx)).is_ok()
-    {
-        return;
+    match cx.default_global::<Open>() {
+        Open::No => {}
+        Open::Coming { wanted } => {
+            *wanted = !*wanted;
+            return;
+        }
+        Open::Yes(handle, _) => {
+            let handle = *handle;
+            if handle.update(cx, |_, window, cx| close(window, cx)).is_ok() {
+                return;
+            }
+        }
     }
     open(companion, cx);
 }
@@ -89,20 +103,30 @@ fn open(companion: Companion, cx: &mut App) {
         display_id: display,
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let previous = system::frontmost();
+    let opens = cx.open_window(options, move |window, cx| {
         Theme::sync_system_appearance(Some(window), cx);
         let view = cx.new(|cx| PickerView::new(companion, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
-    let handle = match opened {
-        Ok(handle) => handle,
-        Err(e) => {
-            crate::say!("devtab-menubar: the window of New Scratch… could not be opened: {e}");
-            return;
-        }
-    };
-    cx.set_global(Open(Some((handle, system::frontmost()))));
-    let _ = handle.update(cx, |_, window, cx| system::show_picker(window, cx));
+    cx.set_global(Open::Coming { wanted: true });
+    cx.spawn(async move |cx| {
+        let opened = opens.await;
+        cx.update(|cx| match opened {
+            Ok(handle) => {
+                let asked = std::mem::replace(cx.default_global(), Open::Yes(handle, previous));
+                let _ = handle.update(cx, |_, window, cx| match asked {
+                    Open::Coming { wanted: false } => close(window, cx),
+                    _ => system::show_picker(window, cx),
+                });
+            }
+            Err(e) => {
+                crate::say!("devtab-menubar: the window of New Scratch… could not be opened: {e}");
+                cx.set_global(Open::No);
+            }
+        });
+    })
+    .detach();
 }
 
 /// What the window draws.
@@ -181,12 +205,9 @@ impl PickerView {
         // Forgotten when it goes, unless another window of New Scratch… has opened meanwhile.
         let me = window.window_handle();
         subscriptions.push(cx.on_release(move |_, cx| {
-            let mine = cx
-                .try_global::<Open>()
-                .and_then(|o| o.0.as_ref())
-                .is_some_and(|o| gpui::AnyWindowHandle::from(o.0) == me);
-            if mine {
-                cx.set_global(Open(None));
+            let open = cx.default_global::<Open>();
+            if matches!(open, Open::Yes(handle, _) if gpui::AnyWindowHandle::from(*handle) == me) {
+                *open = Open::No;
             }
         }));
         cx.spawn_in(window, async move |this, cx| {
@@ -281,13 +302,8 @@ impl PickerView {
 /// another application took the keyboard, it keeps it.
 fn close(window: &mut Window, cx: &mut App) {
     window.remove_window();
-    let previous = cx
-        .try_global::<Open>()
-        .and_then(|o| o.0.as_ref())
-        .and_then(|o| o.1.clone());
-    cx.set_global(Open(None));
-    if system::is_active()
-        && let Some(previous) = previous
+    if let Open::Yes(_, Some(previous)) = std::mem::take(cx.default_global())
+        && system::is_active()
     {
         system::give_back(&previous);
     }
