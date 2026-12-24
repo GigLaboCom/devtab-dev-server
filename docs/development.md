@@ -628,13 +628,106 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
    this repository, and `DEVTAB_UPDATE_SERVICE_URL`, the repository variable below (`crates/devtab-update/build.rs`
    fails the build on a value that is not one), and the product's links (below). macOS is signed and notarized with
    the six `APPLE_*` secrets.
-3. **release** — the install script (below), `SHA256SUMS`, the notes, a build provenance attestation of each archive
-   and of the script, and the GitHub release as a **draft**.
+3. **release** — the archives (`scripts/release/draft.sh`), the install script (below), `SHA256SUMS`, the notes, a
+   build provenance attestation of each archive built here and of the script, and the GitHub release as a **draft**.
+   Without a macOS archive the release stops here and waits (below).
 4. **install-smoke** — on `macos-15` and `ubuntu-24.04`: the draft's `install.sh` run with the draft's archives
    (`DEVTAB_INSTALL_FROM`) in a temporary home with `--no-init`, twice, `devtab --version` checked, then
-   `devtab uninstall`. When it fails nothing is published.
+   `devtab uninstall` (`scripts/release/install/smoke.sh`). When it fails nothing is published.
 5. **publish-update** — in the Environment `releases`, after install-smoke: the update (below), then, last and always,
    the draft becomes the published release.
+
+Where a release stands, from which commit, who built what, whether it is signed and notarized, whether the update went
+out, and what to do next:
+
+```sh
+scripts/release/status.sh 0.2.0
+```
+
+### When GitHub has no Mac
+
+GitHub's Macs are not always to be had: a macOS job then fails after a while without having run. The release does not
+fail with it. Its draft has the Linux and Windows archives and waits, titled *(waits for …)*. Only people who may
+write to the repository see a draft; `releases/latest`, the install script and the companions' update stay with the
+version before. It waits as long as it takes and is never published by itself. One of three things ends the wait:
+
+- **GitHub has Macs again.** Actions › the tag's run › *Re-run failed jobs* (`gh run rerun <run> --failed`), within
+  GitHub's 30 days. What is on the draft stays, the new archives join it, and the release goes to its end.
+- **A macOS build made outside GitHub's runners is handed over** (below).
+- **A person decides to go out without macOS**, for good: Run workflow from the tag with `without_macos` set to the
+  version, typed. macOS then comes with the next version.
+
+The repository variable `DEVTAB_RELEASE_MACOS` = `elsewhere` leaves GitHub's Macs out from the start; not set, or
+`github`, they are tried first. A release that lacks Linux does not wait: it fails, with no draft.
+
+**The build**, on any Mac with Apple silicon, Xcode, rustup and Rosetta. It makes both macOS archives with the
+release commit's own scripts, in two steps, so that the build scripts of the dependencies never run beside a secret:
+
+```sh
+scripts/release/macos/resolve.sh 0123456789          # which release that commit is; prints the whole id
+scripts/release/macos/build.sh compile --commit <id> --work <empty folder>
+scripts/release/macos/build.sh pack --commit <id> --work <the same folder> --out <where sets are kept>
+```
+
+Both take the release build's six inputs from the environment (`scripts/release/inputs.sh --from-github
+<owner>/<name>` prints them as the workflow has them); `pack` also takes the six `APPLE_*` values and
+`DEVTAB_IMPORT_KEY`, the builder's private key. It signs, notarizes, asks Apple, looks through each archive, tries it
+with the install script (the x86_64 one under Rosetta) and writes `<archive>.import`, its signed statement. Home,
+cargo, toolchain and keychain are the build's own, inside the work folder; an installed companion is not touched.
+`--unsigned` makes a trial that cannot be handed over. Nothing is sent anywhere.
+
+**The hand-over** is a person's, with their own login of `gh`:
+
+```sh
+scripts/release/import/put.sh <the kept set> --go
+```
+
+It checks the set against the draft and uploads it as `incoming-…`; `--go` runs the workflow from the tag. The
+workflow checks everything again, attests the archives as imported, puts them on the draft under their own names
+itself, writes `install.sh` and `SHA256SUMS` anew, and goes on through install-smoke and publish-update.
+
+**Who may.** `scripts/release/import/builders` names each builder: a name, the Apple team, the public half of an
+Ed25519 key (`ssh-keygen -t ed25519 -N '' -C '' -f <file outside the repository>`). The table counts as it stands at
+the release's commit, so a new builder is there from the next release on. An empty table accepts nothing.
+
+**What an attestation proves.** `scripts/release/origin.sh <file> --version <version> --commit <id>` takes two kinds:
+
+| | GitHub vouches that | The rest is |
+|---|---|---|
+| `built` (build provenance) | this workflow built these bytes, on GitHub's runner, from this commit | — |
+| `imported` (`https://devtab.dev/attestations/imported-archive/v1`) | this workflow, at this tag, checked and accepted these bytes, which it did not build | the builder's word, signed with the key of the table: that they were built from this commit, notarized by Apple and tried on a Mac |
+
+What the workflow checks of an imported archive itself: the statement's signature, bytes, version, commit and inputs;
+the programs, their processor, the Apple team in their signatures, the hardened runtime, the oldest macOS they run on,
+the compiled-in addresses; that no path of a person's machine is in it; and that the install script it was tried with
+is this release's. A Linux runner cannot ask Apple about the notarization; `status.sh` on a Mac does.
+
+**One archive for each system.** What the draft has stays; then comes what the run built; then what was handed over.
+Of two, one is taken, and the run says so in a warning. To replace an archive while the release is a draft:
+
+```sh
+scripts/release/draft.sh drop 0.2.0 macos-arm64      # then hand another over, or run the failed jobs again
+```
+
+A **published** release is closed: people have its files, and their companions hold them to a signed statement. No
+archive is added or replaced; only its update can be published again (below). A missing system, or a mistake, goes
+into the next version.
+
+**Differences** between the two builds. The Mac's own Xcode builds, and its SDK may be newer than GitHub's: macOS gives
+a program the looks and the behaviour of the SDK it was built with, so look at the menu bar's program once. The oldest
+macOS stays the same (11.0, 10.12 for x86_64; checked). The x86_64 archive is tried under Rosetta, not on an Intel
+processor.
+
+### Nothing of a machine in an archive
+
+A program keeps the path of every source file that can panic, `strip` or not. `script/package` therefore builds macOS
+under neutral names (`remap_build_paths` in `script/lib.sh`), on GitHub's Macs and on any other:
+`/cargo` for `$CARGO_HOME`, `/rustup` for `$RUSTUP_HOME`, `/companion` for the repository. A panic or a crash report
+names `/cargo/registry/src/…/<crate>-<version>/src/<file>.rs:<line>`; crate, file, line and symbols are as before. The
+archive's entries belong to `root` and are open to every account, whatever the umask of who packed them.
+`scripts/release/check-archive.py` refuses an archive that holds a home folder or a program that is not stripped (it
+names the build's object files, folder and all), and, where it is packed, this account's or this machine's name; it
+says which file, never the name.
 
 ### The install script
 
@@ -686,7 +779,7 @@ writes the statement of each archive of the draft and signs it once, for the two
 - the release service: the archive itself, with the signature as its `sig` (`scripts/release/update/publish.sh`:
   open, presign, upload, finalize).
 
-Before it signs, each archive is held to `SHA256SUMS` and to its build provenance attestation; after it publishes,
+Before it signs, each archive is held to `SHA256SUMS` and to its attestation (`origin.sh`, above); after it publishes,
 both places are read back as a companion reads them, every signature verified with the committed public key through
 OpenSSL, apart from the signer, and every archive downloaded and held to its statement
 (`scripts/release/update/verify-served.sh`).
@@ -700,6 +793,7 @@ What it needs, set up once (`scripts/release/update-keys.sh` prints the commands
 | | `DEVTAB_UPDATE_SIGNING_KEY_PASSWORD` | its password |
 | | `RELEASES_PUBLISH_TOKEN` | the release service's publish token |
 | a repository variable | `DEVTAB_UPDATE_SERVICE_URL` | the release service's address, `https://<host>`: given to every release build and used to publish. Not set: the builds' update asks GitHub alone, and nothing goes to the service |
+| a repository variable, optional | `DEVTAB_RELEASE_MACOS` | `elsewhere`: no macOS build on GitHub (above) |
 | repository variables | `DEVTAB_LINK_SITE`, `DEVTAB_LINK_ISSUES` | the product's site and where a problem is reported (the product's links above). Not set: no such line or menu item |
 
 The release service knows the companion as `devtab-companion` (published directly, not mirrored), takes signatures
@@ -723,10 +817,10 @@ publish-update fails naming the missing ones, and the release stays a draft. **A
 either: a companion reads only the stable channel.
 
 **Again, by hand** (a run that failed, a service that was down): Actions › release › Run workflow, *Use workflow
-from* the tag. Only publish-update runs; it signs again, replaces the `.update` files and the service's files in
-place (their names never change), reads back, and publishes the release if it is still a draft. A publish-update
-that failed in the tag's own run can also be run again there (Re-run failed jobs); re-running the whole run cannot,
-since the release exists. Reading back needs no secret once the release is published:
+from* the tag. Nothing is built. A release that is still a draft goes on from where it stands, install-smoke
+included; of a published one only the update is signed again, and replaces the `.update` files and the service's files
+in place (their names never change). A job that failed in the tag's own run can also be run again there (*Re-run
+failed jobs*). Reading back needs no secret once the release is published:
 
 ```sh
 DEVTAB_UPDATE_SERVICE_URL=https://<host> DEVTAB_UPDATE_GITHUB_REPO=<owner>/<name> \
@@ -743,7 +837,9 @@ backup.
   the leaked one: delete its PEM, rename `backup-<id>.pem` to `working-<id>.pem`, and `update-keys.sh --add backup
   <file>` for a new backup. An installation trusts the leaked key until it has taken that release.
 
-**The scripts' own checks.** `scripts/release/update/selftest.sh`, part of `script/check`, runs them end to end on
+**The scripts' own checks.** `scripts/release/selftest.sh`, part of `script/check` and of CI, takes a release from the
+draft that waits to the published one against a stand-in of GitHub, with stand-in archives, and tries every refusal;
+it says what it does not try (a real build, Apple, GitHub's attestations). `scripts/release/update/selftest.sh`, part of `script/check`, runs them end to end on
 this machine: a stand-in tree with keys made by `update-keys.sh`, an archive of each platform, and a loopback stand-in
 of the release service and of GitHub's release API; it checks what is published and every refusal, and says SKIPPED
 without OpenSSL 3, python3 or curl. `crates/devtab-update/tests/release_scripts.rs` holds the scripts to the crate's

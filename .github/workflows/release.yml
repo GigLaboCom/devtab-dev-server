@@ -3,6 +3,13 @@
 # archives, the install script, SHA256SUMS and the notes of that version from CHANGELOG.md, tries the install script
 # on macOS and Linux, publishes the update, and then the release.
 #
+# Without a macOS archive the draft waits: nothing after it runs, nobody sees it, and it may take weeks. GitHub's Macs
+# are not always to be had. Then a macOS build made outside GitHub's runners (scripts/release/macos/build.sh) can be
+# handed over to the draft by a person (scripts/release/import/put.sh), and this workflow, run again from the tag,
+# checks it, attests it as imported and carries the release to its end. The repository variable
+# DEVTAB_RELEASE_MACOS=elsewhere leaves GitHub's Macs out from the start. scripts/release/status.sh <version> says
+# where a release stands and what comes next.
+#
 #   git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 #
 # Assets: devtab-<version>-<os>-<arch>.<ext>, os macos | linux | windows, arch arm64 | x86_64, ext tar.gz (zip on
@@ -15,14 +22,16 @@
 # repository, and DEVTAB_UPDATE_SERVICE_URL, the repository variable of that name (the release service's https base;
 # not set: the builds' update asks GitHub alone). It is given the product's links too (crates/devtab-companion-api/
 # src/links_input.rs): DEVTAB_LINK_SOURCE, this repository's page, and DEVTAB_LINK_SITE and DEVTAB_LINK_ISSUES, the
-# repository variables of those names (not set: no such line or menu item). Each archive, and the install script, gets
-# a build provenance attestation.
+# repository variables of those names (not set: no such line or menu item). Each archive built here, and the install
+# script, gets a build provenance attestation; an imported archive gets one that says it was imported, never that it
+# was built here (scripts/release/origin.sh takes these two kinds and no other).
 #
 # Signing: macOS programs are signed and notarized when the six APPLE_* secrets are set (none: unsigned; some: the
 # job fails). Linux and Windows archives are not signed; SHA256SUMS and the attestations vouch for every archive.
 #
 # install-smoke runs the draft's install.sh on macOS and Linux with the draft's archives, in a temporary home and
-# without `devtab init`: when it fails, nothing is published, and releases/latest stays the release before.
+# without `devtab init` (scripts/release/install/smoke.sh): when it fails, nothing is published, and releases/latest
+# stays the release before. An imported arm64 archive was tried so on the Mac that built it, which its statement says.
 #
 # The update, publish-update, runs in the Environment `releases`, which only tags v* may use. With its three secrets
 # (RELEASES_PUBLISH_TOKEN, DEVTAB_UPDATE_SIGNING_KEY, DEVTAB_UPDATE_SIGNING_KEY_PASSWORD) each archive of the draft,
@@ -30,8 +39,9 @@
 # on the release and, with the variable, the file on the release service; both are read back and verified with the
 # committed public key. Without the secrets nothing is signed or published and no installation is offered the
 # version; with some of them the job fails. A pre-release publishes no update. Last, always, the draft is published.
-# Again by hand: Actions › release › Run workflow, "Use workflow from" the tag: only publish-update runs, and it
-# replaces the .update files and the service's files in place. docs/development.md, "Releasing", says it all.
+# Again by hand: Actions › release › Run workflow, "Use workflow from" the tag: it builds nothing and goes on from
+# what is there. A draft is completed with what was handed over and published; of a published release only the .update
+# files and the service's files are replaced, in place. docs/development.md, "Releasing", says it all.
 #
 # Every action is pinned to a full commit SHA, its tag in the comment, but one, which says so where it is used.
 
@@ -40,8 +50,15 @@ name: release
 on:
   push:
     tags: ['v*.*.*']
-  # The update of a release published again: run from the release's tag; only publish-update runs.
+  # Run from the release's tag: carries on a draft that waited, or publishes the update of a published release again.
   workflow_dispatch:
+    inputs:
+      without_macos:
+        description: >-
+          Publish without the macOS archives that are missing, for good: type the version (0.2.0). Empty: a release
+          without them keeps waiting.
+        type: string
+        default: ''
 
 concurrency:
   group: release-${{ github.ref }}
@@ -50,6 +67,18 @@ concurrency:
 permissions:
   contents: read
 
+# What a release build is given, once for every job: the builds compile it in, the job `release` holds an imported
+# archive to the same (scripts/release/inputs.sh), publish-update reads the update's two addresses. The builds' own
+# checks: crates/devtab-update/build.rs (a value that is not an address fails the build) and
+# crates/devtab-companion-api/build.rs.
+env:
+  DEVTAB_RELEASE: '1'
+  DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
+  DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+  DEVTAB_LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+  DEVTAB_LINK_SITE: ${{ vars.DEVTAB_LINK_SITE }}
+  DEVTAB_LINK_ISSUES: ${{ vars.DEVTAB_LINK_ISSUES }}
+
 jobs:
   secrets:
     name: secrets
@@ -57,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      prerelease: ${{ steps.version.outputs.prerelease }}
+      builds: ${{ steps.builds.outputs.builds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,9 +108,23 @@ jobs:
             exit 1
           fi
           grep -q "^## $version\b" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section ## $version"; exit 1; }
-          prerelease=false
-          [[ $version == *-* ]] && prerelease=true
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - name: Which systems are built here
+        id: builds
+        env:
+          MACOS: ${{ vars.DEVTAB_RELEASE_MACOS }}
+        run: |
+          macos='{"os":"macos","arch":"arm64","runner":"macos-15"},{"os":"macos","arch":"x86_64","runner":"macos-15-intel"},'
+          case "$MACOS" in
+            '' | github) ;;
+            elsewhere)
+              macos=''
+              echo "::notice title=No macOS build here::DEVTAB_RELEASE_MACOS is 'elsewhere': the release will wait for" \
+                "macOS archives to be handed over."
+              ;;
+            *) echo "::error::The variable DEVTAB_RELEASE_MACOS is 'github' (or not set) or 'elsewhere'."; exit 1 ;;
+          esac
+          echo "builds=[$macos"'{"os":"linux","arch":"x86_64","runner":"ubuntu-24.04"},{"os":"linux","arch":"arm64","runner":"ubuntu-24.04-arm"},{"os":"windows","arch":"x86_64","runner":"windows-2025","optional":true}]' \
+            >> "$GITHUB_OUTPUT"
       # Said once for the run: what the builds below are given for the update.
       - name: What the builds are given
         env:
@@ -152,12 +195,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos, arch: arm64, runner: macos-15 }
-          - { os: macos, arch: x86_64, runner: macos-15-intel }
-          - { os: linux, arch: x86_64, runner: ubuntu-24.04 }
-          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
-          - { os: windows, arch: x86_64, runner: windows-2025, optional: true }
+        # Windows may fail without stopping the release. A macOS job that fails, or gets no Mac, leaves the run red,
+        # with "Re-run failed jobs", and the release waiting as a draft.
+        include: ${{ fromJSON(needs.secrets.outputs.builds) }}
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.optional == true }}
     timeout-minutes: 90
@@ -241,20 +281,12 @@ jobs:
           umask 077
           mkdir -p ~/private_keys
           echo -n "$APPLE_API_KEY_CONTENT" > ~/private_keys/AuthKey_"$APPLE_API_KEY".p8
-      # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign). A release build, given the update's addresses,
-      # which crates/devtab-update/build.rs checks (a value that is not one fails the build), and the product's links,
-      # which crates/devtab-companion-api/build.rs checks.
+      # Signs and notarizes on macOS when DEVTAB_SIGN=1 (script/sign). A release build: `env` at the top of this file.
       - name: Build and pack
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          DEVTAB_RELEASE: '1'
-          DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
-          DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
-          DEVTAB_LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
-          DEVTAB_LINK_SITE: ${{ vars.DEVTAB_LINK_SITE }}
-          DEVTAB_LINK_ISSUES: ${{ vars.DEVTAB_LINK_ISSUES }}
         run: script/package --out dist
       - name: Forget the certificate and the key
         if: always() && steps.signing.outputs.mode == 'developer-id'
@@ -279,98 +311,162 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The draft: opened, or completed when this runs again. scripts/release/draft.sh says which archive of a system is
+  # taken, what is held to what, and when the release waits.
   release:
     name: release
     needs: [secrets, build]
+    # Also after a macOS build that failed or found no Mac: the draft is opened without it, and waits. By hand, from the
+    # tag, it alone runs before what follows.
+    if: >-
+      !cancelled() && (needs.secrets.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && needs.secrets.result == 'skipped'))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
-      # The build provenance attestations, made here rather than in the build jobs: no build script of a dependency
-      # runs in a job that can mint the repository's identity token.
+      # The attestations, made here rather than in the build jobs: no build script of a dependency runs in a job that
+      # can mint the repository's identity token.
       id-token: write
       attestations: write
+    outputs:
+      state: ${{ steps.draft.outputs.state }}
+      held: ${{ steps.draft.outputs.held }}
+      smoke: ${{ steps.draft.outputs.smoke }}
+      release: ${{ steps.draft.outputs.release }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      WITHOUT_MACOS: ${{ inputs.without_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [[ $REF_TYPE != tag || $TAG != "v$version" ]]; then
+            echo "::error::Run this from the release's tag: $REF_TYPE $TAG is not v$version, the version in its Cargo.toml."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # What this run built; what an earlier attempt of it did too. By hand there is nothing.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name == 'push'
         with:
           pattern: devtab-*
           path: dist
           merge-multiple: true
+      - name: The release's archives
+        id: draft
+        run: |
+          scripts/release/inputs.sh > "$RUNNER_TEMP/inputs"
+          scripts/release/draft.sh take "$VERSION" --commit "$GITHUB_SHA" --work "$RUNNER_TEMP/draft" \
+            --inputs "$RUNNER_TEMP/inputs" --built dist --without-macos "$WITHOUT_MACOS" > "$RUNNER_TEMP/taken"
+          cat "$RUNNER_TEMP/taken"
+          cat "$RUNNER_TEMP/taken" >> "$GITHUB_OUTPUT"
+          echo "DRAFT=$RUNNER_TEMP/draft" >> "$GITHUB_ENV"
       # The one-command install of macOS and Linux: the template with this release's version, where its archives are
       # downloaded from (this repository's releases) and each archive's SHA-256, which the script checks.
-      - name: The install script
+      - name: The install script, SHA256SUMS and the notes of this version
+        if: steps.draft.outputs.state != 'published'
         env:
-          TAG: ${{ github.ref_name }}
-          LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
-          LINK_SITE: ${{ vars.DEVTAB_LINK_SITE }}
+          MISSING: ${{ steps.draft.outputs.missing }}
         run: |
-          version="${TAG#v}"
-          for required in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
-            ls "dist/devtab-$version-$required.tar.gz" >/dev/null
-          done
           site=()
-          [[ -n $LINK_SITE ]] && site=(--site "$LINK_SITE")
-          scripts/release/install/render.sh --version "$version" --source "$LINK_SOURCE" "${site[@]}" --archives dist
-      - name: SHA256SUMS and the notes of this version
-        env:
-          TAG: ${{ github.ref_name }}
-          LINK_SOURCE: ${{ github.server_url }}/${{ github.repository }}
-        run: |
-          version="${TAG#v}"
-          (cd dist && sha256sum devtab-* install.sh > SHA256SUMS && cat SHA256SUMS)
-          awk -v v="$version" '
+          [[ -n $DEVTAB_LINK_SITE ]] && site=(--site "$DEVTAB_LINK_SITE")
+          scripts/release/install/render.sh --version "$VERSION" --source "$DEVTAB_LINK_SOURCE" "${site[@]}" \
+            --archives "$DRAFT/release"
+          (cd "$DRAFT/release" && sha256sum devtab-* install.sh > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="$VERSION" '
             $0 ~ "^## " { if (on) exit; if ($2 == v) { on = 1; next } }
             on { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          if ls "dist/devtab-$version-windows-x86_64.zip" >/dev/null 2>&1; then
-            {
-              echo
-              echo "Windows (x86_64): a preview, \`devtab-$version-windows-x86_64.zip\`. It is not signed yet, so check it" \
-                "against SHA256SUMS; the steps are in docs/guide/install.md."
-            } >> "$RUNNER_TEMP/notes.md"
-          else
-            echo "::warning title=No Windows archive::Its build failed: this release, and its update, go out without Windows."
-          fi
           {
+            if [[ -f $DRAFT/release/devtab-$VERSION-windows-x86_64.zip ]]; then
+              echo
+              echo "Windows (x86_64): a preview, \`devtab-$VERSION-windows-x86_64.zip\`. It is not signed yet, so check it" \
+                "against SHA256SUMS; the steps are in docs/guide/install.md."
+            fi
+            if [[ -n $MISSING ]]; then
+              echo
+              echo "This version has no archive for ${MISSING// / and }; the version before it stays the one to use there."
+            fi
+            # shellcheck disable=SC2016 # Markdown's backticks
+            if grep -q ' imported ' "$DRAFT/origins"; then
+              echo
+              echo "Built outside GitHub's runners and imported into this release:" \
+                "$(sed -n 's/^\([^ ]*\) imported .*/`\1`/p' "$DRAFT/origins" | paste -sd, - | sed 's/,/, /g')." \
+                "They are signed and notarized like every macOS archive. Their attestation says what was checked on" \
+                "import: \`gh attestation verify <archive> --repo $GITHUB_REPOSITORY --predicate-type" \
+                "https://devtab.dev/attestations/imported-archive/v1\`."
+            fi
             echo
             echo "Install this version on macOS or Linux with one command (it checks the archive's SHA-256, then runs" \
               "\`devtab init\`):"
             echo
             echo '```sh'
-            echo "curl -fsSL $LINK_SOURCE/releases/download/$TAG/install.sh | sh"
+            echo "curl -fsSL $DEVTAB_LINK_SOURCE/releases/download/$TAG/install.sh | sh"
             echo '```'
             echo
             echo "Verify a download: \`sha256sum --check --ignore-missing SHA256SUMS\` (macOS: \`shasum -a 256 -c\`)."
           } >> "$RUNNER_TEMP/notes.md"
-          {
-            echo "### The release's archives"
-            echo
-            for archive in dist/devtab-*; do echo "- \`$(basename "$archive")\`"; done
-            echo "- \`install.sh\` (macOS, Linux)"
-            ls "dist/devtab-$version-windows-x86_64.zip" >/dev/null 2>&1 ||
-              echo "- No Windows archive: its build failed, and the release and its update go out without it."
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: The archives' build provenance
+      # Only what this run built, and the install script it wrote.
+      - name: Build provenance of what was built here
+        if: steps.draft.outputs.state != 'published' && steps.draft.outputs.built != '0'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/devtab-*
-            dist/install.sh
+          subject-path: ${{ runner.temp }}/draft/built/devtab-*
+      - name: Build provenance of the install script
+        if: steps.draft.outputs.state != 'published'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/draft/release/install.sh
+      # Another kind, for what this workflow did not build: what it checked, and what rests on the builder's word.
+      - name: Import attestation of what was handed over
+        if: steps.draft.outputs.state != 'published' && steps.draft.outputs.imported != '0'
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: ${{ runner.temp }}/draft/imported/devtab-*
+          predicate-type: https://devtab.dev/attestations/imported-archive/v1
+          predicate-path: ${{ runner.temp }}/draft/predicate.json
       # A draft: publish-update publishes it last, once the update is out, so that GitHub never shows the release
       # without its .update files.
-      - name: Open the GitHub release as a draft
+      - name: The draft on GitHub
+        if: steps.draft.outputs.state != 'published'
+        run: >-
+          scripts/release/draft.sh put "$VERSION" --work "$DRAFT" --notes "$RUNNER_TEMP/notes.md"
+          --without-macos "$WITHOUT_MACOS"
+      - name: Where the release stands
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ needs.secrets.outputs.prerelease }}
+          STATE: ${{ steps.draft.outputs.state }}
+          HELD: ${{ steps.draft.outputs.held }}
+          MISSING: ${{ steps.draft.outputs.missing }}
         run: |
-          pre=()
-          [[ $PRERELEASE == true ]] && pre=(--prerelease)
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --verify-tag --draft "${pre[@]}" \
-            --notes-file "$RUNNER_TEMP/notes.md" dist/devtab-* dist/install.sh dist/SHA256SUMS
+          {
+            if [[ $STATE == published ]]; then
+              echo "### $TAG is published: its archives stay, only its update is published again"
+              exit 0
+            fi
+            echo "### The archives of $TAG"
+            echo
+            # shellcheck disable=SC2016 # Markdown's backticks
+            sed -e 's/^\([^ ]*\) built$/- `\1`: built by this workflow/' \
+              -e 's/^\([^ ]*\) imported \([^ ]*\) .*/- `\1`: **imported**, built outside GitHub by `\2`/' "$DRAFT/origins"
+            for system in $MISSING; do echo "- \`$system\`: **none**"; done
+            if [[ $HELD == true ]]; then
+              echo
+              echo "**The release waits for macOS, as a draft.** Nobody sees it, and the latest release stays the one" \
+                "before. It goes on when GitHub has Macs again (*Re-run failed jobs*), when archives built elsewhere are" \
+                "handed over, or when a person decides to publish without macOS:" \
+                "\`scripts/release/status.sh $VERSION\` gives the commands; docs/development.md, \"Releasing\"."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ $HELD == true ]]; then
+            echo "::warning title=$TAG waits for macOS::A draft without $MISSING. Nothing is published."
+          fi
 
   # The draft's install script as people will run it, on each system it installs on: the draft's own files
   # (DEVTAB_INSTALL_FROM, SHA-256 checked as from GitHub), a temporary home, no `devtab init`, the only variables it
@@ -379,10 +475,16 @@ jobs:
   install-smoke:
     name: install-smoke (${{ matrix.runner }})
     needs: release
+    # Said in full: without `!cancelled()` a macOS build that failed further up would skip this, though the draft was
+    # completed since.
+    if: >-
+      !cancelled() && needs.release.result == 'success' && needs.release.outputs.held == 'false' &&
+      needs.release.outputs.state != 'published'
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04]
+        # Linux, and a Mac when the arm64 archive was built here.
+        runner: ${{ fromJSON(needs.release.outputs.smoke) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     permissions:
@@ -392,6 +494,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The draft's install script and archives
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
@@ -399,50 +504,21 @@ jobs:
           ls -l release
       - name: Install into a temporary home, twice, and remove it
         run: |
-          version="${TAG#v}"
-          home="$RUNNER_TEMP/home"
-          mkdir -p "$home"
-          base=/usr/bin:/bin:/usr/sbin:/sbin
-          case "$RUNNER_OS" in
-            macOS) state="$home/Library/Application Support/DevTab.Dev" rc="$home/.bash_profile" ;;
-            Linux) state="$home/.local/share/devtab" rc="$home/.bashrc" ;;
-          esac
-          link="$home/.local/bin/devtab"
-          fail() { echo "::error title=install-smoke::$*"; exit 1; }
-          install() {
-            env -i HOME="$home" PATH="$base" TMPDIR="$RUNNER_TEMP" SHELL=/bin/bash \
-              DEVTAB_INSTALL_FROM="$PWD/release" sh release/install.sh --no-init
-          }
-          lines() { grep -c '# DevTab.Dev$' "$rc" || true; }
-          install
-          [[ -L $link ]] || fail "no ~/.local/bin/devtab after the install"
-          said="$(env -i HOME="$home" PATH="$base" "$link" --version)"
-          [[ $said == "devtab $version" ]] || fail "devtab --version says '$said', not 'devtab $version'"
-          [[ $(lines) -eq 1 ]] || fail "$rc does not have the PATH line once"
-          install
-          said="$(env -i HOME="$home" PATH="$base" "$link" --version)"
-          [[ $said == "devtab $version" ]] || fail "after a second install devtab --version says '$said'"
-          [[ -d $state/bin.previous ]] || fail "a second install kept no bin.previous"
-          [[ $(lines) -eq 1 ]] || fail "a second install added the PATH line again"
-          env -i HOME="$home" PATH="$base" "$link" uninstall
-          [[ ! -e $link && ! -L $link ]] || fail "devtab uninstall left ~/.local/bin/devtab"
-          [[ ! -e $state/bin ]] || fail "devtab uninstall left the programs"
-          [[ $(lines) -eq 0 ]] || fail "devtab uninstall left the PATH line"
-          echo "The install script of $TAG installs $version on $RUNNER_OS, again over itself, and devtab uninstall" \
-            "removes it." >> "$GITHUB_STEP_SUMMARY"
+          scripts/release/install/smoke.sh release --version "${TAG#v}"
+          echo "The install script of $TAG installs it on $RUNNER_OS, again over itself, and devtab uninstall removes" \
+            "it." >> "$GITHUB_STEP_SUMMARY"
 
   # The update (docs/development.md, "Releasing"): each archive's signed statement as <archive>.update on the release
-  # and on the release service, read back and verified; then the draft is published. After `release`, or by hand from
-  # a tag (workflow_dispatch), when it alone runs.
+  # and on the release service, read back and verified; then the draft is published. Never while the release waits; of
+  # a published release, only its update again.
   publish-update:
     name: publish-update
     needs: [release, install-smoke]
-    # By hand from a branch it runs too, to refuse in its first step (or the Environment's rule refuses it first). After
-    # the release, only when its install script installed on both systems.
+    # Only when the install script installed on every system it is tried on.
     if: >-
-      !cancelled() && ((needs.release.result == 'success' && needs.install-smoke.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && needs.release.result == 'skipped' &&
-      needs.install-smoke.result == 'skipped'))
+      !cancelled() && needs.release.result == 'success' && needs.release.outputs.held == 'false' &&
+      (needs.install-smoke.result == 'success' ||
+      (needs.release.outputs.state == 'published' && needs.install-smoke.result == 'skipped'))
     # Its OpenSSL 3 signs and verifies Ed25519 with an encrypted key (scripts/release/update/sign.sh).
     runs-on: ubuntu-24.04
     # Only tags v* may use the Environment (its rule): no branch reaches the signing key.
@@ -456,8 +532,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
-      DEVTAB_UPDATE_GITHUB_REPO: ${{ github.repository }}
-      DEVTAB_UPDATE_SERVICE_URL: ${{ vars.DEVTAB_UPDATE_SERVICE_URL }}
+      # The systems the job `release` found or put on the release.
+      SYSTEMS: ${{ needs.release.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -546,16 +622,22 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
             --pattern 'devtab-*.tar.gz' --pattern 'devtab-*.zip' --pattern install.sh --pattern SHA256SUMS
           ls -l release
-          for required in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do
-            [[ -f release/devtab-$VERSION-$required.tar.gz ]] ||
-              { echo "::error::The release has no devtab-$VERSION-$required.tar.gz."; exit 1; }
+          [[ " $SYSTEMS " == *" linux-x86_64 "* && " $SYSTEMS " == *" linux-arm64 "* ]] ||
+            { echo "::error::The release has no Linux archives: $SYSTEMS."; exit 1; }
+          for system in $SYSTEMS; do
+            ext=tar.gz; [[ $system == windows-* ]] && ext=zip
+            [[ -f release/devtab-$VERSION-$system.$ext ]] ||
+              { echo "::error::The release has no devtab-$VERSION-$system.$ext."; exit 1; }
           done
+          [[ $(find release -name 'devtab-*' | wc -l) -eq $(wc -w <<< "$SYSTEMS") ]] ||
+            { echo "::error::The release has archives of other systems than $SYSTEMS."; exit 1; }
           [[ -f release/install.sh ]] || { echo "::error::The release has no install.sh."; exit 1; }
           grep -q "^version='$VERSION'\$" release/install.sh ||
             { echo "::error::The release's install.sh does not install $VERSION."; exit 1; }
-          if [[ ! -f release/devtab-$VERSION-windows-x86_64.zip ]]; then
-            echo "::warning title=No Windows archive::The release has no Windows archive: no update for windows-x64."
-          fi
+          for system in macos-arm64 macos-x86_64 windows-x86_64; do
+            [[ " $SYSTEMS " == *" $system "* ]] ||
+              echo "::warning title=No archive of $system::The release has none: no update for it."
+          done
           # Every sum holds, and every archive has its sum.
           (cd release && sha256sum --check --strict SHA256SUMS)
           shopt -s nullglob
@@ -563,13 +645,17 @@ jobs:
             grep -q "  $(basename "$archive")\$" release/SHA256SUMS ||
               { echo "::error::$(basename "$archive") is not in SHA256SUMS."; exit 1; }
           done
-      # Whoever could replace a file of the release could replace SHA256SUMS too; not this repository's attestation.
-      - name: Build attestations
+      # Whoever could replace a file of the release could replace SHA256SUMS too; not this workflow's attestation, at
+      # this tag and commit: that it built the file, or that it accepted it from a builder whose signature still holds.
+      - name: Where each file is from
         if: steps.secrets.outputs.mode == 'publish'
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
           shopt -s nullglob
-          for archive in release/devtab-*.tar.gz release/devtab-*.zip release/install.sh; do
-            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
+          for file in release/devtab-*.tar.gz release/devtab-*.zip release/install.sh; do
+            origin="$(scripts/release/origin.sh "$file" --version "$VERSION" --commit "$GITHUB_SHA")"
+            echo "$(basename "$file"): $origin"
           done
       # Every archive is signed before any is published: a signing that fails publishes nothing.
       - name: Sign each archive's statement
@@ -634,10 +720,14 @@ jobs:
             else
               echo "- The release service: not given (the repository variable \`DEVTAB_UPDATE_SERVICE_URL\` is not set)."
             fi
-            [[ -f release/devtab-$VERSION-windows-x86_64.zip ]] || echo "- Windows: no archive, so no update for it."
+            for system in macos-arm64 macos-x86_64 windows-x86_64; do
+              [[ " $SYSTEMS " == *" $system "* ]] || echo "- $system: no archive, so no update for it."
+            done
           } >> "$GITHUB_STEP_SUMMARY"
       # Last, and also when nothing above was signed: the release is published.
       - name: Publish the release
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+          scripts/release/draft.sh publish "$VERSION"
           echo "The release $TAG is published." >> "$GITHUB_STEP_SUMMARY"
