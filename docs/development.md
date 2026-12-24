@@ -244,6 +244,7 @@ script/check
 rustfmt, clippy (pedantic, `-D warnings`), every test, the generated files, `cargo deny`. CI runs the same on macOS,
 but for `cargo deny`'s advisories, which change with the advisory database and not with the tree: they have their own
 workflow (`.github/workflows/advisories.yml`), on every pull request, on `main` and once a day.
+On Linux and Windows CI compiles everything, the tests included, and runs clippy; it does not run the tests there.
 It builds the menu bar program on every system, so on Linux it needs the desktop's development packages
 ([linux.md](linux.md#building)); on Windows the MSVC tools build it as they build the rest.
 
