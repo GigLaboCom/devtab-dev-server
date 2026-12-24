@@ -107,6 +107,9 @@ def pe():
 # In two halves each: the repository's own hook refuses a line with somebody's home folder.
 extra = (b"stand-in /Us" b"ers/runner/.cargo/x.rs /ho" b"me/linuxbrew/.linuxbrew/bin "
          b"/ho" b"me/mediaDesktopDownloads/rootthe")
+if "here" in changes:
+    # Packed on this machine, which may be GitHub's own Mac: the runner's folder is its home folder then.
+    extra = b"stand-in"
 if "leak" in changes:
     extra += b" /Us" b"ers/somebody/.cargo/registry/src/x.rs"
 if "unstripped" in changes:
@@ -166,7 +169,11 @@ mkdir -p "$dist" "$work/changed"
 for system in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64 windows-x86_64; do
   make_archive "$dist" $version $system "$inputs"
   file="$(echo "$dist/devtab-$version-$system".*)"
+  passes "$check" "$file" --version $version --inputs "$inputs"
+  make_archive "$work/changed" $version $system "$inputs" here
+  file="$(echo "$work/changed/devtab-$version-$system".*)"
   passes "$check" "$file" --version $version --inputs "$inputs" --this-machine
+  rm -f "$file"
 done
 arm="$dist/devtab-$version-macos-arm64.tar.gz"
 passes "$check" "$arm" --version $version --team $team --facts
