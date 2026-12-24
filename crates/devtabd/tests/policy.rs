@@ -743,7 +743,7 @@ fn project_roots_follow_the_rules() {
         added: &added,
     };
     assert_eq!(roots::check(&repo, &rules).unwrap(), repo);
-    let refused = |p: &Path| roots::check(p, &rules).unwrap_err().0;
+    let refused = |p: &Path| roots::check(p, &rules).unwrap_err().text;
     assert!(refused(Path::new("/")).contains("home folder"));
     assert!(refused(&home).contains("home folder"));
     assert!(refused(dir.path()).contains("home folder"));
@@ -794,7 +794,7 @@ fn project_roots_follow_the_rules() {
     assert!(
         roots::check(&real, &strict)
             .unwrap_err()
-            .0
+            .text
             .contains("main repository")
     );
 }
@@ -14776,5 +14776,320 @@ mod profiles {
         assert!(seen > 40, "{seen}");
         assert_eq!(h.class_of(PROJECT).0, "mine");
         assert_eq!(h.server.calls(), Vec::<String>::new());
+    }
+}
+
+/// The window to choose a folder (`project.chooseFolder`): when it is not shown, and which folders the person may not
+/// choose. What a folder chosen does is in `tests/profiles.rs`.
+mod folder_window {
+    use super::*;
+    use common::{MenuBar, Page};
+    use devtab_companion_api::admin::AdminRequest;
+
+    const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+    /// The page of the first profile, which holds the project, and one of a second, empty one.
+    fn pages(h: &Harness) -> (Page, Page) {
+        let page = |id, install: &str| {
+            h.page_with(
+                id,
+                Some(EXTENSION),
+                json!({"type": "hello", "extension": "test", "api": [1], "install": install, "profile": {}}),
+            )
+        };
+        let one = page(2, "11111111-aaaa-4aaa-8aaa-111111111111");
+        let second = page(3, "22222222-bbbb-4bbb-8bbb-222222222222");
+        second.result("profile.choose", json!({}));
+        (one, second)
+    }
+
+    fn asked(page: &Page) -> String {
+        page.result("project.chooseFolder", json!({}))["request"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The code and the data of a refusal.
+    fn refused(page: &Page) -> (String, Value) {
+        let e = page.error("project.chooseFolder", json!({}));
+        (e.code.as_str().to_owned(), e.data.unwrap_or_default())
+    }
+
+    fn ended(page: &Page) -> Value {
+        page.until("project.folderChosen").1
+    }
+
+    #[test]
+    fn the_page_names_no_path_and_nothing_else() {
+        let h = Harness::new("folder-params");
+        let mut bar = MenuBar::start(&h.sup);
+        let (one, _second) = pages(&h);
+        for params in [
+            json!({"path": h.root}),
+            json!({"folder": "/"}),
+            json!({"profile": "b_aaaaaaaaaa"}),
+            json!({"write": true}),
+            json!({"request": "w_aaaaaaaaaa"}),
+        ] {
+            let e = one.error("project.chooseFolder", params.clone());
+            assert_eq!(e.code, ErrorCode::InvalidParams, "{params}");
+        }
+        // None of them showed a window: the first the program hears of is the one that names nothing.
+        let request = asked(&one);
+        assert!(bar.asked().get("path").is_none());
+        // Nor is there a method that answers the window.
+        for method in [
+            "project.folderChosen",
+            "folder-window",
+            "project.answerFolder",
+        ] {
+            assert_eq!(
+                one.code(method, json!({"request": request})),
+                "unknown-method"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_program_to_show_it_the_answer_is_the_command_for_the_terminal() {
+        let h = Harness::new("folder-no-window");
+        let (one, second) = pages(&h);
+        let state = |page: &Page| page.result("companion.state", json!({}))["folderWindow"].clone();
+        assert_eq!(state(&one), json!({"available": false}));
+        // An older menu bar program asks for the state only: it shows no window.
+        h.admin_no_tty(AdminRequest::MenuBar, None);
+        assert_eq!(state(&one), json!({"available": false}));
+        // The terminal's own profile is the page's that connected last: only another page's command names one.
+        assert_eq!(
+            refused(&second),
+            (
+                "confirmation-unavailable".into(),
+                json!({"reason": "no-window", "command": "devtab add"})
+            )
+        );
+        let own = one.result("profiles.list", json!({}))["profile"].clone();
+        let command = format!("devtab add --profile {}", own.as_str().unwrap());
+        assert_eq!(
+            refused(&one).1,
+            json!({"reason": "no-window", "command": command})
+        );
+        // With a program there is a window; every page hears of the change, once.
+        let bar = MenuBar::start(&h.sup);
+        assert_eq!(
+            one.until("companion.folderWindow").1,
+            json!({"available": true})
+        );
+        assert_eq!(state(&second), json!({"available": true}));
+        let other = MenuBar::start(&h.sup);
+        bar.end();
+        assert_eq!(state(&one), json!({"available": true}));
+        assert!(one.waiting().is_none());
+        other.end();
+        assert_eq!(
+            one.until("companion.folderWindow").1,
+            json!({"available": false})
+        );
+        assert_eq!(refused(&one).0, "confirmation-unavailable");
+    }
+
+    #[test]
+    fn one_window_at_a_time_and_none_beside_a_confirmation() {
+        let h = Harness::new("folder-busy");
+        let mut bar = MenuBar::start(&h.sup);
+        let (one, second) = pages(&h);
+        {
+            let _confirming = h.sup.requests.begin().unwrap();
+            assert_eq!(refused(&one), ("confirmation-busy".into(), Value::Null));
+        }
+        let first = asked(&one);
+        assert_eq!(refused(&one).0, "confirmation-busy");
+        assert_eq!(refused(&second).0, "confirmation-busy");
+        // The window is no confirmation: one may be shown beside it.
+        drop(h.sup.requests.begin().unwrap());
+        bar.asked();
+        bar.choose(&common::repo(h.dir.path(), "app"));
+        assert_eq!(ended(&one)["request"], json!(first));
+        assert_ne!(asked(&second), first);
+        // The two requests refused showed nothing: this is the second window.
+        bar.asked();
+        bar.answer(json!({"outcome": "cancelled"}));
+        assert_eq!(ended(&second)["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn closing_the_window_is_no_decline_and_five_hold_the_next_one_back() {
+        let h = Harness::new("folder-closed");
+        let mut bar = MenuBar::start(&h.sup);
+        let (one, second) = pages(&h);
+        let before = h.sup.config.lock().unwrap().clone();
+        let mut close = |page: &Page| {
+            let request = asked(page);
+            bar.asked();
+            bar.answer(json!({"outcome": "cancelled"}));
+            assert_eq!(
+                ended(page),
+                json!({"request": request, "outcome": "cancelled"})
+            );
+        };
+        // The person may open it again at once, on every page.
+        for page in [&one, &one, &second, &one, &second] {
+            close(page);
+            h.clock.advance(10_000);
+        }
+        // The fifth in ten minutes: the next one waits until the first is ten minutes old, for every page.
+        for page in [&one, &second] {
+            assert_eq!(
+                refused(page),
+                ("rate-limited".into(), json!({"retryAfterMs": 550_000}))
+            );
+        }
+        // The page's other requests are not off for it.
+        assert!(!h.sup.requests.requests_off());
+        h.clock.advance(550_000);
+        close(&one);
+        assert_eq!(refused(&one).0, "rate-limited");
+        h.admin_no_tty(AdminRequest::ResumeRequests, None);
+        close(&one);
+        assert_eq!(*h.sup.config.lock().unwrap(), before, "nothing changed");
+    }
+
+    #[test]
+    fn three_declines_of_a_confirmation_turn_the_window_off_too() {
+        let h = Harness::new("folder-requests-off");
+        let _bar = MenuBar::start(&h.sup);
+        let (one, _second) = pages(&h);
+        for folder in ["/a", "/b", "/c"] {
+            h.sup.requests.page_declined(folder);
+        }
+        assert_eq!(
+            refused(&one),
+            (
+                "confirmation-unavailable".into(),
+                json!({"reason": "requests-off", "command": "devtab resume-requests"})
+            )
+        );
+        h.admin_no_tty(AdminRequest::ResumeRequests, None);
+        asked(&one);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_a_project_is_refused_with_its_kind_and_no_path() {
+        let h = Harness::new("folder-refused");
+        let mut bar = MenuBar::start(&h.sup);
+        let (one, _second) = pages(&h);
+        let before = h.sup.config.lock().unwrap().clone();
+        let home = h.home();
+        let plain = h.dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("file"), "x").unwrap();
+        let inside = common::repo(h.dir.path(), "app").join("src");
+        std::fs::create_dir_all(&inside).unwrap();
+        let private = home.join(common::private_folder()).join("x");
+        std::fs::create_dir_all(private.join(".git")).unwrap();
+        let state = h.sup.layout.root.join("x");
+        std::fs::create_dir_all(state.join(".git")).unwrap();
+        let submodule = h.dir.path().join("submodule");
+        std::fs::create_dir_all(&submodule).unwrap();
+        std::fs::write(submodule.join(".git"), "gitdir: ../app/.git/modules/x\n").unwrap();
+        let missing = h.dir.path().join("missing");
+        for (folder, reason) in [
+            (plain.as_path(), "not-a-repository"),
+            (inside.as_path(), "not-a-repository"),
+            (home.as_path(), "not-allowed"),
+            (
+                common::file_system_root(h.dir.path()).as_path(),
+                "not-allowed",
+            ),
+            (common::system_folder(), "not-allowed"),
+            (private.as_path(), "not-allowed"),
+            (state.as_path(), "not-allowed"),
+            (submodule.as_path(), "worktree"),
+            (missing.as_path(), "not-found"),
+            (plain.join("file").as_path(), "not-found"),
+            (Path::new("app"), "not-found"),
+            (Path::new(""), "not-found"),
+        ] {
+            // A folder refused is no decline: the next window is shown at once, also the twelfth.
+            let request = asked(&one);
+            bar.asked();
+            bar.choose(folder);
+            assert_eq!(
+                ended(&one),
+                json!({"request": request, "outcome": "refused", "reason": reason}),
+                "{}",
+                folder.display()
+            );
+        }
+        assert_eq!(*h.sup.config.lock().unwrap(), before);
+        assert!(!h.server.calls().contains(&"open_project".to_owned()));
+        // The journal says how each ended, never which folder.
+        let journal = h.journal().join("\n");
+        assert!(h.journal_has_detail(&json!({"outcome": "refused", "reason": "worktree"})));
+        for word in ["plain", "submodule", "missing"] {
+            assert!(!journal.contains(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_window_that_was_not_shown_or_whose_program_ended_is_unavailable_and_no_decline() {
+        let h = Harness::new("folder-gone");
+        let (one, _second) = pages(&h);
+        let own = one.result("profiles.list", json!({}))["profile"].clone();
+        let command = format!("devtab add --profile {}", own.as_str().unwrap());
+        let unavailable = |request: &str, reason: &str| json!({"request": request, "outcome": "unavailable", "reason": reason, "command": command});
+        // The program shows another window of its own.
+        let mut bar = MenuBar::start(&h.sup);
+        let request = asked(&one);
+        bar.asked();
+        bar.answer(json!({"outcome": "busy"}));
+        assert_eq!(ended(&one), unavailable(&request, "busy"));
+        // The system shows none.
+        let request = asked(&one);
+        bar.asked();
+        bar.answer(json!({"outcome": "no-window"}));
+        assert_eq!(ended(&one), unavailable(&request, "no-window"));
+        // The program ends while the window is open.
+        let request = asked(&one);
+        bar.asked();
+        bar.end();
+        let (before, last) = one.until("project.folderChosen");
+        assert_eq!(last, unavailable(&request, "no-window"));
+        assert_eq!(before, ["companion.folderWindow"]);
+        // Three windows that nobody declined: the next is still allowed.
+        let mut bar = MenuBar::start(&h.sup);
+        let request = asked(&one);
+        bar.asked();
+        // What is not an answer ends the connection, and adds nothing.
+        bar.answer(json!({"outcome": "chosen", "path": h.root, "write": true}));
+        bar.closed();
+        assert_eq!(ended(&one), unavailable(&request, "no-window"));
+    }
+
+    #[test]
+    fn a_folder_nobody_asked_for_is_not_added() {
+        let h = Harness::new("folder-unasked");
+        let (one, _second) = pages(&h);
+        let app = common::repo(h.dir.path(), "app");
+        let before = h.sup.config.lock().unwrap().clone();
+        let mut bar = MenuBar::start(&h.sup);
+        let mut other = MenuBar::start(&h.sup);
+        bar.choose(&app);
+        // The latest program is asked; the other one's answer is not its window's.
+        let request = asked(&one);
+        other.asked();
+        bar.choose(&app);
+        bar.end();
+        assert_eq!(*h.sup.config.lock().unwrap(), before);
+        other.answer(json!({"outcome": "cancelled"}));
+        assert_eq!(
+            ended(&one),
+            json!({"request": request, "outcome": "cancelled"})
+        );
+        // And the request that keeps its connection is refused where none is kept.
+        assert_eq!(
+            h.admin_code(&h.admin_no_tty(AdminRequest::FolderWindow, None)),
+            "invalid-params"
+        );
     }
 }

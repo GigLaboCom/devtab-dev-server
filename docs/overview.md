@@ -54,7 +54,8 @@ Five programs, all installed for one user:
   started at login by its launchd agent (`devtab init`, `devtab menubar on|off|status`): the companion's icon in the
   menu bar — lit while the companion answers, dimmed when not — and its menu: the state in counts (never a project's
   name or a path), Open DevTab.Dev (`devtab browser open`), Open File in DevTab.Dev… (the system's window to choose a
-  file, then `devtab open`; also the system-wide shortcut ⌃⌥⌘O), Pause or Resume Writing, Open Logs Folder,
+  file, then `devtab open`; also the system-wide shortcut ⌃⌥⌘O), Add Project… (the system's window to choose a folder,
+  then `devtab add`; a page may ask for the same window), Pause or Resume Writing, Open Logs Folder,
   Settings… (the shortcut, kept in its own `menubar.toml`), About, Quit. It posts the companion's notifications,
   which on macOS only an application may. It talks to the supervisor through `admin.sock` with the requests `devtab`
   sends, so it can do nothing `devtab` cannot ([docs/guide/menu-bar.md](guide/menu-bar.md)). Its first
@@ -83,9 +84,13 @@ git's, when the page pushes or checks for new commits ([docs/guide/push.md](guid
 - It sees only the projects that were added, by id; paths are relative to the project.
 - It reads files — secrets such as `.env` included, marked read-only — the tree (`.git` is never shown or read),
   search, git status, diffs and local history.
-- It can **ask** to add a project or make one writable: inside a folder you trusted (`devtab trust ~/work`) that is
-  done at once; anywhere else only the companion's own window could allow it, and this version has none — the page
-  shows the command to run in your terminal instead. It can make a project read-only or remove it at once.
+- It can ask for the system's window to choose a folder: you choose, the companion adds the folder read-only, and the page
+  never names or sees a path. The menu bar program shows that window; without it the page shows the command for your
+  terminal.
+- It can **ask** to add a project by its path or make one writable: inside a folder you trusted (`devtab trust ~/work`)
+  that is done at once; anywhere else only a confirmation in the companion's own window could allow it, and this version
+  has none — the page shows the command to run in your terminal instead. It can make a project read-only or remove it at
+  once.
 - It can read the list of trusted folders, never change it.
 - In a writable project it can save files (compared first with the version it read: a file changed meanwhile is a
   `conflict`, never overwritten), create files and folders, and rename them. A save keeps the file's encoding, byte

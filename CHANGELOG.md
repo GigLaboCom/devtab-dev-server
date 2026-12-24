@@ -10,6 +10,12 @@
   `devtab add` (more than once), `remove`, `scratch new` and `scratch list`; `devtab list` names the profiles. An open
   page shows at once what was added to its profile from the terminal or the menu bar
   ([docs/guide/profiles.md](docs/guide/profiles.md)).
+- New: a project without a terminal. The page can ask for the system's window to choose a folder, which the menu bar
+  program shows; the menu bar has Add Project…, with several browser profiles the submenu Add Project To. The folder is
+  added as `devtab add` adds it, to the profile of the page that asked or the one chosen, and is on its open pages at
+  once. The page neither names nor sees a path. When the menu bar program is not running, the page shows the command as
+  before; that command, and the one of `project.requestAdd`, now name the profile when a terminal would choose another
+  ([docs/guide/projects.md](docs/guide/projects.md)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.
@@ -21,7 +27,8 @@
   `welcome`; `profiles.list`, `profile.choose`, `profile.setName` and `profile.addProject`; the event
   `profiles.changed`; the errors `profile-not-chosen` and `profile-chosen`; `limits.maxProfileNameChars`.
   `projects.changed`, `scratch.changed` and the count of `terminal.changed` go only to the pages they concern. A page that
-  sends no `profile` in `hello` works as before.
+  sends no `profile` in `hello` works as before. `project.chooseFolder`, the event `project.folderChosen` that says how its
+  window ended, and `companion.state.folderWindow` with the event `companion.folderWindow`: whether there is a window.
 - The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
   and windows are the same.
 

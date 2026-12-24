@@ -1,0 +1,22 @@
+[
+  {
+    "event": {
+      "data": {
+        "available": true
+      },
+      "name": "companion.folderWindow",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "available": false
+      },
+      "name": "companion.folderWindow",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

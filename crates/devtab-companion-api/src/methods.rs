@@ -70,6 +70,9 @@ pub struct CompanionState {
     /// How long and how much local history is kept for every project without its own, and how many projects have
     /// their own. Companions older than the setting do not send it.
     pub history: HistoryKeepState,
+    /// Whether the companion can show the window to choose a folder now (`project.chooseFolder`); a change is told with
+    /// `companion.folderWindow`. Companions older than the window do not send it.
+    pub folder_window: crate::folder_window::FolderWindowState,
 }
 
 /// `companion.state.history`: the local history's term and size for every project without its own, and how many

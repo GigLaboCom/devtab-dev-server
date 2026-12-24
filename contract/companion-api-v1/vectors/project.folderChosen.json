@@ -1,0 +1,52 @@
+[
+  {
+    "event": {
+      "data": {
+        "class": "view",
+        "id": "p_<ID>",
+        "outcome": "added",
+        "request": "w_<ID>",
+        "via": "dialog"
+      },
+      "name": "project.folderChosen",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "outcome": "refused",
+        "reason": "not-a-repository",
+        "request": "w_<ID>"
+      },
+      "name": "project.folderChosen",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "command": "devtab add --profile b_<ID>",
+        "outcome": "unavailable",
+        "reason": "busy",
+        "request": "w_<ID>"
+      },
+      "name": "project.folderChosen",
+      "project": null,
+      "type": "event"
+    }
+  },
+  {
+    "event": {
+      "data": {
+        "outcome": "cancelled",
+        "request": "w_<ID>"
+      },
+      "name": "project.folderChosen",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

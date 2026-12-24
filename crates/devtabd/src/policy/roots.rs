@@ -3,15 +3,20 @@
 //! system folders or the companion's own state, on a local volume.
 
 use crate::sys;
+use devtab_companion_api::folder_window::FolderRefusal;
 use std::path::{Path, PathBuf};
 
-/// Why a folder cannot be a project.
+/// Why a folder cannot be a project: the kind (for a page whose person chose the folder in the companion's window) and
+/// the words for the terminal, which never name the folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RootRefused(pub String);
+pub struct RootRefused {
+    pub why: FolderRefusal,
+    pub text: String,
+}
 
 impl std::fmt::Display for RootRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
@@ -28,38 +33,57 @@ const SENSITIVE_UNDER_HOME: &[&str] = sys::folders::PRIVATE_IN_HOME;
 /// System folders that never hold a project (the system's list).
 const SYSTEM: &[&str] = sys::folders::SYSTEM_WITHOUT_PROJECTS;
 
-fn refuse(text: impl Into<String>) -> Result<PathBuf, RootRefused> {
-    Err(RootRefused(text.into()))
+fn refused(why: FolderRefusal, text: impl Into<String>) -> RootRefused {
+    RootRefused {
+        why,
+        text: text.into(),
+    }
+}
+
+fn refuse(why: FolderRefusal, text: impl Into<String>) -> Result<PathBuf, RootRefused> {
+    Err(refused(why, text))
 }
 
 /// Checks `path` and returns its canonical form.
 pub fn check(path: &Path, rules: &RootRules<'_>) -> Result<PathBuf, RootRefused> {
     let Ok(root) = devtab_companion_api::platform::canonicalize(path) else {
-        return refuse("no such folder");
+        return refuse(FolderRefusal::NotFound, "no such folder");
     };
     if !root.is_dir() {
-        return refuse("not a folder");
+        return refuse(FolderRefusal::NotFound, "not a folder");
     }
     let home = devtab_companion_api::platform::canonicalize(rules.home)
         .unwrap_or_else(|_| rules.home.to_path_buf());
     let state = devtab_companion_api::platform::canonicalize(rules.state_dir)
         .unwrap_or_else(|_| rules.state_dir.to_path_buf());
     if root == Path::new("/") || home.starts_with(&root) {
-        return refuse("the home folder and the folders above it cannot be projects");
+        return refuse(
+            FolderRefusal::NotAllowed,
+            "the home folder and the folders above it cannot be projects",
+        );
     }
     for name in SENSITIVE_UNDER_HOME {
         if root.starts_with(home.join(name)) {
-            return refuse(format!("folders inside ~/{name} cannot be projects"));
+            return refuse(
+                FolderRefusal::NotAllowed,
+                format!("folders inside ~/{name} cannot be projects"),
+            );
         }
     }
     if root.starts_with(&state) {
-        return refuse("the companion's own state cannot be a project");
+        return refuse(
+            FolderRefusal::NotAllowed,
+            "the companion's own state cannot be a project",
+        );
     }
     // A home folder under /private (unusual, but possible) is checked by the rules above, not refused as system.
     if !root.starts_with(&home) {
         for sys_dir in SYSTEM {
             if root.starts_with(sys_dir) {
-                return refuse(format!("system folders ({sys_dir}) cannot be projects"));
+                return refuse(
+                    FolderRefusal::NotAllowed,
+                    format!("system folders ({sys_dir}) cannot be projects"),
+                );
             }
         }
     }
@@ -68,10 +92,16 @@ pub fn check(path: &Path, rules: &RootRules<'_>) -> Result<PathBuf, RootRefused>
         Ok(true) => {}
         Ok(false) => {
             return refuse(
+                FolderRefusal::NetworkVolume,
                 "the folder is on a network volume: file events and history do not work there",
             );
         }
-        Err(_) => return refuse("the volume of the folder cannot be checked"),
+        Err(_) => {
+            return refuse(
+                FolderRefusal::Failed,
+                "the volume of the folder cannot be checked",
+            );
+        }
     }
     Ok(root)
 }
@@ -96,62 +126,60 @@ pub fn worktree_main(root: &Path) -> Option<PathBuf> {
 fn check_git(root: &Path, rules: &RootRules<'_>) -> Result<(), RootRefused> {
     let dot_git = root.join(".git");
     let Ok(meta) = std::fs::symlink_metadata(&dot_git) else {
-        return Err(RootRefused(
-            "not a git repository (no .git in the folder)".into(),
+        return Err(refused(
+            FolderRefusal::NotARepository,
+            "not a git repository (no .git in the folder)",
         ));
     };
     if meta.is_dir() {
         return Ok(());
     }
     if !meta.is_file() {
-        return Err(RootRefused(
-            ".git is neither a folder nor a worktree file".into(),
+        return Err(refused(
+            FolderRefusal::NotARepository,
+            ".git is neither a folder nor a worktree file",
         ));
     }
+    let refused = |text: &str| refused(FolderRefusal::Worktree, text);
     // A worktree: `gitdir: <main>/.git/worktrees/<name>`, with the link back, and the main repository added.
-    let text =
-        std::fs::read_to_string(&dot_git).map_err(|_| RootRefused(".git cannot be read".into()))?;
+    let text = std::fs::read_to_string(&dot_git).map_err(|_| refused(".git cannot be read"))?;
     let target = text
         .trim()
         .strip_prefix("gitdir:")
         .map(str::trim)
-        .ok_or_else(|| RootRefused(".git file without gitdir".into()))?;
+        .ok_or_else(|| refused(".git file without gitdir"))?;
     let target = if Path::new(target).is_absolute() {
         PathBuf::from(target)
     } else {
         root.join(target)
     };
     let target = devtab_companion_api::platform::canonicalize(&target)
-        .map_err(|_| RootRefused("the worktree's gitdir does not exist".into()))?;
+        .map_err(|_| refused("the worktree's gitdir does not exist"))?;
     let worktrees = target
         .parent()
-        .ok_or_else(|| RootRefused("bad worktree gitdir".into()))?;
+        .ok_or_else(|| refused("bad worktree gitdir"))?;
     let main_git = worktrees
         .parent()
-        .ok_or_else(|| RootRefused("bad worktree gitdir".into()))?;
+        .ok_or_else(|| refused("bad worktree gitdir"))?;
     let main = main_git
         .parent()
-        .ok_or_else(|| RootRefused("bad worktree gitdir".into()))?;
+        .ok_or_else(|| refused("bad worktree gitdir"))?;
     let is_worktree_dir = worktrees.file_name().is_some_and(|n| n == "worktrees")
         && main_git.file_name().is_some_and(|n| n == ".git");
     if !is_worktree_dir {
-        return Err(RootRefused(
-            "the .git file points somewhere other than a worktree of a repository".into(),
+        return Err(refused(
+            "the .git file points somewhere other than a worktree of a repository",
         ));
     }
     let back = std::fs::read_to_string(target.join("gitdir"))
-        .map_err(|_| RootRefused("the worktree has no link back".into()))?;
+        .map_err(|_| refused("the worktree has no link back"))?;
     let back = devtab_companion_api::platform::canonicalize(back.trim())
-        .map_err(|_| RootRefused("the worktree's link back is broken".into()))?;
+        .map_err(|_| refused("the worktree's link back is broken"))?;
     if back != dot_git {
-        return Err(RootRefused(
-            "the worktree's link back names another folder".into(),
-        ));
+        return Err(refused("the worktree's link back names another folder"));
     }
     if !rules.added.iter().any(|r| r == main) {
-        return Err(RootRefused(
-            "add the worktree's main repository first".into(),
-        ));
+        return Err(refused("add the worktree's main repository first"));
     }
     Ok(())
 }

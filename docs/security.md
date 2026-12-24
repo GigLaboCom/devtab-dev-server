@@ -18,8 +18,7 @@ own shell, and with it everything the person can do (below, "The terminal").
 | The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
-| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `terminal-set`, `terminal-end`, `terminal-reveal`, `update-check`, `update`,
-`update-set`) and answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
+| The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `add`, `terminal-set`, `terminal-end`, `terminal-reveal`, `update-check`, `update`, `update-set`), and keeps one connection on which the supervisor asks for the system's window to choose a folder (`folder-window`; below, "The window to choose a folder"). It answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
 | Finder's Open With | the helper `devtab-open` connects to `run/open.sock` | one request, "open this file"; only the helper (its executable's path in development builds); same user; not sandboxed (below, "Finder's Open With") |
 | A link `devtab://file/…` (any web page, message or program) | the system starts the helper in `DevTab.Dev Link.app`, which connects to `run/open.sock` | one request, "open this link"; the same checks of the helper; the link is only a request (below, "Links") |
 | Anything else | — | there is no TCP port; the sockets are 0600 in a 0700 folder |
@@ -39,8 +38,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 ## What the page can do
 
 - **Projects:** only those that were added, and of them those of the page's browser profile (below, "Browser
-  profiles"). The page can **ask** to add a folder or make a project writable; it
-  decides nothing alone (below, "Classes and confirmations").
+  profiles"). The page can **ask** to add a folder or make a project writable, and ask for the system's window in which
+  the person chooses a folder; it decides nothing alone (below, "Classes and confirmations").
 - **Reading:** the tree (`ignored` files marked, `.git` never shown), files, search (ignored files left out by
   default), git status, diffs, hunks, git identity (name, email, whether commits are signed — nothing else from the
   git configuration), local history (with `history.group`, the copies one action of the page kept together: read
@@ -129,14 +128,14 @@ A project is **view** (read-only) or **mine** (writable: the page may write file
 
 | Request | From the terminal (`devtab`) | From the page |
 |---|---|---|
-| Add read-only | at once | inside a trusted folder: at once; elsewhere: the companion's window |
+| Add read-only | at once | a folder the page names: inside a trusted folder at once; elsewhere the companion's window. A folder the person chooses in the system's window: at once |
 | Make writable | in the project's folder: at once; inside a writable trusted folder: at once; elsewhere: the person types the folder's name on the terminal, no terminal — refused | inside a writable trusted folder: at once; elsewhere: the companion's window |
 | Trust a folder, make one writable | the folder you are in: at once; another: typed name on the terminal | never — no method exists |
 | Make read-only, remove, untrust | at once | read-only and remove: at once (remove: from the page's browser profile, from the companion when no other has it) |
 | Show in a browser profile a project the companion knows | at once | at once: its class and permissions do not change |
 | Capture the environment (runs the login shell) | at once | the companion's window |
 
-- **The window is the supervisor's.** This version has none yet: every request that would need it answers
+- **The window of a confirmation is the supervisor's.** This version has none yet: every request that would need it answers
   `confirmation-unavailable` with the command to run in a terminal. When it comes, the page has no way to answer
   it — no method answers a confirmation.
 - **"The project's folder" is judged by the system**, not by the request: the supervisor reads the current folder of
@@ -158,6 +157,31 @@ A project is **view** (read-only) or **mine** (writable: the page may write file
   a path with control, invisible or bidirectional characters is refused, not shown; the trusted folder's name; "inside
   the project …"; the branch and other repository strings with invisible characters escaped; the hooks and the
   config keys that name programs (`core.fsmonitor`, `filter.*`, `credential.helper`, …).
+
+### The window to choose a folder
+
+`project.chooseFolder` asks for the system's own window to choose a folder, which the menu bar program shows
+(`crates/devtabd/src/folder_window.rs`). It is not a confirmation of something the page proposed: the page proposes
+nothing.
+
+- **The page names no path and does not answer the window.** The method has no parameters; no method carries an answer.
+  The page hears how it ended — `project.folderChosen`, on the connection that asked and on no other — with the project's
+  id, or the kind of the refusal, never with a path. The kinds (`not-a-repository`, `not-allowed`, …) may be told, where
+  `project.requestAdd` says one `not-found`: the person chose the folder, so the page cannot ask about one of its choice.
+- **The choice gives what `devtab add` gives:** the project is read-only, or writable where the person's trusted folder
+  makes it so, by the same rules of which folder can be one; the page cannot ask for more. A project the companion knows
+  keeps its class.
+- **The window says what it is for:** its button names the browser profile the folder goes to, when there are several, and
+  on macOS a sentence says that a DevTab.Dev page asks; the windows of Linux and Windows have no place for one. A page can make the window appear without a click of the
+  person: closing it adds nothing. Against nagging there is one window at a time, none while a confirmation waits, none
+  while the page's requests are off, and none after five were closed within ten minutes, until the first of them is ten
+  minutes old or `devtab resume-requests`. Closing it does not count among the three declines that turn the page's
+  requests off: most often the person opened it themselves. It has no time limit.
+- **Who shows it:** a program of the same user on `admin.sock` that sent `folder-window`; such a program may run
+  `devtab add` as well, so its answer gives it nothing new. An answer without a page's request is dropped. While no such
+  program is connected, the method answers `confirmation-unavailable` with the command for a terminal.
+- **The page that asked may close meanwhile:** the window stays, the folder goes to the profile that asked, and the person
+  hears of it by a notification, without the folder's name. The journal has the request and how it ended.
 
 ## Writing files
 
@@ -581,7 +605,8 @@ subscriptions, its events and its openings.
 (`hello.install`); the companion does not verify it, and a page that names none sees everything, as pages did before.
 `profiles.list` tells every page the names of the profiles and the names and folders of their projects, so that the
 person can take one over, and `profile.addProject` does it without a window: the person added the folder before, and its
-class, its permissions to push and its trusted folder do not change. So nothing here may be relied on to keep a page from
+class, its permissions to push and its trusted folder do not change. The menu bar's submenu "Add Project To" shows the
+names of the profiles too, when there are several: the person gave them. So nothing here may be relied on to keep a page from
 a project; what a page may do to a project is decided by the project's class alone.
 
 A file that cannot be read gives errors, never a shorter list, and is not written over. The names are cleaned like a

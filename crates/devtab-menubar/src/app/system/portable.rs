@@ -2,7 +2,7 @@
 //! on Windows), the window to choose a file (xdg-desktop-portal's file chooser on Linux, `IFileOpenDialog` on
 //! Windows), the logs folder in the file manager — and the program's own about window.
 
-use super::Chosen;
+use super::{Choose, Chosen};
 use crate::worker::{Job, RevealTags};
 use devtab_companion_api::admin::Notice;
 use gpui::{App, PathPromptOptions, SharedString, SystemNotification, Window};
@@ -112,10 +112,11 @@ impl FilePanel {
     #[allow(clippy::unnecessary_wraps)] // macOS's panel can fail to be made
     pub fn show(
         prompt: &str,
-        folders: bool,
+        what: Choose<'_>,
         cx: &mut App,
         done: impl FnOnce(Chosen) + 'static,
     ) -> Option<Self> {
+        let folders = what != Choose::File;
         let answer = cx.prompt_for_paths(PathPromptOptions {
             files: !folders,
             directories: folders,

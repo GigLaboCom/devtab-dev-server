@@ -2,8 +2,8 @@
 
 1. [Install and set up](install.md) — one command on macOS and Linux, a release by hand, the development install,
    `devtab init`, removing it with `devtab uninstall`.
-2. [Projects](projects.md) — adding a project, read-only and writable, when you are asked to confirm, what the page
-   can ask, removing a project.
+2. [Projects](projects.md) — adding a project in the terminal, on the page and from the menu bar, read-only and
+   writable, when you are asked to confirm, what the page can ask, removing a project.
 3. [Trusted folders](trusted-folders.md) — folders whose projects are writable without asking; names, read-only
    folders, removing a folder.
 4. [The environment for git hooks](environment.md) — what is taken from your login shell, and when.

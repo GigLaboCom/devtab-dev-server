@@ -98,7 +98,11 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   requests `devtab` has too (`menu-bar` is read-only and not journaled), answers no confirmation, and shows no
   project's name and no path but the scratches' folder in its settings window (`scratch-dir`, as `devtab scratch
   dir`). A new item of its menu is a command of `devtab` first (Open File is `devtab open`, New Scratch… is
-  `devtab scratch new --language`, its list `devtab scratch languages`). Its
+  `devtab scratch new --language`, its list `devtab scratch languages`, Add Project… is `devtab add`). One request
+  `devtab` does not have, and it grants nothing more: `folder-window`, a connection it keeps, on which the supervisor
+  asks for the system's window to choose a folder when a page wants a project added (`project.chooseFolder`,
+  `crates/devtabd/src/folder_window.rs`); the folder in its answer is added as `devtab add` adds one, only while a page
+  waits for it. Its
   own settings (the shortcuts, the recent languages of New Scratch…) are its file `menubar.toml`, which the supervisor never reads. It has two
   implementations behind a Cargo feature: `gpui` (the default, `src/app/`) and `appkit`, the first one, kept as the
   alternative (`cocoa::run`); a change to the shared menu or requests keeps both building

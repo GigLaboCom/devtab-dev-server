@@ -26,6 +26,7 @@ use devtab_companion_api::admin::{
 use devtab_companion_api::command::Arg;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::events::ProjectChanged;
+use devtab_companion_api::folder_window::FolderRefusal;
 use devtab_companion_api::methods::{CreatedVia, LocationMode, ProjectClass, Via};
 use serde_json::json;
 use std::collections::HashMap;
@@ -137,6 +138,16 @@ pub struct ProjectOutcome {
     pub joined: Vec<String>,
 }
 
+/// `add` for a terminal, with `--profile` when one is given: a page's folder goes to the page's profile, also when it
+/// is added in a terminal instead.
+pub fn add_words(profile: Option<&str>) -> Vec<Arg<'_>> {
+    let mut words = vec![Arg::Word("add")];
+    if let Some(profile) = profile {
+        words.extend([Arg::Word("--profile"), Arg::Value(profile)]);
+    }
+    words
+}
+
 type Snapshot = HashMap<String, (ProjectClass, Via, Option<String>)>;
 
 fn snapshot(config: &Config) -> Snapshot {
@@ -155,6 +166,15 @@ fn snapshot(config: &Config) -> Snapshot {
 
 impl Supervisor {
     fn root_check(&self, path: &Path, config: &Config) -> Result<PathBuf> {
+        self.root_judged(path, config)
+            .map_err(|e| ChangeError::Refused(e.text))
+    }
+
+    fn root_judged(
+        &self,
+        path: &Path,
+        config: &Config,
+    ) -> std::result::Result<PathBuf, roots::RootRefused> {
         let added: Vec<PathBuf> = config.projects.iter().map(|p| p.root.clone()).collect();
         roots::check(
             path,
@@ -164,7 +184,6 @@ impl Supervisor {
                 added: &added,
             },
         )
-        .map_err(|e| ChangeError::Refused(e.0))
     }
 
     fn folder_rules(&self) -> FolderRules<'_> {
@@ -491,19 +510,7 @@ impl Supervisor {
         let (location_name, nested_in, _, mode) = self.root_context(&root);
         let channel = ctx.channel_for(&root, &self.layout.home);
         if !write {
-            if let Some(e) = existing {
-                return self.outcome(&e.id, false, false);
-            }
-            let id = self.change(ctx, "add", channel.as_str(), |c| {
-                insert(
-                    c,
-                    &root,
-                    ProjectClass::View,
-                    Via::Terminal,
-                    self.clock.now_ms(),
-                )
-            })?;
-            return self.outcome(&id, true, true);
+            return self.add_read_only(&root, ("add", channel.as_str(), Via::Terminal), ctx);
         }
         if let Some(e) = &existing
             && e.class == ProjectClass::Mine
@@ -546,6 +553,51 @@ impl Supervisor {
             }
         })?;
         self.outcome(&id, new, true)
+    }
+
+    /// A root that passed the rules, added read-only (a trusted folder still gives it its class); one the companion
+    /// knows stays as it is. `how`: the method and the journal's word for who confirmed, and how it was added.
+    fn add_read_only(
+        &self,
+        root: &Path,
+        (method, by, via): (&str, &str, Via),
+        ctx: &Ctx<'_>,
+    ) -> Result<ProjectOutcome> {
+        let existing = lock(&self.config)
+            .project_by_root(root)
+            .map(|p| p.id.clone());
+        if let Some(id) = existing {
+            return self.outcome(&id, false, false);
+        }
+        let id = self.change(ctx, method, by, |c| {
+            insert(c, root, ProjectClass::View, via, self.clock.now_ms())
+        })?;
+        self.outcome(&id, true, true)
+    }
+
+    /// The folder the person chose in the companion's window after a page asked (`project.chooseFolder`): with the
+    /// rights of `devtab add`. The choice is the confirmation. Refused: which kind of folder it is, and in words.
+    pub fn add_chosen(
+        &self,
+        path: &Path,
+        ctx: &Ctx<'_>,
+    ) -> std::result::Result<ProjectOutcome, roots::RootRefused> {
+        if !path.is_absolute() {
+            return Err(roots::RootRefused {
+                why: FolderRefusal::NotFound,
+                text: "no such folder".into(),
+            });
+        }
+        let root = {
+            let config = lock(&self.config);
+            self.root_judged(path, &config)?
+        };
+        self.add_read_only(&root, ("project.chooseFolder", "dialog", Via::Dialog), ctx)
+            .map(|o| self.added_to(o, ctx))
+            .map_err(|e| roots::RootRefused {
+                why: FolderRefusal::Failed,
+                text: e.for_terminal().1,
+            })
     }
 
     fn outcome(&self, id: &str, new: bool, changed: bool) -> Result<ProjectOutcome> {
@@ -595,7 +647,10 @@ impl Supervisor {
             return Err(ChangeError::Refused("no such folder".into()));
         }
         // The window. Until the gate, nothing depends on whether the folder exists.
-        let command = self.in_folder(&lexical).devtab(&[Arg::Word("add")]);
+        let missed = self.missed_by_terminal(&ctx.profiles);
+        let command = self
+            .in_folder(&lexical)
+            .devtab(&add_words(missed.as_deref()));
         let _busy = self.gate(ctx, command.as_deref())?;
         let c = canonical.ok_or_else(|| ChangeError::Refused("no such folder".into()))?;
         let root = {

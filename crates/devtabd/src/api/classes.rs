@@ -1,13 +1,15 @@
 //! The page's requests about classes and projects (§4.6): `locations.list` (read-only), `project.requestAdd`,
-//! `project.requestMine`, `project.setView`, `project.remove`, `env.requestCapture`. What needs the person goes
-//! through the supervisor's confirmer — the page cannot answer it — and waits on the call's own thread, so that a
-//! `cancel` frame closes the question.
+//! `project.chooseFolder`, `project.requestMine`, `project.setView`, `project.remove`, `env.requestCapture`. What needs
+//! the person goes through the supervisor's confirmer — the page cannot answer it — and waits on the call's own thread,
+//! so that a `cancel` frame closes the question. The window to choose a folder (`crate::folder_window`) is answered
+//! at once, and how it ended is an event.
 
 use super::conn::Cancel;
 use super::{Call, params, to_value};
 use crate::changes::{Caller, ChangeError, Ctx};
 use crate::profiles::Holder;
 use devtab_companion_api::errors::ErrorBody;
+use devtab_companion_api::folder_window::FolderAsked;
 use devtab_companion_api::methods::{
     ClassResult, Empty, EnvCaptured, LocationSummary, NoParams, ProjectParams, RequestAddParams,
     RequestAdded,
@@ -65,6 +67,17 @@ pub fn request_add(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         class: outcome.class,
         via: outcome.via,
     })
+}
+
+/// `project.chooseFolder`: the window is asked for once the page has its answer, so that `project.folderChosen` never
+/// comes before it.
+pub fn choose_folder(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let NoParams {} = params(raw)?;
+    let request = call.sup.ask_for_folder(&call.conn)?;
+    call.journal_detail(serde_json::json!({ "request": request }));
+    let sup = call.sup.clone();
+    call.after_reply(move || sup.show_folder_window());
+    to_value(&FolderAsked { request })
 }
 
 pub fn request_mine(call: &Call, raw: Value) -> Result<Value, ErrorBody> {

@@ -218,6 +218,21 @@ pub const EVENTS: &[EventInfo] = &[
         schema: || schemars::schema_for!(ProjectsChanged),
     },
     EventInfo {
+        name: "project.folderChosen",
+        summary: "Sent to one connection (`project` null), once after each answered `project.chooseFolder` of it: how \
+                  the window ended. `added`: the folder is in the page's profile (`projects.changed` came before, \
+                  unless it was there already); \
+                  `cancelled`: the person closed the window; `refused`: the folder cannot be a project; `unavailable`: \
+                  no window was shown, or its program ended.",
+        schema: || schemars::schema_for!(crate::folder_window::FolderChosen),
+    },
+    EventInfo {
+        name: "companion.folderWindow",
+        summary: "Sent to every connection (`project` null): the window to choose a folder can be shown now, or no \
+                  longer (the menu bar program started or ended). The data is `companion.state.folderWindow`.",
+        schema: || schemars::schema_for!(crate::folder_window::FolderWindowState),
+    },
+    EventInfo {
         name: "profiles.changed",
         summary: "Sent to every connection (`project` null): a browser profile was made, chosen, renamed or cleared. \
                   `profile` is the page's own as it is now (absent while it has none).",

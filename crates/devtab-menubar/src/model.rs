@@ -2,9 +2,9 @@
 //! whether the icon is lit, which of "Pause Writing" and "Resume Writing" is offered, the terminal's line and the
 //! positions it can be moved to, the end of its sessions and the submenu of sessions without a view (each item a
 //! `devtab terminal` command). Words only, no system calls,
-//! so that it is tested on its own. "Open File…", "New Scratch" and "Settings…" are only in the menu of the GPUI
-//! implementation, the one with windows and shortcuts (D57, D58); the alternative (`appkit`) one shows the menu it
-//! always had.
+//! so that it is tested on its own. "Open File…", "New Scratch", "Add Project…" and "Settings…" are only in the menu of
+//! the GPUI implementation, the one with windows and shortcuts (D57, D58); the alternative (`appkit`) one shows the menu
+//! it always had.
 
 use devtab_companion_api::admin::{LostAfter, MenuBarState, TerminalLine, TerminalPosition};
 use devtab_companion_api::links::Links;
@@ -33,6 +33,11 @@ pub enum Action {
     OpenPage,
     OpenFile,
     NewScratch,
+    /// `devtab add`, of the folder the person chooses in the system's window.
+    AddProject,
+    /// The submenu "Add Project To", instead of [`Action::AddProject`] when the companion knows several browser
+    /// profiles: its choices are [`Shown::add_to`]; never sent.
+    AddProjectTo,
     Pause,
     Resume,
     /// `devtab terminal allow`.
@@ -74,10 +79,12 @@ pub enum Action {
 
 impl Action {
     /// Every choice.
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 33] = [
         Action::OpenPage,
         Action::OpenFile,
         Action::NewScratch,
+        Action::AddProject,
+        Action::AddProjectTo,
         Action::Pause,
         Action::Resume,
         Action::TerminalAllow,
@@ -114,6 +121,8 @@ impl Action {
             Action::OpenPage => "open-page",
             Action::OpenFile => "open-file",
             Action::NewScratch => "new-scratch",
+            Action::AddProject => "add-project",
+            Action::AddProjectTo => "add-project-to",
             Action::Pause => "pause",
             Action::Resume => "resume",
             Action::TerminalAllow => "terminal-allow",
@@ -169,6 +178,8 @@ impl Action {
             Action::OpenPage => "Open DevTab.Dev",
             Action::OpenFile => "Open File…",
             Action::NewScratch => "New Scratch…",
+            Action::AddProject => "Add Project…",
+            Action::AddProjectTo => "Add Project To",
             Action::Pause => "Pause Writing",
             Action::Resume => "Resume Writing",
             Action::TerminalAllow => "Allow the Terminal",
@@ -198,6 +209,46 @@ impl Action {
     }
 }
 
+/// What a click on the menu names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Click {
+    Choice(Action),
+    /// "Add Project To": the browser profile's id.
+    AddTo(String),
+}
+
+const ADD_TO: &str = "add-project-to:";
+
+impl Click {
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id.strip_prefix(ADD_TO) {
+            Some(profile) => Some(Click::AddTo(profile.to_owned())),
+            None => Action::from_id(id).map(Click::Choice),
+        }
+    }
+}
+
+/// A browser profile of the submenu "Add Project To".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddTo {
+    pub profile: String,
+    pub name: String,
+    /// The one `devtab add` uses when none is named: marked.
+    pub marked: bool,
+}
+
+impl AddTo {
+    /// The menu item's id.
+    pub fn id(&self) -> String {
+        format!("{ADD_TO}{}", self.profile)
+    }
+
+    /// The menu item's words: the person's own name, in which `&` marks no key.
+    pub fn label(&self) -> String {
+        format!("{}…", self.name.replace('&', "&&"))
+    }
+}
+
 /// The menu as it should look now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
@@ -208,6 +259,8 @@ pub struct Shown {
     /// The choices, in order, each with whether it can be chosen now; `None` is a separator.
     /// [`Action::TerminalLostAfterMenu`] is the submenu of [`Shown::lost_after`].
     pub items: Vec<Option<(Action, bool)>>,
+    /// The browser profiles of the submenu "Add Project To"; empty without the submenu.
+    pub add_to: Vec<AddTo>,
     /// The choices of the submenu "End Sessions Without a View After", each with whether it is the setting now
     /// (marked); empty without the submenu.
     pub lost_after: Vec<(Action, bool)>,
@@ -329,7 +382,7 @@ fn ago(since_ms: u64, now_ms: u64) -> String {
 }
 
 /// The menu for what the last asking found, at `now_ms` (milliseconds since the epoch); `windows`: the
-/// implementation has windows, so "Open File…", "New Scratch" and "Settings…" are offered. The product's links are
+/// implementation has windows, so "Open File…", "New Scratch", "Add Project…" and "Settings…" are offered. The product's links are
 /// this build's ([`shown_with`]).
 pub fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
     shown_with(link, now_ms, windows, &Links::built())
@@ -387,26 +440,22 @@ pub fn shown_with(link: &Link, now_ms: u64, windows: bool, product: &Links) -> S
         Link::Connected(s) => s.terminal.as_ref(),
         _ => None,
     };
-    let tooltip = match link {
-        Link::Connected(_)
-            if terminal
-                .is_some_and(|t| t.position == TerminalPosition::Allow && t.page_sessions > 0) =>
-        {
-            let m = terminal.map_or(0, |t| t.page_sessions);
-            format!(
-                "DevTab.Dev: terminal allowed, {m} page session{}",
-                if m == 1 { "" } else { "s" }
-            )
-        }
-        Link::Connected(_) if paused => "DevTab.Dev: writing paused".to_owned(),
-        Link::Connected(_) => "DevTab.Dev".to_owned(),
-        _ => "DevTab.Dev: the companion is not running".to_owned(),
-    };
     // A choice this implementation does not offer leaves no gap.
     let mut items = vec![None, Some((Action::OpenPage, connected))];
     if windows {
         items.push(Some((Action::OpenFile, connected)));
         items.push(Some((Action::NewScratch, connected)));
+    }
+    let add_to = if windows { add_to(link) } else { Vec::new() };
+    if windows {
+        items.push(Some((
+            if add_to.is_empty() {
+                Action::AddProject
+            } else {
+                Action::AddProjectTo
+            },
+            connected,
+        )));
     }
     items.push(Some((pause, connected)));
     let mut lost_after = Vec::new();
@@ -435,10 +484,43 @@ pub fn shown_with(link: &Link, now_ms: u64, windows: bool, product: &Links) -> S
         lines,
         connected,
         items,
+        add_to,
         lost_after,
         updates,
         update_label,
-        tooltip,
+        tooltip: tooltip(link),
+    }
+}
+
+/// The words over the icon.
+fn tooltip(link: &Link) -> String {
+    let Link::Connected(s) = link else {
+        return "DevTab.Dev: the companion is not running".to_owned();
+    };
+    match &s.terminal {
+        Some(t) if t.position == TerminalPosition::Allow && t.page_sessions > 0 => format!(
+            "DevTab.Dev: terminal allowed, {} page session{}",
+            t.page_sessions,
+            if t.page_sessions == 1 { "" } else { "s" }
+        ),
+        _ if s.paused.is_some() => "DevTab.Dev: writing paused".to_owned(),
+        _ => "DevTab.Dev".to_owned(),
+    }
+}
+
+/// The browser profiles to choose from, when the supervisor names several.
+fn add_to(link: &Link) -> Vec<AddTo> {
+    match link {
+        Link::Connected(s) if s.profiles.len() > 1 => s
+            .profiles
+            .iter()
+            .map(|p| AddTo {
+                profile: p.id.clone(),
+                name: p.name.clone(),
+                marked: p.target,
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -480,7 +562,7 @@ fn terminal_items(t: &TerminalLine) -> Vec<(Action, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use devtab_companion_api::admin::PausedLine;
+    use devtab_companion_api::admin::{MenuBarProfile, PausedLine};
 
     /// The menu of a build without the product's links, whatever this test build was given.
     fn shown(link: &Link, now_ms: u64, windows: bool) -> Shown {
@@ -497,6 +579,7 @@ mod tests {
             notices: Vec::new(),
             terminal: None,
             update: None,
+            profiles: Vec::new(),
         }
     }
 
@@ -828,6 +911,7 @@ mod tests {
                 Some((Action::OpenPage, true)),
                 Some((Action::OpenFile, true)),
                 Some((Action::NewScratch, true)),
+                Some((Action::AddProject, true)),
                 Some((Action::Pause, true)),
                 Some((Action::OpenLogs, true)),
                 None,
@@ -841,8 +925,58 @@ mod tests {
         assert_eq!(s.items.len(), 7);
         assert!(!s.items.iter().flatten().any(|i| matches!(
             i.0,
-            Action::OpenFile | Action::NewScratch | Action::Settings
+            Action::OpenFile
+                | Action::NewScratch
+                | Action::AddProject
+                | Action::AddProjectTo
+                | Action::Settings
         )));
+    }
+
+    /// With several browser profiles the item is the submenu of them, the one a folder goes to when none is named
+    /// marked; a click names the profile by its id, whatever its name.
+    #[test]
+    fn several_browser_profiles_make_add_project_a_submenu_of_them() {
+        let profile = |id: &str, name: &str, target| MenuBarProfile {
+            id: id.into(),
+            name: name.into(),
+            target,
+        };
+        let with = |profiles: Vec<MenuBarProfile>| {
+            Link::Connected(MenuBarState {
+                profiles,
+                ..state()
+            })
+        };
+        let add = |s: &Shown| s.items[4];
+        // One, or an older supervisor that names none: nothing to choose.
+        let one = shown(&with(vec![profile("b_aaaaaaaaaa", "Work", true)]), 0, true);
+        assert_eq!(add(&one), Some((Action::AddProject, true)));
+        assert!(one.add_to.is_empty());
+        let two = with(vec![
+            profile("b_aaaaaaaaaa", "Work", false),
+            profile("b_bbbbbbbbbb", "R&D stop", true),
+        ]);
+        let s = shown(&two, 0, true);
+        assert_eq!(add(&s), Some((Action::AddProjectTo, true)));
+        let items: Vec<(String, bool)> = s.add_to.iter().map(|t| (t.label(), t.marked)).collect();
+        assert_eq!(
+            items,
+            [("Work…".into(), false), ("R&&D stop…".into(), true)]
+        );
+        assert_eq!(
+            Click::from_id(&s.add_to[1].id()),
+            Some(Click::AddTo("b_bbbbbbbbbb".into()))
+        );
+        assert_eq!(
+            Click::from_id("add-project"),
+            Some(Click::Choice(Action::AddProject))
+        );
+        assert_eq!(Click::from_id("add"), None);
+        // Without windows or without a supervisor there is none to choose.
+        assert!(shown(&two, 0, false).add_to.is_empty());
+        let off = shown(&Link::NotRunning, 0, true);
+        assert_eq!(add(&off), Some((Action::AddProject, false)));
     }
 
     #[test]

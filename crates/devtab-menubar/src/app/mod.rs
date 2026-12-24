@@ -19,6 +19,11 @@
 //! notifies). Which window, profile and tab the page opens in is the supervisor's and the extension's, as for
 //! `devtab open`. A second press while the window is open brings it in front.
 //!
+//! "Add Project…" shows the same window for a folder, and sends the request `devtab add <folder>` sends; with several
+//! browser profiles the item is a submenu of them, so that the profile is chosen before the folder. A page may ask for
+//! that window too (`project.chooseFolder`; `folder::run` waits for it on a thread of its own): the window then says so,
+//! and the keyboard goes back to the browser when it closes. One window at a time, whoever asked for it.
+//!
 //! "New Scratch…" — from the menu or its shortcut — opens the program's window to choose the scratch's language
 //! (`picker`, D62): the languages of the page's editor, the recent ones first. Enter brings the program forward (so
 //! that it may hand its activation on), and the worker yields the activation to the browser the page is expected in,
@@ -35,10 +40,12 @@ pub mod recorder;
 pub mod settings;
 pub mod system;
 
-use crate::model::{self, Action, Shown};
+use crate::folder::{self, Asker};
+use crate::model::{self, Action, Click, Shown};
 use crate::tray_look::Look;
 use crate::worker::{self, Job, Shared};
 use devtab_companion_api::admin::Notice;
+use devtab_companion_api::folder_window::FolderAnswer;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::menubar::{
     Hotkey, MenuBarSettings, Shortcut, ShortcutAction, TrayIconStyle,
@@ -51,7 +58,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use system::{FilePanel, Notifier};
+use system::{Choose, FilePanel, Notifier};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
 /// How often the main thread looks at what the worker found.
@@ -209,7 +216,7 @@ struct Bar {
     notifier: Option<Notifier>,
 }
 
-/// The window to choose a file, while it is open.
+/// The window to choose a file or a folder, while it is open.
 #[derive(Default)]
 struct Choosing(Option<FilePanel>);
 
@@ -222,6 +229,7 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
     let (jobs, received) = std::sync::mpsc::channel::<Job>();
     let logs = layout.logs();
     let settings_file = layout.menu_bar_settings();
+    let folder_layout = layout.clone();
     // The worker hands the browser's bundle identifier to the main thread, which yields its activation to it, and
     // waits for that (a moment at most) before it sends the opening.
     let (yields_tx, yields) = async_channel::unbounded::<(String, std::sync::mpsc::Sender<()>)>();
@@ -235,6 +243,21 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                 }
             };
             worker::run(&layout, &received, &shared, &yield_to);
+        });
+    }
+    // The pages' requests for the window to choose a folder: the browser profile's name, and where the answer goes.
+    let (folders_tx, folders) =
+        async_channel::unbounded::<(Option<String>, std::sync::mpsc::Sender<FolderAnswer>)>();
+    {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            folder::run(&folder_layout, &shared, &|profile| {
+                let (answer, answered) = std::sync::mpsc::channel();
+                if folders_tx.send_blocking((profile, answer)).is_err() {
+                    return FolderAnswer::NoWindow;
+                }
+                answered.recv().unwrap_or(FolderAnswer::NoWindow)
+            });
         });
     }
     system::application()
@@ -282,10 +305,10 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                 s
             });
 
-            let (clicks_tx, clicks) = async_channel::unbounded::<Action>();
+            let (clicks_tx, clicks) = async_channel::unbounded::<Click>();
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-                if let Some(action) = Action::from_id(&event.id.0) {
-                    let _ = clicks_tx.try_send(action);
+                if let Some(click) = Click::from_id(&event.id.0) {
+                    let _ = clicks_tx.try_send(click);
                 }
             }));
 
@@ -321,12 +344,25 @@ pub fn run(layout: Layout, open_settings: bool) -> ExitCode {
                 let shortcuts = shortcuts.clone();
                 let jobs = jobs.clone();
                 cx.spawn(async move |cx| {
-                    while let Ok(action) = clicks.recv().await {
-                        cx.update(|cx| chosen(action, &logs, &jobs, &shared, &shortcuts, cx));
+                    while let Ok(click) = clicks.recv().await {
+                        cx.update(|cx| match click {
+                            Click::Choice(action) => {
+                                chosen(action, &logs, &jobs, &shared, &shortcuts, cx);
+                            }
+                            Click::AddTo(profile) => add_project(Some(profile), &jobs, &shared, cx),
+                        });
                     }
                 })
                 .detach();
             }
+
+            // The window to choose a folder, for a page.
+            cx.spawn(async move |cx| {
+                while let Ok((profile, answer)) = folders.recv().await {
+                    cx.update(|cx| choose_for_page(profile.as_deref(), &answer, cx));
+                }
+            })
+            .detach();
 
             // The yields of activation the worker asks for.
             cx.spawn(async move |_| {
@@ -476,6 +512,9 @@ fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
             None => {
                 let _ = menu.append(&PredefinedMenuItem::separator());
             }
+            Some((Action::AddProjectTo, enabled)) => {
+                let _ = menu.append(&add_to_menu(shown, *enabled));
+            }
             Some((Action::TerminalLostAfterMenu, enabled)) => {
                 let _ = menu.append(&lost_after_menu(shown, *enabled));
             }
@@ -494,6 +533,22 @@ fn menu(shown: &Shown, hints: &[(Action, Hotkey)]) -> Menu {
         }
     }
     menu
+}
+
+/// The submenu "Add Project To": the browser profiles, the one a folder goes to when none is named marked.
+fn add_to_menu(shown: &Shown, enabled: bool) -> Submenu {
+    let action = Action::AddProjectTo;
+    let sub = Submenu::with_id(action.id(), action.label(), enabled);
+    for to in &shown.add_to {
+        let _ = sub.append(&CheckMenuItem::with_id(
+            to.id(),
+            to.label(),
+            true,
+            to.marked,
+            None,
+        ));
+    }
+    sub
 }
 
 /// The submenu "End Sessions Without a View After": the setting now marked.
@@ -555,6 +610,7 @@ fn chosen(
         }
         Action::OpenFile => open_file(jobs, shared, cx),
         Action::NewScratch => new_scratch(jobs, shared, shortcuts, cx),
+        Action::AddProject => add_project(None, jobs, shared, cx),
         Action::Settings => settings::open(
             shortcuts.clone(),
             settings::Companion {
@@ -581,7 +637,7 @@ fn chosen(
             let _ = jobs.send(Job::Act(action));
         }
         // A submenu is not chosen; its choices are.
-        Action::TerminalLostAfterMenu | Action::UpdatesMenu => {}
+        Action::AddProjectTo | Action::TerminalLostAfterMenu | Action::UpdatesMenu => {}
     }
 }
 
@@ -611,57 +667,168 @@ fn new_scratch(
     );
 }
 
-/// "Open File in DevTab.Dev…": the application in front remembered, the program forward, the system's window to
-/// choose one file; Cancel gives the keyboard back, a file goes to the worker, which sends it as `devtab open` does.
-/// Without the companion running there is nothing to open it: said at once, before the window.
-fn open_file(jobs: &Sender<Job>, shared: &Arc<Mutex<Shared>>, cx: &mut App) {
+/// How a request for the window to choose ended before the person could choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotShown {
+    /// Another one is open: now in front.
+    Open,
+    /// The system made none.
+    Failed,
+}
+
+/// Shows the system's window to choose a file or a folder over the application in front, one at a time. `done` gets
+/// what the person chose and the application that was in front.
+fn choose(
+    button: &str,
+    what: Choose<'_>,
+    cx: &mut App,
+    done: impl FnOnce(system::Chosen, Option<system::Frontmost>) + 'static,
+) -> Result<(), NotShown> {
     if let Some(panel) = cx.global::<Choosing>().0.as_ref() {
         cx.activate(true);
         panel.front();
-        return;
-    }
-    if !matches!(worker::lock(shared).link, model::Link::Connected(_)) {
-        tell(
-            shared,
-            "The DevTab.Dev companion is not running: start it with `devtab start`, then open the file again.",
-        );
-        return;
+        return Err(NotShown::Open);
     }
     let previous = system::frontmost();
     // A program without a Dock icon is never active by itself; the window must come in front of the browser.
     cx.activate(true);
     let (answer, answered) = async_channel::bounded::<system::Chosen>(1);
-    let panel = FilePanel::show("Open in DevTab.Dev", false, cx, move |file| {
-        let _ = answer.try_send(file);
-    });
-    let Some(panel) = panel else {
-        crate::say!("devtab-menubar: the window to choose a file could not be made");
-        return;
+    let Some(panel) = FilePanel::show(button, what, cx, move |chosen| {
+        let _ = answer.try_send(chosen);
+    }) else {
+        crate::say!("devtab-menubar: the window to choose could not be made");
+        return Err(NotShown::Failed);
     };
     cx.set_global(Choosing(Some(panel)));
+    cx.spawn(async move |cx| {
+        let chosen = answered.recv().await.unwrap_or(Ok(None));
+        cx.update(|cx| cx.set_global(Choosing(None)));
+        if let Err(why) = &chosen {
+            crate::say!("devtab-menubar: the window to choose could not be shown: {why}");
+        }
+        done(chosen, previous);
+    })
+    .detach();
+    Ok(())
+}
+
+fn give_back(previous: Option<system::Frontmost>) {
+    if let Some(previous) = previous {
+        system::give_back(&previous);
+    }
+}
+
+/// Whether the companion is there; without it the person is told how to start it, before any window.
+fn running(shared: &Mutex<Shared>, then: &str) -> bool {
+    if matches!(worker::lock(shared).link, model::Link::Connected(_)) {
+        return true;
+    }
+    tell(
+        shared,
+        &format!(
+            "The DevTab.Dev companion is not running: start it with `devtab start`, then {then}."
+        ),
+    );
+    false
+}
+
+/// "Open File in DevTab.Dev…": the application in front remembered, the program forward, the system's window to
+/// choose one file; Cancel gives the keyboard back, a file goes to the worker, which sends it as `devtab open` does.
+/// Without the companion running there is nothing to open it: said at once, before the window.
+fn open_file(jobs: &Sender<Job>, shared: &Arc<Mutex<Shared>>, cx: &mut App) {
+    if cx.global::<Choosing>().0.is_none() && !running(shared, "open the file again") {
+        return;
+    }
     let jobs = jobs.clone();
     let shared = shared.clone();
-    cx.spawn(async move |cx| {
-        let file = answered.recv().await.unwrap_or(Ok(None));
-        cx.update(|cx| cx.set_global(Choosing(None)));
-        match file {
+    let _ = choose(
+        "Open in DevTab.Dev",
+        Choose::File,
+        cx,
+        move |file, previous| match file {
             Ok(Some(file)) => {
                 let _ = jobs.send(Job::Open(file));
             }
-            Ok(None) => {
-                if let Some(previous) = previous {
-                    system::give_back(&previous);
+            Ok(None) => give_back(previous),
+            Err(_) => tell(
+                &shared,
+                "The system's window to choose a file could not be shown: `devtab open <file>`, in a terminal, opens \
+             one.",
+            ),
+        },
+    );
+}
+
+/// "Add Project…" and an item of "Add Project To" (`profile`: its id): the system's window to choose the folder, which
+/// the worker sends as `devtab add` does. The keyboard goes back to the application that had it: what came of it is a
+/// notification, and the page shows the project.
+fn add_project(
+    profile: Option<String>,
+    jobs: &Sender<Job>,
+    shared: &Arc<Mutex<Shared>>,
+    cx: &mut App,
+) {
+    if cx.global::<Choosing>().0.is_none() && !running(shared, "add the folder again") {
+        return;
+    }
+    let name = match &worker::lock(shared).link {
+        model::Link::Connected(state) => state
+            .profiles
+            .iter()
+            .find(|p| Some(&p.id) == profile.as_ref())
+            .map(|p| p.name.clone()),
+        _ => None,
+    };
+    let words = folder::words(Asker::Menu, name.as_deref());
+    let jobs = jobs.clone();
+    let shared = shared.clone();
+    let _ = choose(
+        &words.button,
+        Choose::ExistingFolder(&words.sentence),
+        cx,
+        move |folder, previous| {
+            give_back(previous);
+            match folder {
+                Ok(Some(folder)) => {
+                    let _ = jobs.send(Job::AddProject { folder, profile });
                 }
-            }
-            Err(why) => {
-                crate::say!("devtab-menubar: the window to choose a file could not be shown: {why}");
-                tell(
+                Ok(None) => {}
+                Err(_) => tell(
                     &shared,
-                    "The system's window to choose a file could not be shown: `devtab open <file>`, in a \
-                     terminal, opens one.",
-                );
+                    "The system's window to choose a folder could not be shown: `devtab add`, in the folder, in a \
+                     terminal, adds it.",
+                ),
             }
-        }
-    })
-    .detach();
+        },
+    );
+}
+
+/// A page asked for the window: the same one. The page hears how it ended through the supervisor.
+fn choose_for_page(
+    profile: Option<&str>,
+    answer: &std::sync::mpsc::Sender<FolderAnswer>,
+    cx: &mut App,
+) {
+    let words = folder::words(Asker::Page, profile);
+    let ended = answer.clone();
+    let shown = choose(
+        &words.button,
+        Choose::ExistingFolder(&words.sentence),
+        cx,
+        move |folder, previous| {
+            give_back(previous);
+            let _ = ended.send(match folder {
+                Ok(Some(folder)) => FolderAnswer::Chosen {
+                    path: folder.to_string_lossy().into_owned(),
+                },
+                Ok(None) => FolderAnswer::Cancelled,
+                Err(_) => FolderAnswer::NoWindow,
+            });
+        },
+    );
+    let _ = match shown {
+        Ok(()) => Ok(()),
+        Err(NotShown::Open) => answer.send(FolderAnswer::Busy),
+        Err(NotShown::Failed) => answer.send(FolderAnswer::NoWindow),
+    };
 }

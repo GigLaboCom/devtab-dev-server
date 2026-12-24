@@ -1,0 +1,177 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "profile-not-chosen",
+        "data": {
+          "reason": "choose"
+        },
+        "message": "which browser profile this page is has not been chosen yet: call profile.choose first"
+      },
+      "id": 1,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 2,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "confirmation-unavailable",
+        "data": {
+          "command": "devtab add",
+          "reason": "no-window"
+        },
+        "message": "the companion cannot show its window; run the command in a terminal instead"
+      },
+      "id": 2,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "confirmation-unavailable",
+        "data": {
+          "command": "devtab add --profile b_<ID>",
+          "reason": "no-window"
+        },
+        "message": "the companion cannot show its window; run the command in a terminal instead"
+      },
+      "id": 3,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 4,
+      "method": "project.chooseFolder",
+      "params": {
+        "path": "/w/app"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "path"
+        },
+        "message": "the parameters do not match the method's schema"
+      },
+      "id": 4,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "request": "w_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "confirmation-busy",
+        "message": "the window to choose a folder is open already"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "request": "w_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 8,
+      "result": {
+        "request": "w_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 9,
+      "result": {
+        "request": "w_<ID>"
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "project.chooseFolder",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "rate-limited",
+        "data": {
+          "retryAfterMs": 600000
+        },
+        "message": "the person closed this window several times; ask again later"
+      },
+      "id": 10,
+      "type": "error"
+    }
+  }
+]

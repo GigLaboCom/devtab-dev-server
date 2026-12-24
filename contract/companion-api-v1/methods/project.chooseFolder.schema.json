@@ -1,0 +1,29 @@
+{
+  "method": "project.chooseFolder",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "The answer of `project.chooseFolder`: the window was asked for.",
+    "properties": {
+      "request": {
+        "description": "Which `project.folderChosen` answers it: `w_` and 10 base32 characters.",
+        "pattern": "^w_[a-z2-7]{10}$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "request"
+    ],
+    "title": "FolderAsked",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Asks the companion to show the system's window to choose a folder. Takes nothing: the page names no path. Answers at once that the window was asked for; `project.folderChosen` says how it ended."
+}

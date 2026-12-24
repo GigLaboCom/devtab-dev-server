@@ -40,8 +40,9 @@ later counts. Two profiles may have the same name; a command then needs the id.
 
 ## Where a new folder goes
 
-What a page adds goes to its own profile. From the terminal, the menu bar and [Open With](open-with.md) it is, in this
-order:
+What a page adds goes to its own profile, also when you choose the folder in the window the page asked for
+([Projects](projects.md#add-without-a-terminal)). From the terminal, the menu bar and [Open With](open-with.md) it is, in
+this order:
 
 1. the profile named with `--profile`, by name or id — `devtab add` takes it more than once;
 2. the one chosen with `devtab profile use`;
@@ -54,6 +55,9 @@ devtab add --profile Work --profile Home # in both
 devtab scratch new --profile Home
 devtab profile use Work                  # from now on to Work; --none undoes it
 ```
+
+The menu bar's Add Project… uses the same order and shows it: with several profiles it is a submenu of them, the one that
+would be used marked, and you may choose another.
 
 An open page of the profile shows the folder at once. A folder another profile has already is not added twice: it joins
 with the same id, class and history. The page offers the folders of your other profiles by itself, and takes one

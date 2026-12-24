@@ -158,6 +158,8 @@ pub struct Supervisor {
     pub browser_memory: crate::browser::BrowserMemory,
     /// The browser profiles and what each holds (`profiles.json`).
     pub profiles: crate::profiles::Profiles,
+    /// The menu bar programs that can show the window to choose a folder, and the one window open.
+    pub folder_window: crate::folder_window::FolderWindow,
     /// The languages of the page's editor the last page named in `hello` (D62), for the menu bar's New Scratch….
     pub scratch_languages: crate::scratch_languages::ScratchLanguages,
     /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
@@ -287,6 +289,7 @@ impl Supervisor {
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
             profiles,
+            folder_window: crate::folder_window::FolderWindow::default(),
             scratch_languages: crate::scratch_languages::ScratchLanguages::new(
                 layout.scratch_languages(),
             ),

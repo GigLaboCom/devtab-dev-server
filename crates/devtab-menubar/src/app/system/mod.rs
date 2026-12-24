@@ -38,6 +38,17 @@ pub use portable::*;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 
+/// What the window lets the person choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choose<'a> {
+    File,
+    /// A folder, also one made there (where the system's window makes folders).
+    Folder,
+    /// A folder that is there already, with a sentence above the folders: on macOS; the windows of the other systems
+    /// have no place for one, and say what the folder is for on the button.
+    ExistingFolder(&'a str),
+}
+
 /// What the window to choose a file answers: the path chosen, `None` for Cancel, or why the window could not be
 /// shown (Linux: no xdg-desktop-portal with a file chooser).
 pub type Chosen = Result<Option<std::path::PathBuf>, String>;

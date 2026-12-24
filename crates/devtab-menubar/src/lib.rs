@@ -8,9 +8,11 @@
 //! in the desktop's tray on Linux (a `StatusNotifierItem`: KDE Plasma shows it, GNOME with the `AppIndicator` extension)
 //! and in the notification area on Windows. It talks to the supervisor only through the command line's socket
 //! `admin.sock`, with the requests `devtab` sends: `menu-bar` every three seconds (the state, and the messages to
-//! post), `browser-open`, `pause`, `resume`, `stop`. So it can do nothing `devtab` cannot, and it never answers a
+//! post), `browser-open`, `pause`, `resume`, `stop`, `add`. So it can do nothing `devtab` cannot, and it never answers a
 //! confirmation (none of its requests asks one). It shows no project's name and no path: the menu is on the screen,
-//! in screenshots and screen sharing.
+//! in screenshots and screen sharing; the names of the browser profiles are in the submenu of "Add Project", when
+//! there are several. One connection it keeps (`folder-window`): on it the supervisor asks for the system's window to
+//! choose a folder, when a page wants a project added (`folder`).
 //!
 //! Two implementations, chosen when the program is built (D57):
 //!
@@ -37,6 +39,7 @@ pub mod app;
 pub mod client;
 #[cfg(target_os = "macos")]
 pub mod cocoa;
+pub mod folder;
 pub mod model;
 pub mod picker;
 #[cfg(target_os = "windows")]

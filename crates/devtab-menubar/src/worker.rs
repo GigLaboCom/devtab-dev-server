@@ -33,6 +33,13 @@ pub enum Job {
     /// Open this file (absolute, chosen by the person in the system's window) on the page, as `devtab open` does:
     /// the same request, so the same rules of open files and the same "when no page is open".
     Open(PathBuf),
+    /// Add this folder (absolute, chosen by the person in the system's window) as a read-only project, as `devtab add`
+    /// does: the same request, so the same rules of folders. `profile`: the id of the browser profile chosen in the
+    /// menu, when there are several.
+    AddProject {
+        folder: PathBuf,
+        profile: Option<String>,
+    },
     /// Make an empty scratch in this language on disk and start the page on it, as `devtab scratch new --language`
     /// does: the same request. The answer goes to [`Shared::scratch`] for the window of New Scratch….
     NewScratch(String),
@@ -137,7 +144,7 @@ pub fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn tell(shared: &Mutex<Shared>, body: String) {
+pub fn tell(shared: &Mutex<Shared>, body: String) {
     lock(shared).notices.push(Notice {
         title: "DevTab.Dev".into(),
         body,
@@ -280,10 +287,13 @@ pub fn act(layout: &Layout, shared: &Mutex<Shared>, action: Action) {
         },
         Action::TerminalLostAfter(after) => terminal_lost_after(after),
         Action::Quit => AdminRequest::Stop,
-        // The program's own (Open File… asks the system's window first and sends `Job::Open`; New Scratch… asks its
-        // own window for the language and sends `Job::NewScratch`); never sent here.
+        // The program's own (Open File… and Add Project… ask the system's window first and send `Job::Open` and
+        // `Job::AddProject`; New Scratch… asks its own window for the language and sends `Job::NewScratch`); never
+        // sent here.
         Action::OpenFile
         | Action::NewScratch
+        | Action::AddProject
+        | Action::AddProjectTo
         | Action::OpenLogs
         | Action::Website
         | Action::Source
@@ -499,6 +509,9 @@ pub fn run(
                 }
             }
             Ok(Job::Open(file)) => open(layout, shared, &file, yield_to),
+            Ok(Job::AddProject { folder, profile }) => {
+                crate::folder::add(layout, shared, &folder, profile);
+            }
             Ok(Job::NewScratch(language)) => new_scratch(layout, shared, &language, yield_to),
             Ok(Job::Languages) => languages(layout, shared),
             Ok(Job::ScratchFolder(job)) => scratch_folder(layout, shared, &job),

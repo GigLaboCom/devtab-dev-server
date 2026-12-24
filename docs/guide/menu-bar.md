@@ -15,6 +15,8 @@ DevTab.Dev…" (⌃⌥⌘O) and "New Scratch…" (⌃⌥⌘N), unless you choose
 | Open DevTab.Dev | opens the extension's page in your browser: the browser and profile `devtab open` would start, the same command line, the page itself (`devtab browser open`) |
 | Open File in DevTab.Dev… | the system's window to choose a file, then the file in the page's editor, as `devtab open <file>` opens it ([below](#open-a-file-from-anywhere)); the shortcut is shown beside it while it works |
 | New Scratch… | a window to choose the scratch's language, then an empty scratch on disk and the DevTab.Dev page on it, as `devtab scratch new --language` ([below](#a-new-scratch-from-anywhere)); the shortcut is shown beside it while it works |
+| Add Project… | the system's window to choose a folder, then the folder as a read-only project, as `devtab add <folder>` adds it ([below](#add-a-project)) |
+| Add Project To | shown instead when the companion knows several [browser profiles](profiles.md): a submenu of their names; the one marked is where `devtab add` would put the folder |
 | Pause Writing | the same as `devtab pause`: the page keeps reading but writes nothing |
 | Resume Writing | shown instead while writing is paused: the same as `devtab resume` |
 | Allow the Terminal, Terminal: Watch Only, Turn the Terminal Off | the positions the terminal is not in (the one it is in is the line of state): the same as `devtab terminal allow`, `watch`, `off`. Allowing it needs a program the system says is not sandboxed; a refusal comes as a notification with the reason |
@@ -34,7 +36,8 @@ how to start it. While the terminal is allowed and the page has sessions, the ic
 terminal allowed, 1 page session").
 
 The menu shows counts and words only, never a project's name, a folder or a path: the menu bar is in every
-screenshot and every shared screen. `devtab status` and `devtab doctor` say more, in your terminal.
+screenshot and every shared screen. The one exception is yours: the names of your browser profiles, inside Add Project To,
+when there are several. `devtab status` and `devtab doctor` say more, in your terminal.
 
 ## Open a file from anywhere
 
@@ -55,6 +58,22 @@ says so without its path; `devtab open <file>` in a terminal gives the whole rea
 The shortcut belongs to the menu bar program only: the extension declares none, so a press is never handled twice.
 While it is set, the application in front does not get those keys — which is why the default is in the ⌃⌥⌘ family,
 which neither Chrome nor the page uses.
+
+## Add a project
+
+Choose Add Project… in the menu, or Add Project To and a browser profile: the system's window to choose a folder comes in
+front. Choose the project's folder, the one with `.git` in it. The companion adds it exactly as `devtab add <folder>`
+does — read-only, by the same rules ([Projects](projects.md)) — and an open page of that browser profile shows it at once.
+A notification says that it was added, and to which profile when there are several, or why not; it never names the folder.
+To undo it: `devtab remove` in the folder, or Remove on the page.
+
+The DevTab.Dev page can ask for the same window (its Choose a folder…): the companion passes the request to this program,
+the window says that a page asks, and what you choose goes to that page's profile. The page hears whether a project was
+added, never the path. Afterwards the keyboard goes back to the browser. One window is open at a time, whoever asked: a
+page that asks while Open File or Add Project… is open is told that the window is busy, and on macOS that window comes in
+front.
+
+While this program is not running, pages show the command for a terminal instead.
 
 ## A new scratch from anywhere
 
@@ -169,9 +188,11 @@ requests `devtab` sends: the state (`menu-bar`, every three seconds, read-only a
 the menu bar, its own word, which the journal and `devtab terminal status` show — it grants nothing), for Open File `browser-detect` (which browser to bring in front, read-only) and `open`,
 for New Scratch… `scratch-languages` (read-only), `browser-detect` and `scratch-new`, in the Settings window `scratch-dir` (the scratches'
 folder, shown and changed as `devtab scratch dir` does), and for the update's items `update-check`, `update` and
-`update-set`, as `devtab update` sends them. So it can do nothing `devtab` cannot: it adds no project, makes nothing
-writable, trusts no folder, allows no push, and answers no confirmation — anything that needs one is done in your terminal. A
-sandboxed program cannot reach the socket, as for `devtab`.
+`update-set`, as `devtab update` sends them, and for Add Project… `add`, without `--write`. One connection it keeps open
+(`folder-window`): on it the companion asks for the window to choose a folder when a page wants one, and the folder you
+choose is added as `devtab add` adds it. So it can do nothing `devtab` cannot: it adds only the folders you choose in the
+window, read-only, makes nothing writable, trusts no folder, allows no push, and answers no confirmation — anything that
+needs one is done in your terminal. A sandboxed program cannot reach the socket, as for `devtab`.
 
 ## On Linux and Windows
 
@@ -182,7 +203,8 @@ The same program, `devtab-menubar`, with the same menu, Settings window and shor
 | The icon | in the desktop's tray: a StatusNotifierItem, which KDE Plasma shows, and GNOME with the AppIndicator extension (Ubuntu's own `ubuntu-appindicators`). Plain GNOME shows none: the program runs without it (the shortcuts work), and `devtab menubar status` says so | in the notification area (Windows may keep it in the overflow until you drag it out) |
 | Lit and dimmed | the colour mark (`companion-tray.svg`), and its grey one (`companion-tray-offline.svg`) while the companion does not answer | the same, at the size the notification area asks for |
 | The shortcuts | Ctrl+Alt+Super+O and Ctrl+Alt+Super+N; registered on X11; **not on Wayland**, which gives a program no system-wide shortcut — the Settings window says "Not registered" and why | Ctrl+Alt+Win+O and Ctrl+Alt+Win+N (`RegisterHotKey`); Windows may hold some Win-key shortcuts itself, and then the Settings window says it refused |
-| The window to choose a file | the desktop's, through xdg-desktop-portal (`xdg-desktop-portal-gnome`, `-kde`, `-gtk`) | the system's (`IFileOpenDialog`) |
+| The window to choose a file or a folder | the desktop's, through xdg-desktop-portal (`xdg-desktop-portal-gnome`, `-kde`, `-gtk`) | the system's (`IFileOpenDialog`) |
+| What the window for a project says | only its button: "Add Project", or "Add to …" and the browser profile's name when there are several (on macOS a sentence above the folders says also who asks) | the same |
 | Open Logs Folder | in the file manager | in Explorer |
 | The window of New Scratch… | a normal window on the main display, placed and focused by the window manager (on Wayland by its rules) | a tool window above the others, with the keyboard once the shortcut or the menu was used |
 | About | the program's own small window | the same |
@@ -199,6 +221,7 @@ carry them); on Windows the notification area's menu shows them as on macOS.
 
 The program is built with GPUI (the menu inside GPUI's loop, the Settings window, the window of New Scratch…, the
 shortcuts): the default, and the only one on Linux and Windows. On macOS the first implementation — the same menu on
-Cocoa's own loop, without a window, a shortcut or New Scratch… — is kept as an alternative that a build can choose
+Cocoa's own loop, without a window, a shortcut, New Scratch… or Add Project…, so pages show the command for a terminal
+instead of the window — is kept as an alternative that a build can choose
 (`cargo build -p devtab-menubar --no-default-features --features appkit`;
 [development.md](../development.md)).

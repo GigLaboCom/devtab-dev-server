@@ -15,6 +15,9 @@
           "capturedAt": null,
           "path": []
         },
+        "folderWindow": {
+          "available": false
+        },
         "history": {
           "days": 5,
           "maxBytes": 536870912,
@@ -52,6 +55,9 @@
           "capturedAt": null,
           "path": []
         },
+        "folderWindow": {
+          "available": false
+        },
         "history": {
           "days": 5,
           "maxBytes": 536870912,
@@ -88,6 +94,9 @@
         "env": {
           "capturedAt": null,
           "path": []
+        },
+        "folderWindow": {
+          "available": false
         },
         "history": {
           "days": 5,
