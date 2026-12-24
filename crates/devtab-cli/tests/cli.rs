@@ -27,12 +27,22 @@ fn workspace() -> PathBuf {
         .unwrap()
 }
 
+/// `devtab-git` next to the built programs, as the install puts it there (a link to `devtab`, D52): `devtabd` does not
+/// start its server without it, and no build makes it. Another test making it at the same moment is as good.
+fn devtab_git() {
+    let link = Path::new(env!("CARGO_BIN_EXE_devtab")).with_file_name("devtab-git");
+    if std::fs::symlink_metadata(&link).is_err() {
+        let _ = std::os::unix::fs::symlink("devtab", &link);
+    }
+}
+
 struct Home {
     dir: PathBuf,
 }
 
 impl Home {
     fn new(label: &str) -> Self {
+        devtab_git();
         let dir = workspace()
             .join(".state/test-tmp")
             .join(format!("cli-{label}-{}", std::process::id()));
@@ -819,7 +829,8 @@ fn init_leaves_a_companion_from_a_terminal_alone_whatever_its_parent_is_named() 
         "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope\n",
     )
     .unwrap();
-    let mut shell = Command::new(&parent)
+    let mut command = Command::new(&parent);
+    command
         .arg(&installed)
         .env_clear()
         .env("HOME", h.home())
@@ -833,9 +844,18 @@ fn init_leaves_a_companion_from_a_terminal_alone_whatever_its_parent_is_named() 
         )
         .env("SHELL", h.dir.join("bin/fake-shell"))
         .env("DEVTAB_APPLICATIONS", h.dir.join("Applications"))
-        .env("DEVTAB_CGROUP", &cgroup)
-        .spawn()
-        .unwrap();
+        .env("DEVTAB_CGROUP", &cgroup);
+    // Another test's child, forked while the script above was being written, holds it open until its own exec: Linux
+    // starts no program that is open for writing.
+    let mut shell = (0..1000)
+        .find_map(|_| match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                None
+            }
+            started => Some(started.unwrap()),
+        })
+        .expect("nobody holds the script open");
     // It answers once its sockets are up (at most 30 seconds).
     let status = (0..300)
         .find_map(|_| {
