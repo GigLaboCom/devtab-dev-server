@@ -146,16 +146,13 @@ tray-icon = { version = "=0.26.1", default-features = false }
 muda = { version = "=0.21.2", default-features = false }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std"] }
 block2 = { version = "=0.6.2", default-features = false, features = ["std"] }
-# The menu bar program's GPUI side (crates/devtab-menubar, feature `gpui`, the default; D57): GPUI from the
-# `gpui-pre` snapshots of Zed's crates on crates.io (Apache-2.0) and gpui-component, the component library of GPUI Kit
-# (Apache-2.0), at the release that pins exactly that snapshot (gpui-component 0.10.0 pins gpui-pre =0.3.12). The
-# aliases keep `use gpui::…`. A raise moves the three together.
-gpui = { package = "gpui-pre", version = "=0.3.12", default-features = false }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-features = false, features = [
-  "font-kit",
-  "runtime_shaders",
-] }
-gpui-component = { version = "=0.10.0", default-features = false }
+# The menu bar program's GPUI side (crates/devtab-menubar, feature `gpui`, the default; D57): GPUI from crates.io
+# (Apache-2.0) and gpui-component, the component library of GPUI Kit (Apache-2.0), at the release that pins exactly that
+# GPUI (gpui-component 1.1.0 pins gpui =0.3.0; `gpui-pre` is its feature for this GPUI, which is no longer that
+# snapshot). A raise moves the three together.
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui-component = { version = "=1.1.0", default-features = false, features = ["gpui-pre"] }
 # System-wide shortcuts (the sibling of tray-icon and muda): Carbon's RegisterEventHotKey on macOS, no Accessibility
 # permission; RegisterHotKey on Windows; a key grab on X11 (Wayland has none for a program). The version whose
 # keyboard-types is muda's.

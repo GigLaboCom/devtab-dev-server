@@ -20,16 +20,24 @@ const NAME: &str = "DevTab.Dev Companion";
 const LICENCES: &str = "Fair Core License, Version 1.0, ALv2 Future License (FCL-1.0-ALv2). The OpenIDEA server \
                         inside devtabd: Apache License 2.0. `devtab about --licence` prints both.";
 
-/// The open about window, if one is.
+/// The about window, if one is open.
 #[derive(Default)]
-struct Open(Option<WindowHandle<Root>>);
+struct Open {
+    window: Option<WindowHandle<Root>>,
+    /// Asked for and not there yet: GPUI opens a window a moment later.
+    coming: bool,
+}
 
 impl Global for Open {}
 
 /// Opens the about window, or brings the open one in front.
 pub fn open(cx: &mut App) {
     cx.activate(true);
-    if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
+    let open = cx.default_global::<Open>();
+    if open.coming {
+        return;
+    }
+    if let Some(handle) = open.window
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -49,18 +57,30 @@ pub fn open(cx: &mut App) {
         is_minimizable: false,
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let opens = cx.open_window(options, |window, cx| {
         Theme::sync_system_appearance(Some(window), cx);
         let view = cx.new(|cx| AboutView::new(window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match opened {
-        Ok(handle) => {
-            cx.set_global(Open(Some(handle)));
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-        }
-        Err(e) => crate::say!("devtab-menubar: the about window could not be opened: {e}"),
-    }
+    cx.default_global::<Open>().coming = true;
+    cx.spawn(async move |cx| {
+        let opened = opens.await;
+        cx.update(|cx| {
+            let window = opened
+                .inspect_err(|e| {
+                    crate::say!("devtab-menubar: the about window could not be opened: {e}");
+                })
+                .ok();
+            cx.set_global(Open {
+                window,
+                coming: false,
+            });
+            if let Some(handle) = window {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            }
+        });
+    })
+    .detach();
 }
 
 /// What the window shows.
@@ -77,7 +97,7 @@ impl AboutView {
         let appearance = cx.observe_window_appearance(window, |_, window, cx| {
             Theme::sync_system_appearance(Some(window), cx);
         });
-        let release = cx.on_release(|_, cx| cx.set_global(Open(None)));
+        let release = cx.on_release(|_, cx| cx.default_global::<Open>().window = None);
         Self {
             mark: Arc::new(Image::from_bytes(ImageFormat::Svg, MARK.to_vec())),
             _subscriptions: vec![appearance, release],

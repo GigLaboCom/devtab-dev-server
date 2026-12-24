@@ -29,6 +29,9 @@ pub fn application() -> gpui::Application {
 /// Once the loop runs: nothing on macOS, where the bundle names the program.
 pub fn started(_cx: &mut App) {}
 
+/// The system's font has a bold face of its own: gpui-component keeps to it.
+pub fn keep_font(_cx: &mut App) {}
+
 /// Whether something outside asked the program to quit: never here (`devtab menubar off` boots its launchd agent
 /// out, whose signal ends the program).
 pub fn asked_to_quit() -> bool {

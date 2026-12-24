@@ -336,7 +336,10 @@ With a companion release, in this order:
 
    `seed-lock` leaves a package out where the workspace has a version of it that Cargo can keep only one of (the
    workspace's exact versions win). Then compare `Cargo.lock` with upstream's (every third-party package at
-   upstream's version but those) and check that no version is younger than two weeks.
+   upstream's version but those) and check that no version is younger than two weeks. GPUI holds three of the
+   server's packages at other versions than upstream's, because the lock has one version of each for both: with gpui
+   0.3.0 and gpui-component 1.1.0 these are `async-task` 4.8.0 (upstream: 4.7.1), `notify-types` 2.3.1 (2.1.0) and
+   `unicode-properties` 0.1.3 (0.1.4).
 3. The toolchain: `rust-toolchain.toml` no older than the highest `rust-version` any package of the tree declares,
    and the workspace's `rust-version` the same as `rust-toolchain.toml` (D61: the companion is a program, it declares
    what it is built with).
@@ -574,8 +577,8 @@ there, so that your own shell's startup files are not run.
 
 `devtab-menubar` is built one of two ways, chosen by a Cargo feature (D57):
 
-- **`gpui`, the default** — `src/app/`: a GPUI application (`gpui-pre`, `gpui-pre-platform` and `gpui-component` from
-  crates.io, pinned together: gpui-component 0.10.0 pins `gpui-pre =0.3.12`; raise the three together), the status
+- **`gpui`, the default** — `src/app/`: a GPUI application (`gpui`, `gpui_platform` and `gpui-component` from
+  crates.io, pinned together: gpui-component 1.1.0 pins `gpui =0.3.0`; raise the three together), the status
   item inside GPUI's loop, a Settings window, the shortcut "Open File in DevTab.Dev…" (`global-hotkey`, whose
   `keyboard-types` is `muda`'s). Its settings: `menubar.toml` in the state folder.
 - **`appkit`, the alternative** — `cocoa::run`: the first implementation, the same menu on Cocoa's own loop, no window

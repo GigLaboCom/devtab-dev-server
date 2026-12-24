@@ -77,6 +77,7 @@ allow = [
   "Unlicense",           # win_uds (Windows only)
   # The menu bar program's GPUI side (D57):
   "0BSD",                # enum-iterator, enum-iterator-derive (through gpui-component): public-domain-like, no conditions
+  "BSL-1.0",             # xxhash-rust (notify 9, through gpui-component): the notice stays with the sources only (the owner, 2026-12-24)
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"

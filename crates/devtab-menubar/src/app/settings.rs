@@ -28,9 +28,13 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// The open settings window, if one is.
+/// The settings window, if one is open.
 #[derive(Default)]
-struct Open(Option<WindowHandle<Root>>);
+struct Open {
+    window: Option<WindowHandle<Root>>,
+    /// Asked for and not there yet: GPUI opens a window a moment later.
+    coming: bool,
+}
 
 impl Global for Open {}
 
@@ -48,7 +52,11 @@ pub struct Companion {
 pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
     // A program without a Dock icon is never active by itself.
     cx.activate(true);
-    if let Some(handle) = cx.try_global::<Open>().and_then(|o| o.0)
+    let open = cx.default_global::<Open>();
+    if open.coming {
+        return;
+    }
+    if let Some(handle) = open.window
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -69,19 +77,31 @@ pub fn open(shortcuts: Entity<Shortcuts>, companion: Companion, cx: &mut App) {
         window_min_size: Some(size(px(420.), px(240.))),
         ..WindowOptions::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let opens = cx.open_window(options, move |window, cx| {
         // Light or dark as the system is, and when it changes.
         Theme::sync_system_appearance(Some(window), cx);
         let view = cx.new(|cx| SettingsView::new(shortcuts, companion, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match opened {
-        Ok(handle) => {
-            cx.set_global(Open(Some(handle)));
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-        }
-        Err(e) => crate::say!("devtab-menubar: the settings window could not be opened: {e}"),
-    }
+    cx.default_global::<Open>().coming = true;
+    cx.spawn(async move |cx| {
+        let opened = opens.await;
+        cx.update(|cx| {
+            let window = opened
+                .inspect_err(|e| {
+                    crate::say!("devtab-menubar: the settings window could not be opened: {e}");
+                })
+                .ok();
+            cx.set_global(Open {
+                window,
+                coming: false,
+            });
+            if let Some(handle) = window {
+                let _ = handle.update(cx, |_, window, _| window.activate_window());
+            }
+        });
+    })
+    .detach();
 }
 
 /// What the window shows.
@@ -182,7 +202,7 @@ impl SettingsView {
                     s.recording(false, cx);
                 }
             });
-            cx.set_global(Open(None));
+            cx.default_global::<Open>().window = None;
         }));
         // The folder in effect, then a look for the answer until the window closes.
         let folder_seen = worker::lock(&companion.shared).folder_answers;

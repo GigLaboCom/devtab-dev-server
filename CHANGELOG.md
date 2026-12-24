@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
+  and windows are the same.
+
 ## 0.2.0
 
 The companion updates itself, and keeps a fuller local history: labels, files followed through renames, groups
