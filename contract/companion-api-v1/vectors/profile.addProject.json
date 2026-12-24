@@ -1,0 +1,60 @@
+[
+  {
+    "request": {
+      "id": 3,
+      "method": "profile.addProject",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "profile-not-chosen",
+        "data": {
+          "reason": "choose"
+        },
+        "message": "which browser profile this page is has not been chosen yet: call profile.choose first"
+      },
+      "id": 3,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "method": "profile.addProject",
+      "params": {
+        "project": "p_zzzzzzzzzz"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such project"
+      },
+      "id": 9,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "method": "profile.addProject",
+      "params": {
+        "project": "p_abcdefgh23"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 10,
+      "result": {
+        "class": "view",
+        "id": "p_abcdefgh23",
+        "via": "terminal"
+      },
+      "type": "result"
+    }
+  }
+]

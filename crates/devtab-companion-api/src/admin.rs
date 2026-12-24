@@ -24,11 +24,34 @@ pub enum AdminRequest {
         /// `devtab` can ask on its terminal (its stdin and stderr are terminals).
         #[serde(default)]
         tty: bool,
+        /// The browser profiles to add it to, each by name or id; without one, the profile used or active last.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        profiles: Vec<String>,
     },
     /// Make a project read-only, by its root (absolute) or id.
     ReadOnly { project: String },
-    /// Remove a project, by its root (absolute) or id.
-    Remove { project: String },
+    /// Remove a project, by its root (absolute) or id: from every browser profile, or from one (`profile`, its name
+    /// or id) — from the companion too when no other profile holds it.
+    Remove {
+        project: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
+    /// The browser profiles (`devtab profile list`).
+    ProfileList,
+    /// Give a browser profile, by its name or id, another name (`devtab profile rename`).
+    ProfileRename { profile: String, name: String },
+    /// Choose the browser profile `add`, `scratch-new`, the menu bar and "Open With" use when none is named, by its
+    /// name or id, or with `none` go back to the one active last (`devtab profile use`).
+    ProfileUse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        #[serde(default)]
+        none: bool,
+    },
+    /// Take out of a browser profile, by its name or id, the projects and scratches another profile holds too; what
+    /// only this one holds stays and is named (`devtab profile clear`).
+    ProfileClear { profile: String },
     /// Trust a folder, or change a trusted folder's mode or name.
     Trust {
         path: String,
@@ -279,8 +302,12 @@ pub enum AdminRequest {
     /// bar's "Open DevTab.Dev"): the same known executable and `--profile-directory`, the page's address without
     /// an opening.
     BrowserOpen,
-    /// The scratches on disk, with their files (`devtab scratch list`).
-    ScratchList,
+    /// The scratches on disk, with their files (`devtab scratch list`): all, or one browser profile's (its name or
+    /// id).
+    ScratchList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
     /// Make an empty scratch, named as the page names a new one, in `language` (an id as `scratch.write` takes it;
     /// plain text without it), and with `open` start the page on it (`devtab scratch new [--language]`, the menu
     /// bar's "New Scratch…"): the browser and profile an opening would start, at `#/projects/scratches/<id>`.
@@ -290,6 +317,9 @@ pub enum AdminRequest {
         open: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         language: Option<String>,
+        /// The browser profile to make it in, by name or id; without one, the profile used or active last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// The languages a scratch can be made in: the last list a page named in `hello.languages`, or the built-in one
     /// (`devtab scratch languages`, the menu bar's "New Scratch…"). Only reads.
@@ -939,6 +969,9 @@ pub struct ProjectLine {
     /// The name of the trusted folder it lies in.
     #[serde(default)]
     pub location: Option<String>,
+    /// The names of the browser profiles that hold it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
 }
 
 /// The answer of `add` and `read-only`.
@@ -957,6 +990,26 @@ pub struct Added {
     /// Whether its class changed.
     #[serde(default)]
     pub changed: bool,
+    /// The names of the browser profiles this request put it in, whether or not they held it; empty while the
+    /// companion knows no profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
+    /// The names of the ones among them that hold it only since this request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<String>,
+}
+
+/// The answer of `remove`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    pub id: String,
+    /// The names of the browser profiles it was taken out of.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    /// The names of the ones that still hold it: the companion keeps the project then.
+    #[serde(default)]
+    pub still_in: Vec<String>,
 }
 
 /// The answer of `push-allow`.
@@ -2100,7 +2153,8 @@ mod tests {
             older,
             AdminRequest::ScratchNew {
                 open: true,
-                language: None
+                language: None,
+                profile: None,
             }
         );
         assert_eq!(
@@ -2114,7 +2168,8 @@ mod tests {
             with,
             AdminRequest::ScratchNew {
                 open: false,
-                language: Some("rust".into())
+                language: Some("rust".into()),
+                profile: None,
             }
         );
         let languages: AdminRequest =

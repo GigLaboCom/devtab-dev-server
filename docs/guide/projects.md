@@ -1,7 +1,7 @@
 # Projects
 
 The Projects page shows only the projects you added. Nothing appears by itself — not even repositories inside a
-trusted folder.
+trusted folder. With several browser profiles, each shows its own ([Browser profiles](profiles.md)).
 
 ## Read-only and writable
 
@@ -30,7 +30,8 @@ devtab add --write    # writable (also makes an added project writable)
 ```
 
 `devtab add` takes the current folder, or a folder you name (`devtab add packages/ui`, `devtab add ~/code/other`).
-Inside a writable [trusted folder](trusted-folders.md) a project is added writable without `--write`.
+Inside a writable [trusted folder](trusted-folders.md) a project is added writable without `--write`. The command says
+which browser profile the project went to; `--profile` names one, or several ([Browser profiles](profiles.md)).
 
 The folder must be a git repository — a `.git` folder, or a worktree whose main repository is added (and writable,
 before the worktree can be) — on a local volume, and not your home folder, a folder above it, a folder inside
@@ -67,7 +68,9 @@ The page cannot add a project or make it writable on its own. It can **ask**:
   one whose `.git` is a file, the window is needed even inside a trusted folder.
 - **Make writable**: at once inside a writable trusted folder (unless you made the project read-only); otherwise the
   window, or the command (`cd <folder> && devtab add --write`).
-- **Make read-only** and **Remove**: at once.
+- **Make read-only** and **Remove**: at once. Remove takes the project out of the page's own browser profile; it leaves
+  the companion when no other profile has it.
+- **Add a project another browser profile has**: at once, with the class it has.
 
 Whatever the reason the page's "Add project" is refused — no such folder, not a repository, not allowed — it gets
 the same answer, so that it cannot learn which folders exist on your machine.
@@ -84,6 +87,7 @@ devtab read-only               # in the project's folder, or: devtab read-only p
 devtab list
 devtab remove                  # in the project's folder
 devtab remove p_abcdefgh23
+devtab remove --profile Work   # out of one browser profile only
 ```
 
 Removing a project touches nothing in its folder. Its local history stays, and adding the same folder again gives it

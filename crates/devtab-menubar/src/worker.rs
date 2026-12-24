@@ -388,6 +388,7 @@ pub fn new_scratch(
     let request = AdminRequest::ScratchNew {
         open: true,
         language: Some(language.to_owned()),
+        profile: None,
     };
     let answer = match client::ask(layout, &request) {
         Ok(value) => Answer::Made {

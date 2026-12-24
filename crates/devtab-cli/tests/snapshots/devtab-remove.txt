@@ -4,12 +4,17 @@ project its old id back. The companion's server closes the project and its index
 names (for completion and navigation by name) is deleted; the server builds it anew if the project
 is added again.
 
-What changes on this machine: the entry leaves config.toml (its id is remembered for that folder);
-server-home/data/index/<key>/ of the project is deleted.
+Without --profile the project leaves every browser profile. With it, only that one: while another
+profile has the project, nothing else changes; when none has it any more, it is removed as without
+the flag.
+
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder)
+and profiles.json; server-home/data/index/<key>/ of the project is deleted. Taken out of one profile
+of several: profiles.json only.
 
 To undo: `devtab add` in the project's folder.
 
-Usage: devtab remove [PATH|ID]
+Usage: devtab remove [OPTIONS] [PATH|ID]
 
 Arguments:
   [PATH|ID]
@@ -18,6 +23,10 @@ Arguments:
           [default: .]
 
 Options:
+      --profile <NAME|ID>
+          Take it out of this browser profile only: its name or id from `devtab profile list`. The
+          project stays while another profile has it; without the flag it leaves every profile
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -28,4 +37,8 @@ Examples:
   Remove a project by its id (from `devtab list`):
   $ devtab remove p_abcdefgh23
 
-Exit codes: 0 removed; 1 no such project; 4 the companion is not running.
+  Take it out of one browser profile, and leave it in the others:
+  $ cd ~/code/app && devtab remove --profile Work
+
+Exit codes: 0 removed; 1 no such project or browser profile; 3 that profile does not have the
+project; 4 the companion is not running.

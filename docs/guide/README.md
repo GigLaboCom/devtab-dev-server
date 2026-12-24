@@ -51,4 +51,8 @@
     the quiet moment, `devtab update` and its commands, the two sources and their order, what is checked before
     anything is installed, the health check and taking a version back, what never updates itself, the known limits.
 
+22. [Browser profiles](profiles.md) — each browser profile has its own projects and scratches: how a profile is known
+    and named, where a new folder goes (`--profile`, `devtab profile use`), taking something out of one profile, what an
+    update and a version taken back do.
+
 Every command: [../commands.md](../commands.md), or `devtab help <command>`.

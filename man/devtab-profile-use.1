@@ -1,0 +1,31 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-profile-use 1  "devtab-profile-use " 
+.SH NAME
+devtab\-profile\-use \- Choose the browser profile new folders and scratches go to
+.SH SYNOPSIS
+\fBdevtab profile use\fR [\fB\-\-none\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fINAME|ID\fR] 
+.SH DESCRIPTION
+Folders and scratches you add from the terminal, the menu bar and Open With go to this profile when \-\-profile names none. Without a choice they go to the profile whose page was active last. What a page adds always goes to its own.
+.PP
+A folder or a scratch that came without a profile (added by an older version of the companion, or put there by hand) goes to this profile too when the companion starts; without a choice, to every one.
+.PP
+What changes on this machine: `use` in profiles.json.
+.PP
+To undo: `devtab profile use \-\-none`.
+.SH OPTIONS
+.TP
+\fB\-\-none\fR
+Choose none: back to the profile whose page was active last
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+[\fINAME|ID\fR]
+The profile: its name or its id from `devtab profile list`
+.SH EXTRA
+Examples:
+  $ devtab profile use Work
+  $ devtab profile use \-\-none
+
+Exit codes: 0 done; 1 no such profile; 3 several profiles have that name; 4 the companion is not running.

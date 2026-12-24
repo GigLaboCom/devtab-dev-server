@@ -1145,6 +1145,42 @@ impl Harness {
         self.page_of(id, origin, hello, Some(false))
     }
 
+    /// The same, with the `welcome` it got.
+    #[allow(dead_code)] // not every test file uses every helper
+    pub fn page_welcomed(
+        &self,
+        id: u64,
+        origin: Option<&str>,
+        hello: Value,
+    ) -> (Page, devtab_companion_api::envelope::Welcome) {
+        self.page_greeted(id, origin, hello, Some(false))
+    }
+
+    /// The companion stopped and started again in the same home: what it keeps on disk is read again, the profiles are
+    /// looked at as `devtabd` does at its start (`config_read`), and no page is connected.
+    #[allow(dead_code)]
+    pub fn restart(&mut self, config_read: bool) {
+        let config = self.sup.config.lock().unwrap().clone();
+        let clock: Arc<dyn Clock> = self.clock.clone();
+        let sup = Supervisor::new(
+            self.sup.layout.clone(),
+            config,
+            self.server.clone(),
+            clock,
+            None,
+        );
+        sup.set_browser_system(self.browser.clone());
+        sup.set_store_ids(&[]);
+        sup.set_opener(self.opener.clone());
+        sup.profiles_started(config_read);
+        let (tx, out) = mpsc::sync_channel(1024);
+        self.sup = sup;
+        self.conn = Arc::new(Conn::new(1, tx, 900 * 1024, Some(false)));
+        self.out = out;
+        self.send(json!({"type": "hello", "extension": "test", "api": [1]}));
+        assert!(matches!(self.recv(), ServerFrame::Welcome(_)));
+    }
+
     /// A page whose relay the system judged `sandboxed` (`None`: the system cannot tell).
     pub fn page_with_peer(&self, id: u64, sandboxed: Option<bool>) -> Page {
         self.page_of(
@@ -1162,6 +1198,16 @@ impl Harness {
         hello: Value,
         sandboxed: Option<bool>,
     ) -> Page {
+        self.page_greeted(id, origin, hello, sandboxed).0
+    }
+
+    fn page_greeted(
+        &self,
+        id: u64,
+        origin: Option<&str>,
+        hello: Value,
+        sandboxed: Option<bool>,
+    ) -> (Page, devtab_companion_api::envelope::Welcome) {
         let (tx, out) = mpsc::sync_channel(1024);
         let conn = Arc::new(Conn::new(id, tx, 900 * 1024, sandboxed));
         if let Some(origin) = origin {
@@ -1178,8 +1224,10 @@ impl Harness {
             next: AtomicU64::new(1),
         };
         page.send(hello);
-        assert!(matches!(page.recv(), ServerFrame::Welcome(_)));
-        page
+        match page.recv() {
+            ServerFrame::Welcome(welcome) => (page, welcome),
+            other => panic!("not a welcome: {other:?}"),
+        }
     }
 
     /// `devtab open` from the terminal: its answer.

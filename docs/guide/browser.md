@@ -136,6 +136,10 @@ browser detect`, then `devtab browser set --browser <browser> --profile <folder>
 
 Setting the profile yourself always wins.
 
+The same number tells the companion which projects and scratches a page shows ([Browser profiles](profiles.md)). A file
+of a project or a scratch that only some of your browser profiles have starts one of those, where the companion can tell
+them apart.
+
 ## When the browser is closed
 
 With the default, `--when-closed start`:

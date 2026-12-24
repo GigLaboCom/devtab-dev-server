@@ -1,11 +1,18 @@
-//! `scratch.changed` (D63): every connected page hears at once that a scratch on disk was made, written, renamed or
-//! deleted, instead of asking `scratch.list` on a timer. The supervisor says so itself after each change it makes
+//! `scratch.changed` (D63): every connected page whose browser profile holds it hears at once that a scratch on disk
+//! was made, written, renamed or deleted, instead of asking `scratch.list` on a timer. The supervisor says so itself
+//! after each change it makes
 //! (`scratch.*`, `devtab scratch new`, the menu bar's New Scratch…, a change of folder), and a thread of its own
 //! watches the folder for a change made outside the page (the system's file events through `notify`: `FSEvents`,
 //! inotify, `ReadDirectoryChangesW` — never a poll). An event of the folder only wakes the thread; what changed is
 //! found by listing the folder again ([`crate::scratches::Scratches::list`], which reads nothing a path from the
 //! event named) and comparing it with what was last told. The same state is never told twice.
+//!
+//! A scratch gets its profile (`crate::profiles`) under the same lock its events are told under: one made for a
+//! profile has it before the watching thread can see the file, and one that came from outside is given a profile before
+//! anybody hears of it.
 
+use crate::profiles::{Holder, Thing};
+use crate::scratches::{Entry, Refused};
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::events::ScratchChanged;
 use devtab_companion_api::scratch::ScratchSummary;
@@ -64,9 +71,53 @@ fn changed(id: &str, now: Option<&Told>) -> ScratchChanged {
 }
 
 impl Supervisor {
+    /// To the pages whose profile holds it, and to those that see everything.
     fn tell_scratch(&self, event: &ScratchChanged) {
         if let Ok(data) = serde_json::to_value(event) {
-            self.hub.broadcast("scratch.changed", data);
+            self.hub.broadcast_to("scratch.changed", data, |conn| {
+                self.sees_scratch(conn, &event.id)
+            });
+        }
+    }
+
+    /// Makes a scratch that belongs to `profiles` (ids).
+    pub fn scratch_made(
+        &self,
+        profiles: &[String],
+        make: impl FnOnce() -> Result<Entry, Refused>,
+    ) -> Result<Entry, Refused> {
+        let _told = lock(&self.scratch_events.told);
+        let entry = make()?;
+        self.profiles
+            .hold(profiles, Thing::Scratch, &entry.summary.id);
+        Ok(entry)
+    }
+
+    /// The scratches on disk that eyes see, by name. One no profile holds yet is given one first, so that a list is
+    /// never short of it.
+    pub fn scratches_seen(&self, holder: &Holder) -> std::io::Result<Vec<Entry>> {
+        let told = lock(&self.scratch_events.told);
+        let all = self.scratches.list()?;
+        self.adopt_scratches(&all);
+        drop(told);
+        Ok(all
+            .into_iter()
+            .filter(|e| self.sees(holder, Thing::Scratch, &e.summary.id))
+            .collect())
+    }
+
+    fn adopt_scratches(&self, all: &[Entry]) {
+        let ids: Vec<String> = all.iter().map(|e| e.summary.id.clone()).collect();
+        self.profiles.adopt(Thing::Scratch, &ids);
+    }
+
+    /// A scratch left a browser profile and stays in another: gone for the pages of that profile only.
+    pub fn scratch_left(&self, id: &str, profile: &str) {
+        let _told = lock(&self.scratch_events.told);
+        if let Ok(data) = serde_json::to_value(changed(id, None)) {
+            self.hub.broadcast_to("scratch.changed", data, |conn| {
+                self.holder(conn) == Holder::Of(profile.to_owned())
+            });
         }
     }
 
@@ -98,6 +149,7 @@ impl Supervisor {
             map.remove(id);
         }
         self.tell_scratch(&changed(id, None));
+        self.profiles.forget(Thing::Scratch, id);
     }
 
     /// Lists the folder and tells each scratch that differs from what was last told: new, changed, renamed or
@@ -108,6 +160,7 @@ impl Supervisor {
         let Ok(list) = self.scratches.list() else {
             return;
         };
+        self.adopt_scratches(&list);
         let now: HashMap<String, Told> = list
             .iter()
             .map(|e| (e.summary.id.clone(), Told::of(&e.summary)))

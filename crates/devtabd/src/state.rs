@@ -156,6 +156,8 @@ pub struct Supervisor {
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
     /// start.
     pub browser_memory: crate::browser::BrowserMemory,
+    /// The browser profiles and what each holds (`profiles.json`).
+    pub profiles: crate::profiles::Profiles,
     /// The languages of the page's editor the last page named in `hello` (D62), for the menu bar's New Scratch….
     pub scratch_languages: crate::scratch_languages::ScratchLanguages,
     /// The helper executables `open.sock` accepts besides the ones `devtab integrate on` placed (S2): the
@@ -244,6 +246,7 @@ impl Supervisor {
         let messages = crate::git::messages::Messages::new(layout.messages());
         let open_files = crate::open_files::OpenFiles::new(layout.open_files());
         let (pause, pause_problem) = crate::pause::Pause::load(layout.pause());
+        let (profiles, profiles_problem) = crate::profiles::Profiles::load(layout.profiles());
         let (terminal_switch, terminal_problem) =
             crate::terminal::switch::TerminalSwitch::load(layout.terminal());
         let (terminal_lost, lost_problem) =
@@ -283,6 +286,7 @@ impl Supervisor {
                 home: layout.home.clone(),
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
+            profiles,
             scratch_languages: crate::scratch_languages::ScratchLanguages::new(
                 layout.scratch_languages(),
             ),
@@ -329,6 +333,7 @@ impl Supervisor {
                     .into_iter()
                     .chain(terminal_problem)
                     .chain(lost_problem)
+                    .chain(profiles_problem)
                     .collect(),
             ),
             project_problems: Mutex::new(BTreeMap::new()),
@@ -372,7 +377,8 @@ impl Supervisor {
     }
 
     /// `terminal.changed` to every connection whose state differs from the last one it was told: the position and
-    /// the running sessions it may see (none in `off`, none for a peer of unknown sandboxing).
+    /// the running sessions it may see (none in `off`, none for a peer of unknown sandboxing, none of another browser
+    /// profile).
     pub fn tell_terminal(&self) {
         self.tell_terminal_with(false);
     }
@@ -386,13 +392,17 @@ impl Supervisor {
     fn tell_terminal_with(&self, again: bool) {
         let _told = lock(&self.terminal_told);
         let position = self.terminal_switch.current().position;
-        let live = self.terminals.live_count();
+        let live = self.terminals.live_owners();
         self.hub
             .broadcast_changed_with(again, "terminal.changed", |conn| {
                 let sessions = if position == TerminalPosition::Off || !conn.terminal_peer_known() {
                     0
                 } else {
-                    live
+                    let holder = self.holder(conn);
+                    let seen = live
+                        .iter()
+                        .filter(|owner| Self::sees_session(&holder, owner.as_deref()));
+                    u32::try_from(seen.count()).unwrap_or(u32::MAX)
                 };
                 serde_json::to_value(devtab_companion_api::events::TerminalChanged {
                     position,

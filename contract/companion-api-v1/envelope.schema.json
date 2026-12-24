@@ -1,6 +1,29 @@
 {
   "client": {
     "$defs": {
+      "HelloProfile": {
+        "additionalProperties": false,
+        "description": "`hello.profile`: the page can ask the person which profile it is, and the name the person gave it in the page's\nsettings, if any.",
+        "properties": {
+          "name": {
+            "description": "The name the person gave this profile (see `limits.maxProfileNameChars` and the rules of names); absent when\nthey gave none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "namedMs": {
+            "description": "When it was given (ms since the epoch): of the page's name and the companion's, the later counts.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ScratchLanguage": {
         "additionalProperties": false,
         "description": "One language of the page's editor, as the page names it in `hello.languages` (D62): its id (what a scratch\nkeeps), its name as the page shows it, and the file extensions the page gives it, the first being the one a file\nof it is saved with. The companion keeps the last list a page sent and the menu bar shows it.",
@@ -37,7 +60,7 @@
     "oneOf": [
       {
         "additionalProperties": false,
-        "description": "The first frame of every connection: the extension's version and the API versions it speaks. `install`: the\npage's install number, a random string (16 to 64 characters `A–Z a–z 0–9 - _`) the page keeps in its own\n`chrome.storage.local`; the companion looks for it in the extension's own settings folder of each browser\nprofile to tell which profile holds this installation. Optional: older pages omit it; a malformed one is\nignored.\n\n`languages`: the languages of the page's editor (D34, D62) — each its id, its name as the page shows it and\nits file extensions — the list a scratch's language is chosen from. The companion keeps the last list a page\nsent (the menu bar's New Scratch… shows it, `devtab scratch languages` prints it). Optional: without it the\ncompanion keeps the list it has (or its built-in one); a list that breaks a rule or a limit\n(`limits.maxScratchLanguages`, `maxScratchLanguageLabelChars`, `maxScratchLanguageExtensions`) is not kept\nand the connection goes on.",
+        "description": "The first frame of every connection: the extension's version and the API versions it speaks. `install`: the\npage's install number, a random string (16 to 64 characters `A–Z a–z 0–9 - _`) the page keeps in its own\n`chrome.storage.local`; the companion looks for it in the extension's own settings folder of each browser\nprofile to tell which profile holds this installation. Optional: older pages omit it; a malformed one is\nignored.\n\n`languages`: the languages of the page's editor (D34, D62) — each its id, its name as the page shows it and\nits file extensions — the list a scratch's language is chosen from. The companion keeps the last list a page\nsent (the menu bar's New Scratch… shows it, `devtab scratch languages` prints it). Optional: without it the\ncompanion keeps the list it has (or its built-in one); a list that breaks a rule or a limit\n(`limits.maxScratchLanguages`, `maxScratchLanguageLabelChars`, `maxScratchLanguageExtensions`) is not kept\nand the connection goes on.\n\n`profile`: the page can ask the person which browser profile it is (`welcome.profile` may then answer\n`choose`), and the name the person gave it. Optional: a page without it is an older one, which gets every\nproject and scratch when its install number is new. A name that breaks a rule is not kept and the connection\ngoes on.",
         "properties": {
           "api": {
             "items": {
@@ -66,6 +89,16 @@
             "type": [
               "array",
               "null"
+            ]
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HelloProfile"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "type": {
@@ -354,6 +387,12 @@
           },
           "maxPendingOpens": {
             "description": "Most openings waiting for a page at once (`devtab open` is refused above it).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxProfileNameChars": {
+            "description": "Longest name of a browser profile, in characters (`invalid-params` above it in `profile.setName`; a longer one\nin `hello.profile` is not kept). A companion that announces it takes `hello.profile`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -703,6 +742,7 @@
           "maxOutlineItems",
           "maxPathBytes",
           "maxPendingOpens",
+          "maxProfileNameChars",
           "maxRenameHops",
           "maxRequestBytes",
           "maxScratchBytes",
@@ -1044,6 +1084,16 @@
             "type": "string"
           },
           {
+            "const": "profile-not-chosen",
+            "description": "The page's browser profile is not known, so its projects, scratches and terminal are not either: `reason` is `choose` (the install number is new and there are other profiles: ask the person, then `profile.choose`) or `no-install` (`profile.choose`, `profile.setName` or `profile.addProject` of a page that named no install number in `hello`: it has no profile and sees everything). Nothing was done.",
+            "type": "string"
+          },
+          {
+            "const": "profile-chosen",
+            "description": "`profile.choose` of a page that has a profile already, another one than it asks for: `profile` is the id of the one it has. Nothing changed.",
+            "type": "string"
+          },
+          {
             "const": "too-many-marks",
             "description": "A new label while the project keeps `limits.maxMarks` marks already; nothing was put.",
             "type": "string"
@@ -1114,6 +1164,121 @@
             "type": "string"
           }
         ]
+      },
+      "ProfileChoice": {
+        "additionalProperties": false,
+        "description": "A profile a page may continue as, in `welcome.profile` while none is chosen.",
+        "properties": {
+          "id": {
+            "pattern": "^b_[a-z2-7]{10}$",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "projects": {
+            "description": "How many projects and scratches it holds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scratches": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seenMs": {
+            "description": "When a page of it was last connected (ms since the epoch).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "projects",
+          "scratches",
+          "seenMs"
+        ],
+        "type": "object"
+      },
+      "WelcomeProfile": {
+        "description": "`welcome.profile`: which profile the companion takes this page for.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The page's profile.",
+            "properties": {
+              "id": {
+                "description": "The companion's id: `b_` and 10 base32 characters.",
+                "pattern": "^b_[a-z2-7]{10}$",
+                "type": "string"
+              },
+              "name": {
+                "description": "The name in effect. When `named` is true and `namedMs` is later than the page's, the page keeps this one.",
+                "type": "string"
+              },
+              "named": {
+                "description": "The person gave the name; false: the companion made it from the install number.",
+                "type": "boolean"
+              },
+              "namedMs": {
+                "description": "When the person gave it (ms since the epoch); 0 when `named` is false.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "chosen",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "id",
+              "name",
+              "named",
+              "namedMs"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The install number is new and there are other profiles: ask the person, then call `profile.choose`. Until\nthen the methods of projects, scratches and the terminal answer `profile-not-chosen`.",
+            "properties": {
+              "profiles": {
+                "items": {
+                  "$ref": "#/$defs/ProfileChoice"
+                },
+                "type": "array"
+              },
+              "state": {
+                "const": "choose",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "profiles"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The companion could not read which projects and scratches belong to which profile: their methods answer\n`internal`, never a shorter list (`companion.state.problems` says why).",
+            "properties": {
+              "state": {
+                "const": "unavailable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1154,6 +1319,17 @@
           "platform": {
             "description": "The system the companion runs on: `macos`, `linux` or `windows`.",
             "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WelcomeProfile"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which browser profile the companion takes this page for. Absent for a page that named no install number: it\nsees every project and scratch."
           },
           "server": {
             "description": "The version of the pinned server the companion runs.",

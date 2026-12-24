@@ -189,7 +189,8 @@ At the restart the companion hands over to a helper (`devtab update apply`) and 
 does), the copies of the settings files and older downloads are removed. `bin.previous` stays until the next update.
 
 **Not healthy:** the old programs and the kept settings files are put back, the old version is started again, and
-the new version is **taken back**: it is not installed again by itself. `devtab update status` lists it with the
+the new version is **taken back**: it is not installed again by itself. (`profiles.json`, which says what each [browser
+profile](profiles.md) shows, stays: a version that does not know it leaves it alone.) `devtab update status` lists it with the
 reason (it did not start properly, the system did not restart it, its files could not be put in place, its
 installation was interrupted); `devtab update` installs it again only if you ask, and once it runs it is no longer
 listed. A later version is offered as usual.

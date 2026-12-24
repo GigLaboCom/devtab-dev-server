@@ -7,6 +7,9 @@ scratch's address. The menu bar's New Scratch… and its shortcut do the same af
 language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the
 browser cannot be started, the scratch is made all the same and the message says why.
 
+With several browser profiles the scratch belongs to one: --profile, else the one of `devtab profile
+use`, else the one whose page was active last. A page of that profile shows it.
+
 What changes on this machine: a file in the scratches' folder; the open page shows it, or the
 browser is started (a new tab of the page).
 
@@ -22,6 +25,10 @@ Options:
           The scratch's language, an id of the page's editor such as python or rust (`devtab scratch
           languages` lists them); plain text without it
 
+      --profile <NAME|ID>
+          The browser profile to make it in: its name or id from `devtab profile list`. Without it,
+          the profile of `devtab profile use`, else the one whose page was active last
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -29,6 +36,7 @@ Examples:
   $ devtab scratch new
   $ devtab scratch new --language python
   $ devtab scratch new --no-open
+  $ devtab scratch new --profile Work
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a
-language id; 4 the companion is not running.
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, not a
+language id, or no such browser profile; 4 the companion is not running.

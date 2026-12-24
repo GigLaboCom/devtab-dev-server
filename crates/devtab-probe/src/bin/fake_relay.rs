@@ -37,6 +37,7 @@ fn main() {
                 methods: methods.clone(),
                 events: Vec::new(),
                 limits: Limits::default().announced(),
+                profile: None,
             }),
             Ok(ClientFrame::Call { id, method, .. })
                 if method == "companion.state" && methods.contains(&method) =>

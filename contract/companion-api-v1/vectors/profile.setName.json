@@ -1,0 +1,64 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "profile.setName",
+      "params": {
+        "name": "Home"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "profile-not-chosen",
+        "data": {
+          "reason": "choose"
+        },
+        "message": "which browser profile this page is has not been chosen yet: call profile.choose first"
+      },
+      "id": 2,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 7,
+      "method": "profile.setName",
+      "params": {
+        "name": "Home"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 7,
+      "result": {
+        "id": "b_<ID>",
+        "name": "Home",
+        "named": true,
+        "namedMs": 1000000
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 8,
+      "method": "profile.setName",
+      "params": {
+        "name": "a/b"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "name"
+        },
+        "message": "a profile's name holds no control, invisible or bidirectional character and none of / \\ : * ? \" < > |"
+      },
+      "id": 8,
+      "type": "error"
+    }
+  }
+]

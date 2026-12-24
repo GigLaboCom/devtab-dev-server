@@ -1,0 +1,29 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-profile-rename 1  "devtab-profile-rename " 
+.SH NAME
+devtab\-profile\-rename \- Give a browser profile a name
+.SH SYNOPSIS
+\fBdevtab profile rename\fR [\fB\-h\fR|\fB\-\-help\fR] <\fINAME|ID\fR> <\fINEW NAME\fR> 
+.SH DESCRIPTION
+Gives a profile the name you type. Its open pages show it at once, a closed one when it connects next. A name can be given in the page\*(Aqs settings too; the later of the two counts. It is a name of DevTab.Dev\*(Aqs: the browser\*(Aqs own name of the profile is neither read nor changed. Two profiles may have the same name; the commands then need the id.
+.PP
+What changes on this machine: the name in profiles.json.
+.PP
+To undo: rename it back.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fINAME|ID\fR>
+The profile: its name now, or its id from `devtab profile list`
+.TP
+<\fINEW NAME\fR>
+Its new name (1–100 characters; none of / \\ : * ? " < > |)
+.SH EXTRA
+Examples:
+  $ devtab profile rename DevTabDev\-3f2a Work
+  $ devtab profile rename b_abcdefgh23 "Side projects"
+
+Exit codes: 0 renamed; 1 no such profile; 3 a name the rules refuse (empty, too long, or with one of / \\ : * ? " < > |), or several profiles have the name given first; 4 the companion is not running.

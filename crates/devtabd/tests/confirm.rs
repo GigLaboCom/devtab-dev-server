@@ -204,6 +204,7 @@ fn three_declines_in_ten_minutes_turn_the_page_s_requests_off_until_resumed() {
             path: d.to_string_lossy().into_owned(),
             write: true,
             tty: false,
+            profiles: Vec::new(),
         },
         Some(&d),
     );
@@ -336,6 +337,7 @@ fn the_terminal_s_question_travels_as_confirm_frames() {
                         path: root.to_string_lossy().into_owned(),
                         write: true,
                         tty: true,
+                        profiles: Vec::new(),
                     },
                     &devtabd::admin::AdminCaller {
                         cwd: Some(elsewhere),

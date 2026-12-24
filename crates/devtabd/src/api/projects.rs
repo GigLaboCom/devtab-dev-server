@@ -2,6 +2,7 @@
 
 use super::{Call, params, to_value};
 use crate::policy::classes;
+use crate::profiles::Thing;
 use crate::state::lock;
 use devtab_companion_api::COMPANION_VERSION;
 use devtab_companion_api::errors::ErrorBody;
@@ -91,8 +92,10 @@ fn class_of(call: &Call, id: &str) -> Option<(ProjectClass, Via, Option<String>,
 pub fn projects_list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
     let entries = lock(&call.sup.config).projects.clone();
+    let holder = call.sup.holder(&call.conn);
     let list: Vec<ProjectSummary> = entries
         .iter()
+        .filter(|e| call.sup.sees(&holder, Thing::Project, &e.id))
         .filter_map(|e| {
             let (class, via, location, location_name) = class_of(call, &e.id)?;
             let state = call.sup.project_state(&e.id);

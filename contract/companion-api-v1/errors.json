@@ -319,6 +319,18 @@
       "since": "scratch"
     },
     {
+      "code": "profile-not-chosen",
+      "data": "{reason}",
+      "description": "The page's browser profile is not known, so its projects, scratches and terminal are not either: `reason` is `choose` (the install number is new and there are other profiles: ask the person, then `profile.choose`) or `no-install` (`profile.choose`, `profile.setName` or `profile.addProject` of a page that named no install number in `hello`: it has no profile and sees everything). Nothing was done.",
+      "since": "profiles"
+    },
+    {
+      "code": "profile-chosen",
+      "data": "{profile}",
+      "description": "`profile.choose` of a page that has a profile already, another one than it asks for: `profile` is the id of the one it has. Nothing changed.",
+      "since": "profiles"
+    },
+    {
       "code": "too-many-marks",
       "data": "{limit}",
       "description": "A new label while the project keeps `limits.maxMarks` marks already; nothing was put.",

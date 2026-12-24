@@ -1,0 +1,17 @@
+[
+  {
+    "event": {
+      "data": {
+        "profile": {
+          "id": "b_<ID>",
+          "name": "Office",
+          "named": true,
+          "namedMs": 1000000
+        }
+      },
+      "name": "profiles.changed",
+      "project": null,
+      "type": "event"
+    }
+  }
+]

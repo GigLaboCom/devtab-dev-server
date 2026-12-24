@@ -27,8 +27,14 @@ The folder must be a git repository (a .git folder, or a worktree whose main rep
 and writable first, for --write), not your home folder or a folder above it, not inside ~/Library,
 ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
 
-What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the
-server starts keeping a local history of the project's files (in the companion's state folder).
+With several browser profiles, each has its own projects (`devtab help profile`). The project goes
+to the profiles named with --profile, else to the one of `devtab profile use`, else to the one whose
+page was active last; the command says which, and an open page of it shows the project at once. A
+folder another profile has already joins with the same id, class and history.
+
+What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml, and
+its id in profiles.json; the server starts keeping a local history of the project's files (in the
+companion's state folder).
 
 What the browser page can do now: read every file of this project, secrets included; with --write,
 also save, create and rename its files (secrets and .git never), including files that run code such
@@ -50,6 +56,11 @@ Options:
           inside it, and inside a writable trusted folder; for another folder you type its name to
           confirm
 
+      --profile <NAME|ID>
+          The browser profile whose Projects page shows it: its name or id from `devtab profile
+          list`; may be given more than once. Without it, the profile of `devtab profile use`, else
+          the one whose page was active last
+
   -h, --help
           Print help (see a summary with '-h')
 
@@ -66,5 +77,8 @@ Examples:
   Make a project in another folder writable (you type its name to confirm):
   $ devtab add --write ~/code/other
 
-Exit codes: 0 added (or already added); 3 refused (the message says which rule) or not confirmed; 4
-the companion is not running.
+  Show it in two browser profiles:
+  $ cd ~/code/app && devtab add --profile Work --profile Home
+
+Exit codes: 0 added (or already added); 1 no such browser profile; 3 refused (the message says which
+rule) or not confirmed; 4 the companion is not running.

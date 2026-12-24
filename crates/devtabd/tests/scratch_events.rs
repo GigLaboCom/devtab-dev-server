@@ -160,6 +160,7 @@ fn every_page_is_told_of_each_change_after_its_answer_and_never_twice_of_the_sam
         AdminRequest::ScratchNew {
             open: false,
             language: Some("python".into()),
+            profile: None,
         },
         None,
     ));
@@ -301,6 +302,7 @@ fn scratch_new_on_a_thread(h: &Harness) -> std::thread::JoinHandle<AdminResponse
             &AdminRequest::ScratchNew {
                 open: true,
                 language: Some("rust".into()),
+                profile: None,
             },
             &devtabd::admin::AdminCaller {
                 cwd: None,
@@ -442,6 +444,7 @@ fn devtab_scratch_open_goes_to_the_page_the_same_way() {
         AdminRequest::ScratchNew {
             open: false,
             language: None,
+            profile: None,
         },
         None,
     ));

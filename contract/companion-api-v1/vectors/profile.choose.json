@@ -1,0 +1,59 @@
+[
+  {
+    "request": {
+      "id": 4,
+      "method": "profile.choose",
+      "params": {
+        "profile": "b_zzzzzzzzzz"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "no such browser profile"
+      },
+      "id": 4,
+      "type": "error"
+    }
+  },
+  {
+    "request": {
+      "id": 5,
+      "method": "profile.choose",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 5,
+      "result": {
+        "id": "b_<ID>",
+        "name": "DevTabDev-765d",
+        "named": false,
+        "namedMs": 0
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 6,
+      "method": "profile.choose",
+      "params": {
+        "profile": "b_<ID>"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "profile-chosen",
+        "data": {
+          "profile": "b_<ID>"
+        },
+        "message": "this page has a browser profile already; nothing changed"
+      },
+      "id": 6,
+      "type": "error"
+    }
+  }
+]

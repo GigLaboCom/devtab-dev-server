@@ -33,6 +33,13 @@ pub enum Command {
     Remove(RemoveArgs),
     #[command(about = h::LIST_ABOUT, long_about = h::LIST_LONG, after_long_help = h::LIST_AFTER)]
     List,
+    #[command(
+        about = h::PROFILE_ABOUT,
+        long_about = h::PROFILE_LONG,
+        after_long_help = h::PROFILE_AFTER,
+        subcommand_required = true
+    )]
+    Profile(ProfileArgs),
     #[command(about = h::TRUST_ABOUT, long_about = h::TRUST_LONG, after_long_help = h::TRUST_AFTER)]
     Trust(TrustArgs),
     #[command(about = h::UNTRUST_ABOUT, long_about = h::UNTRUST_LONG, after_long_help = h::UNTRUST_AFTER)]
@@ -286,6 +293,55 @@ pub struct AddArgs {
     /// inside a writable trusted folder; for another folder you type its name to confirm
     #[arg(long)]
     pub write: bool,
+    /// The browser profile whose Projects page shows it: its name or id from `devtab profile list`; may be given more
+    /// than once. Without it, the profile of `devtab profile use`, else the one whose page was active last
+    #[arg(long = "profile", value_name = "NAME|ID")]
+    pub profiles: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct ProfileArgs {
+    #[command(subcommand)]
+    pub command: ProfileCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommand {
+    #[command(about = h::PROFILE_LIST_ABOUT, long_about = h::PROFILE_LIST_LONG, after_long_help = h::PROFILE_LIST_AFTER)]
+    List,
+    #[command(about = h::PROFILE_RENAME_ABOUT, long_about = h::PROFILE_RENAME_LONG, after_long_help = h::PROFILE_RENAME_AFTER)]
+    Rename(ProfileRenameArgs),
+    #[command(about = h::PROFILE_USE_ABOUT, long_about = h::PROFILE_USE_LONG, after_long_help = h::PROFILE_USE_AFTER)]
+    Use(ProfileUseArgs),
+    #[command(about = h::PROFILE_CLEAR_ABOUT, long_about = h::PROFILE_CLEAR_LONG, after_long_help = h::PROFILE_CLEAR_AFTER)]
+    Clear(ProfileClearArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ProfileRenameArgs {
+    /// The profile: its name now, or its id from `devtab profile list`
+    #[arg(value_name = "NAME|ID")]
+    pub profile: String,
+    /// Its new name (1–100 characters; none of / \ : * ? " < > |)
+    #[arg(value_name = "NEW NAME")]
+    pub name: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ProfileUseArgs {
+    /// The profile: its name or its id from `devtab profile list`
+    #[arg(value_name = "NAME|ID", required_unless_present = "none")]
+    pub profile: Option<String>,
+    /// Choose none: back to the profile whose page was active last
+    #[arg(long, conflicts_with = "profile")]
+    pub none: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProfileClearArgs {
+    /// The profile: its name or its id from `devtab profile list`
+    #[arg(value_name = "NAME|ID")]
+    pub profile: String,
 }
 
 #[derive(Debug, Args)]
@@ -314,6 +370,10 @@ pub struct RemoveArgs {
     /// The project's folder (default: the current folder) or its id from `devtab list`
     #[arg(value_name = "PATH|ID", default_value = ".")]
     pub project: String,
+    /// Take it out of this browser profile only: its name or id from `devtab profile list`. The project stays while
+    /// another profile has it; without the flag it leaves every profile
+    #[arg(long, value_name = "NAME|ID")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -660,7 +720,7 @@ pub enum ScratchCommand {
     #[command(about = h::SCRATCH_NEW_ABOUT, long_about = h::SCRATCH_NEW_LONG, after_long_help = h::SCRATCH_NEW_AFTER)]
     New(ScratchNewArgs),
     #[command(about = h::SCRATCH_LIST_ABOUT, long_about = h::SCRATCH_LIST_LONG, after_long_help = h::SCRATCH_LIST_AFTER)]
-    List,
+    List(ScratchListArgs),
     #[command(about = h::SCRATCH_LANGUAGES_ABOUT, long_about = h::SCRATCH_LANGUAGES_LONG, after_long_help = h::SCRATCH_LANGUAGES_AFTER)]
     Languages,
     #[command(about = h::SCRATCH_OPEN_ABOUT, long_about = h::SCRATCH_OPEN_LONG, after_long_help = h::SCRATCH_OPEN_AFTER)]
@@ -683,6 +743,13 @@ pub struct ScratchDirArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct ScratchListArgs {
+    /// Only the scratches of this browser profile: its name or id from `devtab profile list`
+    #[arg(long, value_name = "NAME|ID")]
+    pub profile: Option<String>,
+}
+
+#[derive(Debug, Args)]
 pub struct ScratchNewArgs {
     /// Make the scratch only: do not start the page on it
     #[arg(long)]
@@ -691,6 +758,10 @@ pub struct ScratchNewArgs {
     /// them); plain text without it
     #[arg(long, value_name = "ID")]
     pub language: Option<String>,
+    /// The browser profile to make it in: its name or id from `devtab profile list`. Without it, the profile of
+    /// `devtab profile use`, else the one whose page was active last
+    #[arg(long, value_name = "NAME|ID")]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Args)]

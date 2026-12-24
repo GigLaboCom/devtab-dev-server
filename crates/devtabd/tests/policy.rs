@@ -120,7 +120,7 @@ fn sockets_pass_the_peer_through() {
             _ => {}
         }
     }
-    let conn = h.sup.hub.pick_for_open_among(&[]).expect("the connection");
+    let conn = h.sup.hub.pick(&[], |_, _| true).expect("the connection");
     assert_eq!(conn.id, 7);
     let (probe, _other) = UnixStream::pair().unwrap();
     let this_process = devtabd::sys::sandboxed(devtabd::sys::peer_cred(&probe).unwrap().token);
@@ -1288,17 +1288,22 @@ mod classes {
                 path,
                 write: false,
                 tty: false,
+                profiles: Vec::new(),
             }),
             (Op::Write, Ch::Browser) => page("project.requestMine", json!({"project": id})),
             (Op::Write, _) => terminal(AdminRequest::Add {
                 path,
                 write: true,
                 tty: false,
+                profiles: Vec::new(),
             }),
             (Op::Lower, Ch::Browser) => page("project.setView", json!({"project": id})),
             (Op::Lower, _) => terminal(AdminRequest::ReadOnly { project: path }),
             (Op::Remove, Ch::Browser) => page("project.remove", json!({"project": id})),
-            (Op::Remove, _) => terminal(AdminRequest::Remove { project: path }),
+            (Op::Remove, _) => terminal(AdminRequest::Remove {
+                project: path,
+                profile: None,
+            }),
             (Op::Read, Ch::Browser) => page("tree.list", json!({"project": id, "path": ""})),
             (Op::Read, _) => terminal(AdminRequest::List),
         }
@@ -1339,6 +1344,7 @@ mod classes {
                     path: root.to_string_lossy().into_owned(),
                     write,
                     tty: false,
+                    profiles: Vec::new(),
                 },
                 Some(&root),
             );
@@ -1474,6 +1480,7 @@ mod classes {
             path: root.to_string_lossy().into_owned(),
             write: true,
             tty: true,
+            profiles: Vec::new(),
         };
         let (wrong, asked) = common::tty(&["yes"]);
         let answer = h.admin(request(), Some(elsewhere), &wrong);
@@ -1507,6 +1514,7 @@ mod classes {
             path: root.to_string_lossy().into_owned(),
             write: true,
             tty: true,
+            profiles: Vec::new(),
         }
     }
 
@@ -1651,6 +1659,7 @@ mod classes {
                 path: fake.to_string_lossy().into_owned(),
                 write: false,
                 tty: false,
+                profiles: Vec::new(),
             },
             Some(&fake),
         );
@@ -1697,6 +1706,7 @@ mod classes {
                     path: root.to_string_lossy().into_owned(),
                     write,
                     tty: false,
+                    profiles: Vec::new(),
                 },
                 Some(root),
             )
@@ -1838,6 +1848,7 @@ mod classes {
                 let answer = h.admin_no_tty(
                     AdminRequest::Remove {
                         project: PROJECT.into(),
+                        profile: None,
                     },
                     None,
                 );
@@ -3872,6 +3883,7 @@ mod history {
         let answer = h.admin_no_tty(
             AdminRequest::Remove {
                 project: PROJECT.into(),
+                profile: None,
             },
             None,
         );
@@ -4381,6 +4393,7 @@ mod history {
         let removed = h.admin_no_tty(
             AdminRequest::Remove {
                 project: PROJECT.into(),
+                profile: None,
             },
             None,
         );
@@ -4399,6 +4412,7 @@ mod history {
                 path: h.root.to_string_lossy().into_owned(),
                 write: false,
                 tty: false,
+                profiles: Vec::new(),
             },
             Some(&h.root),
         );
@@ -5635,6 +5649,7 @@ mod history {
         let removed = h.admin_no_tty(
             AdminRequest::Remove {
                 project: PROJECT.into(),
+                profile: None,
             },
             None,
         );
@@ -5644,6 +5659,7 @@ mod history {
                 path: h.root.to_string_lossy().into_owned(),
                 write: false,
                 tty: false,
+                profiles: Vec::new(),
             },
             Some(&h.root),
         );
@@ -9550,6 +9566,7 @@ mod git_graph {
                 path: other.to_string_lossy().into_owned(),
                 write: false,
                 tty: false,
+                profiles: Vec::new(),
             },
             Some(&other),
         );
@@ -12321,7 +12338,7 @@ mod terminal_links {
         );
         assert!(h.sup.open_files.at(&outside).is_none());
         assert!(h.sup.open_files.at(&script).is_none());
-        assert!(h.sup.pending_opens(Some(ORIGIN), true).is_empty());
+        assert!(h.sup.pending_opens(Some(ORIGIN), &|_| true).is_empty());
         assert!(h.browser.launches().is_empty());
     }
 
@@ -14501,5 +14518,263 @@ mod update {
         );
         assert_eq!(stand.requests(), 0);
         assert!(stand.online.load(Ordering::SeqCst));
+    }
+}
+
+/// Browser profiles (`profiles.list`, `profile.choose`, `profile.setName`, `profile.addProject`, and the check every
+/// method about a project, a scratch or a session goes through): each refusal, answered before the server hears
+/// anything. What the profiles do is in `tests/profiles.rs`.
+mod profiles {
+    use super::*;
+    use common::Page;
+    use devtab_companion_api::schema::Scope;
+    use devtabd::policy::allowlist::{self, METHODS};
+
+    const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+
+    fn page(h: &Harness, id: u64, install: &str) -> Page {
+        h.page_with(
+            id,
+            Some(EXTENSION),
+            json!({"type": "hello", "extension": "test", "api": [1], "install": install, "profile": {}}),
+        )
+    }
+
+    /// The page of the profile that holds the project, and one of a new number that has not chosen.
+    fn pages(h: &Harness) -> (Page, Page) {
+        (
+            page(h, 2, "11111111-aaaa-4aaa-8aaa-111111111111"),
+            page(h, 3, "22222222-bbbb-4bbb-8bbb-222222222222"),
+        )
+    }
+
+    fn call(page: &Page, method: &str, params: Value) -> (String, Value) {
+        match page.call(method, params) {
+            ServerFrame::Error { error, .. } => (
+                error.code.as_str().to_owned(),
+                error.data.unwrap_or_default(),
+            ),
+            _ => ("ok".to_owned(), Value::Null),
+        }
+    }
+
+    #[test]
+    fn the_parameters_of_each_method_are_checked() {
+        let h = Harness::new("profile-params");
+        let (_first, second) = pages(&h);
+        second.result("profile.choose", json!({}));
+        for (method, params, field) in [
+            ("profiles.list", json!({"all": true}), Value::Null),
+            ("profile.choose", json!({"profile": 1}), Value::Null),
+            ("profile.choose", json!({"id": "b_aaaaaaaaaa"}), Value::Null),
+            ("profile.setName", json!({}), Value::Null),
+            (
+                "profile.setName",
+                json!({"name": "a", "profile": "b_aaaaaaaaaa"}),
+                Value::Null,
+            ),
+            (
+                "profile.setName",
+                json!({"name": ""}),
+                json!({"field": "name"}),
+            ),
+            (
+                "profile.setName",
+                json!({"name": "a\u{202e}"}),
+                json!({"field": "name"}),
+            ),
+            (
+                "profile.setName",
+                json!({"name": "x".repeat(101)}),
+                json!({"field": "name"}),
+            ),
+            ("profile.addProject", json!({}), Value::Null),
+            (
+                "profile.addProject",
+                json!({"project": PROJECT, "mine": true}),
+                Value::Null,
+            ),
+        ] {
+            let (code, data) = call(&second, method, params.clone());
+            assert_eq!(code, "invalid-params", "{method} {params}");
+            if field != Value::Null {
+                assert_eq!(data, field, "{method} {params}");
+            }
+        }
+        // An id of no profile and one that has not an id's shape, a path: the same answer.
+        let third = page(&h, 4, "33333333-cccc-4ccc-8ccc-333333333333");
+        for id in ["b_zzzzzzzzzz", "", "../x", PROJECT] {
+            assert_eq!(
+                call(&third, "profile.choose", json!({"profile": id})).0,
+                "not-found",
+                "{id}"
+            );
+            assert_eq!(
+                call(&second, "profile.addProject", json!({"project": id})).0,
+                if id == PROJECT { "ok" } else { "not-found" },
+                "{id}"
+            );
+        }
+        assert_eq!(h.server.calls(), Vec::<String>::new());
+    }
+
+    /// A field `hello` does not know — here one of a later version, as `profile` is for the version before this one —
+    /// closes the connection, and the page's next `hello` without it is welcomed.
+    #[test]
+    fn a_hello_with_what_this_version_does_not_know_is_refused_and_leaves_no_profile() {
+        let h = Harness::new("profile-hello");
+        let install = "11111111-aaaa-4aaa-8aaa-111111111111";
+        for (n, (field, value)) in [
+            ("later", json!({})),
+            ("profile", json!("Work")),
+            ("profile", json!({"name": 1})),
+            ("profile", json!({"id": "b_aaaaaaaaaa"})),
+            ("profile", json!({"namedMs": -1})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (tx, rx) = std::sync::mpsc::sync_channel(16);
+            let conn = std::sync::Arc::new(devtabd::api::conn::Conn::new(
+                20 + n as u64,
+                tx,
+                900 * 1024,
+                Some(false),
+            ));
+            let mut hello =
+                json!({"type": "hello", "extension": "test", "api": [1], "install": install});
+            hello[field] = value;
+            for (frame, flow) in [
+                (
+                    json!({"type": "relay", "origin": EXTENSION}),
+                    Flow::Continue,
+                ),
+                (hello.clone(), Flow::Close),
+            ] {
+                assert_eq!(
+                    devtabd::api::handle_frame(&h.sup, &conn, frame.to_string().as_bytes()),
+                    flow,
+                    "{hello}"
+                );
+            }
+            let frame: ServerFrame = serde_json::from_slice(&rx.recv().unwrap()).unwrap();
+            assert!(
+                matches!(&frame, ServerFrame::Error { id: None, error } if error.code == ErrorCode::InvalidParams),
+                "{hello} {frame:?}"
+            );
+            assert!(!h.sup.layout.profiles().exists(), "{hello}");
+        }
+        assert_eq!(
+            page(&h, 30, install)
+                .result("projects.list", json!({}))
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_profile_is_chosen_once_and_only_by_a_page_that_named_its_number() {
+        let h = Harness::new("profile-choose");
+        let (_first, second) = pages(&h);
+        let own = second.result("profile.choose", json!({}))["id"].clone();
+        assert_eq!(
+            call(&second, "profile.choose", json!({})),
+            ("profile-chosen".into(), json!({"profile": own}))
+        );
+        for method in ["profile.choose", "profile.setName", "profile.addProject"] {
+            let params = match method {
+                "profile.setName" => json!({"name": "Work"}),
+                "profile.addProject" => json!({"project": PROJECT}),
+                _ => json!({}),
+            };
+            let e = h.call(method, params);
+            let ServerFrame::Error { error, .. } = e else {
+                panic!("{method}: {e:?}");
+            };
+            assert_eq!(error.code, ErrorCode::ProfileNotChosen, "{method}");
+            assert_eq!(
+                error.data,
+                Some(json!({"reason": "no-install"})),
+                "{method}"
+            );
+        }
+    }
+
+    /// The methods of the companion's own that answer before a profile is chosen: a new method belongs here, or to a
+    /// profile (`allowlist::of_a_profile`).
+    const BEFORE_THE_CHOICE: [&str; 20] = [
+        "companion.pause",
+        "companion.state",
+        "env.requestCapture",
+        "locations.list",
+        "log.write",
+        "openFile.claim",
+        "openFile.forget",
+        "openFile.history",
+        "openFile.historyContent",
+        "openFile.list",
+        "openFile.pending",
+        "openFile.read",
+        "openFile.restore",
+        "openFile.save",
+        "page.activity",
+        "profile.choose",
+        "profiles.list",
+        "update.check",
+        "update.restart",
+        "update.status",
+    ];
+
+    #[test]
+    fn every_method_about_a_profiles_things_waits_for_the_choice() {
+        let h = Harness::new("profile-gate");
+        let (_first, second) = pages(&h);
+        let mut before: Vec<&str> = Vec::new();
+        for rule in METHODS {
+            if !allowlist::of_a_profile(rule) {
+                before.push(rule.name);
+                continue;
+            }
+            if matches!(
+                rule.scope,
+                Scope::TerminalWatch | Scope::TerminalInput | Scope::TerminalSwitch
+            ) {
+                // The terminal's own refusals come first while it is off.
+                assert_ne!(call(&second, rule.name, json!({})).0, "ok", "{}", rule.name);
+                continue;
+            }
+            assert_eq!(
+                call(&second, rule.name, json!({"project": PROJECT})),
+                ("profile-not-chosen".into(), json!({"reason": "choose"})),
+                "{}",
+                rule.name
+            );
+        }
+        before.sort_unstable();
+        assert_eq!(before, BEFORE_THE_CHOICE);
+        assert_eq!(h.server.calls(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn every_method_with_a_project_answers_another_profiles_as_one_that_never_was() {
+        let h = Harness::mine("profile-foreign");
+        let (_first, second) = pages(&h);
+        second.result("profile.choose", json!({}));
+        let mut seen = 0;
+        for rule in METHODS
+            .iter()
+            .filter(|r| matches!(r.scope, Scope::AnyProject | Scope::MineProject))
+        {
+            let foreign = second.error(rule.name, json!({"project": PROJECT}));
+            let unknown = second.error(rule.name, json!({"project": "p_zzzzzzzzzz"}));
+            assert_eq!(foreign, unknown, "{}", rule.name);
+            assert_eq!(foreign.code, ErrorCode::NotFound, "{}", rule.name);
+            seen += 1;
+        }
+        assert!(seen > 40, "{seen}");
+        assert_eq!(h.class_of(PROJECT).0, "mine");
+        assert_eq!(h.server.calls(), Vec::<String>::new());
     }
 }

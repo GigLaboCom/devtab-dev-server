@@ -24,5 +24,5 @@
     "type": "object"
   },
   "scope": "companion",
-  "summary": "Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder of deleted scratches for a while (see Scratches)."
+  "summary": "Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder of deleted scratches for a while (see Scratches); one another profile holds too leaves only this page's list."
 }

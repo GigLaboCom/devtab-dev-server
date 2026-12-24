@@ -71,7 +71,8 @@ with the keyboard in its search field.
 - **Enter** makes an empty scratch of that language on disk, named as the page names a new one (`scratch`,
   `scratch_1`, …), and starts the DevTab.Dev page on it, in the browser and profile an opening would start (a new tab
   of the page, at `#/projects/scratches/<id>`); the browser comes in front and the window closes. It is what
-  `devtab scratch new --language <id>` does.
+  `devtab scratch new --language <id>` does; with several browser profiles the scratch goes to the one of `devtab profile
+  use`, else to the one whose page was active last ([Browser profiles](profiles.md)).
 - **Escape**, clicking elsewhere or pressing ⌃⌥⌘N again closes the window and leaves nothing behind; the application
   you were in keeps the keyboard.
 

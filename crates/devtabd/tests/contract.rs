@@ -19,6 +19,7 @@ mod common;
 use common::Canonical as _;
 
 use common::{TempDir, workspace};
+use devtab_companion_api::envelope::ServerFrame;
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
     BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, Claimed, ClassResult, CommitMessages,
@@ -34,6 +35,7 @@ use devtab_companion_api::methods::{
     TerminalOpened, TerminalPathOpened, TerminalPathResolved, TerminalPositionSet, TerminalResized,
     TerminalSessionEnded, TerminalState, TreeList, UndoneCommit, Via, Written,
 };
+use devtab_companion_api::profile::{OwnProfile, ProfilesList};
 use devtab_companion_api::scratch::{ScratchSummary, ScratchText};
 use devtab_companion_api::updates::{UpdateChecked, UpdatePageStatus, UpdateRestarting};
 use devtab_server_client::setup::ServerEnv;
@@ -107,6 +109,17 @@ fn normalise_object(m: serde_json::Map<String, Value>) -> Value {
                     // Scratches: ids given by the run, versions and times of the run's files.
                     ("id", Value::String(s)) if devtab_companion_api::scratch::valid_id(&s) => {
                         json!("s_<ID>")
+                    }
+                    // Browser profiles: ids given by the run, and its times.
+                    ("id" | "profile", Value::String(s))
+                        if devtab_companion_api::profile::valid_id(&s) =>
+                    {
+                        json!("b_<ID>")
+                    }
+                    ("namedMs" | "seenMs", Value::Number(n))
+                        if n.as_u64().is_some_and(|t| t > 1_790_000_000_000) =>
+                    {
+                        json!(0)
                     }
                     // The marks of the history: ids given by the run.
                     ("id" | "mark", Value::String(s))
@@ -216,6 +229,11 @@ fn check_type(method: &str, frame: &Value) {
             serde_json::from_value::<ClassResult>(result).is_ok()
         }
         "project.remove" => serde_json::from_value::<Empty>(result).is_ok(),
+        "profiles.list" => serde_json::from_value::<ProfilesList>(result).is_ok(),
+        "profile.choose" | "profile.setName" => {
+            serde_json::from_value::<OwnProfile>(result).is_ok()
+        }
+        "profile.addProject" => serde_json::from_value::<RequestAdded>(result).is_ok(),
         "env.requestCapture" => serde_json::from_value::<EnvCaptured>(result).is_ok(),
         "file.save" => serde_json::from_value::<Saved>(result).is_ok(),
         "file.create" => serde_json::from_value::<Created>(result).is_ok(),
@@ -550,7 +568,7 @@ fn contract_vectors_of_every_method() {
         .entry("hello".into())
         .or_default()
         .push(json!({"request": hello, "response": normalise(welcome)}));
-    // A page that names its install number (optional, additive): the same welcome.
+    // A page that names its install number (optional, additive): the same welcome, and which browser profile it is.
     {
         let (tx, out) = mpsc::sync_channel(64);
         let conn = Arc::new(Conn::new(2, tx, 900 * 1024, Some(false)));
@@ -3146,6 +3164,110 @@ fn contract_vectors_of_sessions_without_a_view() {
     write_or_compare(&vectors, h.dir.path());
 }
 
+/// The vectors of the browser profiles, on a harness of their own: `welcome.profile` of the first page, of a second one
+/// that is asked (`choose`) and of one that comes with a name (`hello.profile.json`), each method with its refusals, a
+/// choice made, and `profiles.changed` as the page of a renamed profile hears it.
+#[test]
+fn contract_vectors_of_the_browser_profiles() {
+    const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    let h = common::Harness::new("contract-profiles");
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut greet = |id: u64, install: &str, profile: Value| {
+        let hello = json!({"type": "hello", "extension": "1.7.0", "api": [1], "install": install, "profile": profile});
+        let (page, welcome) = h.page_welcomed(id, Some(EXTENSION), hello.clone());
+        let welcome = serde_json::to_value(ServerFrame::Welcome(welcome)).unwrap();
+        vectors
+            .entry("hello.profile".into())
+            .or_default()
+            .push(json!({"request": hello, "response": normalise(welcome.clone())}));
+        (page, welcome["profile"].clone())
+    };
+    let (first, chosen) = greet(
+        2,
+        "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        json!({"name": "Work", "namedMs": 900_000}),
+    );
+    assert_eq!(chosen["state"], "chosen", "{chosen}");
+    let (second, choose) = greet(3, "0b9f3a52-6a1d-4c1e-9b7a-3f1f0f6a2c11", json!({}));
+    assert_eq!(choose["state"], "choose", "{choose}");
+    let work = chosen["id"].as_str().unwrap().to_owned();
+    let mut next = 1;
+    let mut record = |vectors: &mut BTreeMap<String, Vec<Value>>, method: &str, params: Value| {
+        let response = serde_json::to_value(second.call(method, params.clone())).unwrap();
+        check_type(method, &response);
+        let request = json!({"type": "call", "id": next, "method": method, "params": params});
+        next += 1;
+        let mut request = normalise(request);
+        // An id the test made up stays as it is; the run's own do not.
+        if request["params"]["profile"] == "b_<ID>" && params["profile"] == "b_zzzzzzzzzz" {
+            request["params"]["profile"] = json!("b_zzzzzzzzzz");
+        }
+        let mut answered = normalise(response.clone());
+        answered["id"] = request["id"].clone();
+        vectors
+            .entry(method.to_owned())
+            .or_default()
+            .push(json!({"request": request, "response": answered}));
+        response
+    };
+    let code = |response: &Value| {
+        response["error"]["code"]
+            .as_str()
+            .unwrap_or("ok")
+            .to_owned()
+    };
+    for (method, params, expected) in [
+        // Before the choice.
+        ("profiles.list", json!({}), "ok"),
+        (
+            "profile.setName",
+            json!({"name": "Home"}),
+            "profile-not-chosen",
+        ),
+        (
+            "profile.addProject",
+            json!({"project": PROJECT}),
+            "profile-not-chosen",
+        ),
+        (
+            "profile.choose",
+            json!({"profile": "b_zzzzzzzzzz"}),
+            "not-found",
+        ),
+        ("profile.choose", json!({}), "ok"),
+        // After it.
+        ("profile.choose", json!({"profile": work}), "profile-chosen"),
+        ("profile.setName", json!({"name": "Home"}), "ok"),
+        ("profile.setName", json!({"name": "a/b"}), "invalid-params"),
+        (
+            "profile.addProject",
+            json!({"project": "p_zzzzzzzzzz"}),
+            "not-found",
+        ),
+        ("profile.addProject", json!({"project": PROJECT}), "ok"),
+        ("profiles.list", json!({}), "ok"),
+    ] {
+        let response = record(&mut vectors, method, params);
+        assert_eq!(code(&response), expected, "{method} {response}");
+    }
+    // Renamed in the terminal: every page is told, each with its own profile.
+    while first.waiting().is_some() {}
+    h.admin_no_tty(
+        devtab_companion_api::admin::AdminRequest::ProfileRename {
+            profile: "Work".into(),
+            name: "Office".into(),
+        },
+        None,
+    );
+    let told = serde_json::to_value(first.waiting().expect("told")).unwrap();
+    assert_eq!(told["data"]["profile"]["name"], "Office", "{told}");
+    vectors.insert(
+        "profiles.changed".into(),
+        vec![json!({"event": normalise(told)})],
+    );
+    write_or_compare(&vectors, h.dir.path());
+}
+
 /// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
 const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
 /// What the marks of the history add to `hello.json`, in bytes, at most: their methods, event and limits in each of
@@ -3155,6 +3277,10 @@ const THE_MARKS: usize = 1024;
 const THE_RENAMES: usize = 128;
 /// What the groups of copies add to `hello.json`, in bytes, at most: their method in each of the three welcomes.
 const THE_GROUPS: usize = 128;
+
+/// What the browser profiles add to `hello.json`, in bytes, at most: their four methods, event and limit in each of its
+/// three welcomes, and `profile` in the two of a page that names its install number.
+const THE_PROFILES: usize = 1024;
 
 /// `hello.json` before the update (within the terminal's budget), in bytes: the update's three methods, two events
 /// and one limit add at most 1 KiB to it.
@@ -3232,7 +3358,8 @@ fn welcome_size() {
         std::fs::read(workspace().join("contract/companion-api-v1/vectors/hello.json")).unwrap();
     const { assert!(HELLO_BEFORE_THE_UPDATE <= HELLO_BEFORE_THE_TERMINAL + 4096) };
     assert!(
-        hello.len() <= HELLO_BEFORE_THE_UPDATE + 1024 + THE_MARKS + THE_RENAMES + THE_GROUPS,
+        hello.len()
+            <= HELLO_BEFORE_THE_UPDATE + 1024 + THE_MARKS + THE_RENAMES + THE_GROUPS + THE_PROFILES,
         "hello.json is {} bytes",
         hello.len()
     );

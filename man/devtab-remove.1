@@ -4,14 +4,19 @@
 .SH NAME
 devtab\-remove \- Remove a project from the companion (nothing in the project is touched)
 .SH SYNOPSIS
-\fBdevtab remove\fR [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
+\fBdevtab remove\fR [\fB\-\-profile\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH|ID\fR] 
 .SH DESCRIPTION
 Removes a project: the browser page no longer sees it. The project\*(Aqs folder is not touched. Its local history stays in the companion\*(Aqs state folder, and adding the same folder again gives the project its old id back. The companion\*(Aqs server closes the project and its index of the project\*(Aqs names (for completion and navigation by name) is deleted; the server builds it anew if the project is added again.
 .PP
-What changes on this machine: the entry leaves config.toml (its id is remembered for that folder); server\-home/data/index/<key>/ of the project is deleted.
+Without \-\-profile the project leaves every browser profile. With it, only that one: while another profile has the project, nothing else changes; when none has it any more, it is removed as without the flag.
+.PP
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder) and profiles.json; server\-home/data/index/<key>/ of the project is deleted. Taken out of one profile of several: profiles.json only.
 .PP
 To undo: `devtab add` in the project\*(Aqs folder.
 .SH OPTIONS
+.TP
+\fB\-\-profile\fR \fI<NAME|ID>\fR
+Take it out of this browser profile only: its name or id from `devtab profile list`. The project stays while another profile has it; without the flag it leaves every profile
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -26,4 +31,7 @@ Examples:
   Remove a project by its id (from `devtab list`):
   $ devtab remove p_abcdefgh23
 
-Exit codes: 0 removed; 1 no such project; 4 the companion is not running.
+  Take it out of one browser profile, and leave it in the others:
+  $ cd ~/code/app && devtab remove \-\-profile Work
+
+Exit codes: 0 removed; 1 no such project or browser profile; 3 that profile does not have the project; 4 the companion is not running.

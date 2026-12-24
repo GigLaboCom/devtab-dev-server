@@ -30,6 +30,7 @@ Support/DevTab.Dev/.
 Commands by group:
   Setting up:       init, install-host, uninstall
   Projects:         add, read-only, remove, list
+  Browser profiles: profile list, profile rename, profile use, profile clear
   Trusted folders:  trust, untrust
   Push:             push-allow, push-forget
   Environment:      env capture, env show, env path-add, env keep
@@ -59,6 +60,8 @@ Commands:
   read-only          Make a project read-only ("view") at once
   remove             Remove a project from the companion (nothing in the project is touched)
   list               List the projects with their class, state and folder
+  profile            The browser profiles and what each shows: list them, name them, choose where
+                     new folders go
   trust              Trust a folder: projects added inside it are writable without asking; or list
                      trusted folders
   untrust            Stop trusting a folder; projects writable only through it become read-only

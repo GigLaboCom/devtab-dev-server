@@ -19,6 +19,7 @@
         "history.gap",
         "history.changed",
         "projects.changed",
+        "profiles.changed",
         "open.requested",
         "companion.paused",
         "companion.resumed",
@@ -66,6 +67,7 @@
         "maxOutlineItems": 5000,
         "maxPathBytes": 4096,
         "maxPendingOpens": 8,
+        "maxProfileNameChars": 100,
         "maxRenameHops": 32,
         "maxRequestBytes": 8388608,
         "maxScratchBytes": 1048576,
@@ -165,6 +167,10 @@
         "project.requestMine",
         "project.setView",
         "project.remove",
+        "profiles.list",
+        "profile.choose",
+        "profile.setName",
+        "profile.addProject",
         "env.requestCapture",
         "file.save",
         "file.create",
@@ -243,6 +249,7 @@
         "history.gap",
         "history.changed",
         "projects.changed",
+        "profiles.changed",
         "open.requested",
         "companion.paused",
         "companion.resumed",
@@ -290,6 +297,7 @@
         "maxOutlineItems": 5000,
         "maxPathBytes": 4096,
         "maxPendingOpens": 8,
+        "maxProfileNameChars": 100,
         "maxRenameHops": 32,
         "maxRequestBytes": 8388608,
         "maxScratchBytes": 1048576,
@@ -389,6 +397,10 @@
         "project.requestMine",
         "project.setView",
         "project.remove",
+        "profiles.list",
+        "profile.choose",
+        "profile.setName",
+        "profile.addProject",
         "env.requestCapture",
         "file.save",
         "file.create",
@@ -442,6 +454,13 @@
         "terminal.readImage"
       ],
       "platform": "macos",
+      "profile": {
+        "id": "b_<ID>",
+        "name": "DevTabDev-6316",
+        "named": false,
+        "namedMs": 0,
+        "state": "chosen"
+      },
       "server": "0.1.44",
       "type": "welcome"
     }
@@ -506,6 +525,7 @@
         "history.gap",
         "history.changed",
         "projects.changed",
+        "profiles.changed",
         "open.requested",
         "companion.paused",
         "companion.resumed",
@@ -553,6 +573,7 @@
         "maxOutlineItems": 5000,
         "maxPathBytes": 4096,
         "maxPendingOpens": 8,
+        "maxProfileNameChars": 100,
         "maxRenameHops": 32,
         "maxRequestBytes": 8388608,
         "maxScratchBytes": 1048576,
@@ -652,6 +673,10 @@
         "project.requestMine",
         "project.setView",
         "project.remove",
+        "profiles.list",
+        "profile.choose",
+        "profile.setName",
+        "profile.addProject",
         "env.requestCapture",
         "file.save",
         "file.create",
@@ -705,6 +730,13 @@
         "terminal.readImage"
       ],
       "platform": "macos",
+      "profile": {
+        "id": "b_<ID>",
+        "name": "DevTabDev-6316",
+        "named": false,
+        "namedMs": 0,
+        "state": "chosen"
+      },
       "server": "0.1.44",
       "type": "welcome"
     }

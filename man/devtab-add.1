@@ -4,7 +4,7 @@
 .SH NAME
 devtab\-add \- Add a project: read\-only, or writable with \-\-write; the current folder by default
 .SH SYNOPSIS
-\fBdevtab add\fR [\fB\-\-write\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
+\fBdevtab add\fR [\fB\-\-write\fR] [\fB\-\-profile\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPATH\fR] 
 .SH DESCRIPTION
 Adds a git repository to the companion. The extension\*(Aqs Projects page can then read it: the file tree (ignored files dimmed, .git never shown), files — secrets such as .env included, marked and read\-only — search, git status, diffs and local history. Nothing in the project is run: no hooks, no language servers, no project settings.
 .PP
@@ -21,7 +21,9 @@ Without a window: the current folder or a folder inside it (your home folder as 
 .PP
 The folder must be a git repository (a .git folder, or a worktree whose main repository is added — and writable first, for \-\-write), not your home folder or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, ~/.aws or ~/.kube or a system folder, and on a local volume.
 .PP
-What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server starts keeping a local history of the project\*(Aqs files (in the companion\*(Aqs state folder).
+With several browser profiles, each has its own projects (`devtab help profile`). The project goes to the profiles named with \-\-profile, else to the one of `devtab profile use`, else to the one whose page was active last; the command says which, and an open page of it shows the project at once. A folder another profile has already joins with the same id, class and history.
+.PP
+What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml, and its id in profiles.json; the server starts keeping a local history of the project\*(Aqs files (in the companion\*(Aqs state folder).
 .PP
 What the browser page can do now: read every file of this project, secrets included; with \-\-write, also save, create and rename its files (secrets and .git never), including files that run code such as hooks and .envrc.
 .PP
@@ -30,6 +32,9 @@ To undo: `devtab read\-only` takes writing back; `devtab remove` removes the pro
 .TP
 \fB\-\-write\fR
 Make the project writable ("mine"). Without a window for the current folder or a folder inside it, and inside a writable trusted folder; for another folder you type its name to confirm
+.TP
+\fB\-\-profile\fR \fI<NAME|ID>\fR
+The browser profile whose Projects page shows it: its name or id from `devtab profile list`; may be given more than once. Without it, the profile of `devtab profile use`, else the one whose page was active last
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -50,4 +55,7 @@ Examples:
   Make a project in another folder writable (you type its name to confirm):
   $ devtab add \-\-write ~/code/other
 
-Exit codes: 0 added (or already added); 3 refused (the message says which rule) or not confirmed; 4 the companion is not running.
+  Show it in two browser profiles:
+  $ cd ~/code/app && devtab add \-\-profile Work \-\-profile Home
+
+Exit codes: 0 added (or already added); 1 no such browser profile; 3 refused (the message says which rule) or not confirmed; 4 the companion is not running.

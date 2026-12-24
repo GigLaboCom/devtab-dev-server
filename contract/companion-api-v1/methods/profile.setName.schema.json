@@ -1,0 +1,55 @@
+{
+  "method": "profile.setName",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`profile.setName` parameters.",
+    "properties": {
+      "name": {
+        "description": "The new name (see `limits.maxProfileNameChars` and the rules of names).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "title": "ProfileSetNameParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "A page's own profile: the answer of `profile.choose` and `profile.setName`, the data of `profiles.changed`.",
+    "properties": {
+      "id": {
+        "description": "The companion's id: `b_` and 10 base32 characters.",
+        "pattern": "^b_[a-z2-7]{10}$",
+        "type": "string"
+      },
+      "name": {
+        "description": "The name in effect. When `named` is true and `namedMs` is later than the page's, the page keeps this one.",
+        "type": "string"
+      },
+      "named": {
+        "description": "The person gave the name; false: the companion made it from the install number.",
+        "type": "boolean"
+      },
+      "namedMs": {
+        "description": "When the person gave it (ms since the epoch); 0 when `named` is false.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "named",
+      "namedMs"
+    ],
+    "title": "OwnProfile",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Gives the page's own profile the name the person typed; `namedMs` of the answer is the time to keep with it."
+}

@@ -32,6 +32,7 @@ pub mod open_files;
 pub mod pause;
 pub mod peer;
 pub mod policy;
+pub mod profiles;
 pub mod restarts;
 pub mod scratch_events;
 pub mod scratch_languages;
@@ -204,12 +205,15 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     sup.set_server_git(server_git.clone());
     sup.set_server_line_separator(line_separator);
     sup.set_login_shell(env::capture::login_shell());
+    let config_read = config_problem.is_none();
     if let Some(problem) = config_problem {
         tracing::warn!("config.toml was not used; starting without projects");
         sup.add_problem(problem);
         // Which projects are remembered is not known: the history's report forgets none of them.
         sup.history_report.keep_every_project();
     }
+    // Before any page connects: the first time, a profile for each known browser; every time, what no profile holds.
+    sup.profiles_started(config_read);
     // Before the projects open: their gaps' cause is how the last run ended.
     sup.history_run_started();
     // The failures in a row, across processes: the pause before this process starts its server, and the record of

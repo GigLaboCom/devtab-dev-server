@@ -479,6 +479,7 @@ fn a_removed_project_keeps_its_term_until_its_id_is_forgotten() {
     let removed = h.admin_no_tty(
         AdminRequest::Remove {
             project: PROJECT.into(),
+            profile: None,
         },
         None,
     );
@@ -556,6 +557,7 @@ fn companion_state_says_the_term_size_and_projects_with_their_own() {
     let removed = h.admin_no_tty(
         AdminRequest::Remove {
             project: PROJECT.into(),
+            profile: None,
         },
         None,
     );

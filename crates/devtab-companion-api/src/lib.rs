@@ -32,6 +32,7 @@ pub mod menubar;
 pub mod methods;
 pub mod open;
 pub mod platform;
+pub mod profile;
 pub mod schema;
 pub mod scratch;
 pub mod shell_marks;

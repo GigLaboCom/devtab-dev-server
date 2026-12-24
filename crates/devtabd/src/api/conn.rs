@@ -30,6 +30,9 @@ pub struct Conn {
     pub started: AtomicBool,
     /// The extension's origin, as the relay checked it.
     origin: OnceLock<String>,
+    /// The page's install number, from a page of an origin the relay named, and the name of `hello.profile` with its
+    /// time: which browser profile this connection is (`crate::profiles`).
+    install: OnceLock<(String, Option<(String, u64)>)>,
     /// What the page last said with `page.activity`.
     pub activity: Mutex<Option<Activity>>,
     /// Whether the relay on the other end of `browser.sock` is sandboxed, as `peer::check` found it (`None`: the
@@ -84,6 +87,7 @@ impl Conn {
             cancels: Mutex::new(HashMap::new()),
             started: AtomicBool::new(false),
             origin: OnceLock::new(),
+            install: OnceLock::new(),
             activity: Mutex::new(None),
             peer_sandboxed,
             told: Mutex::new(HashMap::new()),
@@ -116,6 +120,21 @@ impl Conn {
     /// Notes the origin the relay told (once).
     pub fn set_origin(&self, origin: String) {
         let _ = self.origin.set(origin);
+    }
+
+    /// The page's install number, if it named one.
+    pub fn install(&self) -> Option<&str> {
+        self.install.get().map(|(install, _)| install.as_str())
+    }
+
+    /// The name of the profile the page said in `hello`, with its time.
+    pub fn hello_name(&self) -> Option<&(String, u64)> {
+        self.install.get().and_then(|(_, name)| name.as_ref())
+    }
+
+    /// Notes the page's install number and the name it said with it (once).
+    pub fn set_install(&self, install: String, name: Option<(String, u64)>) {
+        let _ = self.install.set((install, name));
     }
 
     fn pieces(&self, frame: &ServerFrame) -> Vec<String> {
@@ -220,6 +239,11 @@ impl EventHub {
 
     /// An event about the companion, to every connection that finished the handshake.
     pub fn broadcast(&self, name: &str, data: Value) {
+        self.broadcast_to(name, data, |_| true);
+    }
+
+    /// An event about the companion, to the connections past the handshake that `to` chooses.
+    pub fn broadcast_to(&self, name: &str, data: Value, to: impl Fn(&Conn) -> bool) {
         let frame = ServerFrame::Event {
             name: name.to_owned(),
             project: None,
@@ -228,7 +252,7 @@ impl EventHub {
         for conn in self
             .live()
             .into_iter()
-            .filter(|c| c.greeted.load(Ordering::SeqCst))
+            .filter(|c| c.greeted.load(Ordering::SeqCst) && to(c))
         {
             conn.send_event(&frame);
         }
@@ -281,18 +305,13 @@ impl EventHub {
 
     /// The connection an opening goes to: of the pages that reported `page.activity` through a relay that named
     /// their origin — one of `origins`, unless that is empty — a visible one before a hidden one, then the latest
-    /// focus, then the latest report. A page that never reported (older than open files) is never chosen.
-    pub fn pick_for_open_among(&self, origins: &[String]) -> Option<Arc<Conn>> {
-        self.pick(origins, |_| true)
-    }
-
-    /// The same among the pages that claim scratches (`page.activity.opens` named `scratch`): a page older than
-    /// that is never sent a scratch's opening it could not read.
-    pub fn pick_for_scratch_among(&self, origins: &[String]) -> Option<Arc<Conn>> {
-        self.pick(origins, |a| a.scratch)
-    }
-
-    fn pick(&self, origins: &[String], takes: impl Fn(&Activity) -> bool) -> Option<Arc<Conn>> {
+    /// focus, then the latest report. A page that never reported (older than open files) is never chosen, nor one
+    /// `takes` does not accept (the connection, and what it last reported).
+    pub fn pick(
+        &self,
+        origins: &[String],
+        takes: impl Fn(&Conn, &Activity) -> bool,
+    ) -> Option<Arc<Conn>> {
         self.live()
             .into_iter()
             .filter(|c| {
@@ -302,7 +321,10 @@ impl EventHub {
                         .is_some_and(|o| origins.is_empty() || origins.contains(o))
             })
             .filter_map(|c| {
-                let a = (*lock(&c.activity)).filter(|a| takes(a))?;
+                let a = (*lock(&c.activity))?;
+                if !takes(&c, &a) {
+                    return None;
+                }
                 Some(((a.visible, a.focused_at, a.reported_ms, c.id), c))
             })
             .max_by_key(|(key, _)| *key)

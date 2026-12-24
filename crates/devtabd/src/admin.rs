@@ -19,6 +19,7 @@ use crate::confirm::Confirmer;
 use crate::dirs::mode;
 use crate::open_files::{FileEntry, reason_name};
 use crate::policy::classes;
+use crate::profiles::{Holder, Thing};
 use crate::state::{Supervisor, class_name, lock, state_name, via_name};
 use crate::sys;
 use devtab_companion_api::admin::{
@@ -98,7 +99,8 @@ pub fn may_raise_terminal(caller: &AdminCaller) -> bool {
     crate::peer::terminal_allowed(caller.sandboxed)
 }
 
-fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
+/// `profiles`: the ids the project was added to.
+fn added(sup: &Supervisor, o: &ProjectOutcome, profiles: &[String]) -> Added {
     Added {
         id: o.id.clone(),
         class: class_name(o.class).into(),
@@ -107,6 +109,8 @@ fn added(sup: &Supervisor, o: &ProjectOutcome) -> Added {
         display_path: sup.display(&o.root),
         location: o.location.clone(),
         changed: o.changed,
+        profiles: sup.profiles.names(profiles),
+        joined: sup.profiles.names(&o.joined),
     }
 }
 
@@ -125,33 +129,83 @@ pub fn handle(
         },
         confirmer,
         cancel: &cancel,
+        profiles: Vec::new(),
     };
     // A line of the journal with more than the outcome: the open file or project, and a detail (never a path).
     let mut note: Option<(Option<String>, Option<String>, Value)> = None;
     let (name, answer) = match request {
         AdminRequest::Status => ("status", ok(status(sup))),
         AdminRequest::List => ("list", ok(list(sup))),
-        AdminRequest::Add { path, write, .. } => (
+        AdminRequest::Add {
+            path,
+            write,
+            profiles,
+            ..
+        } => (
             "add",
-            changed(
+            changed(sup.target_profiles(profiles).and_then(|ids| {
+                let ctx = Ctx {
+                    caller: ctx.caller.clone(),
+                    profiles: ids,
+                    ..ctx
+                };
                 sup.terminal_add(Path::new(path), *write, &ctx)
-                    .map(|o| added(sup, &o)),
-            ),
+                    .map(|o| added(sup, &o, &ctx.profiles))
+            })),
         ),
         AdminRequest::ReadOnly { project } => (
             "read-only",
             changed(
                 sup.lower(project, "read-only", &ctx)
-                    .map(|o| added(sup, &o)),
+                    .map(|o| added(sup, &o, &[])),
             ),
         ),
-        AdminRequest::Remove { project } => (
+        AdminRequest::Remove { project, profile } => (
             "remove",
             changed(
-                sup.remove(project, "remove", &ctx)
-                    .map(|id| json!({ "id": id })),
+                profile
+                    .as_deref()
+                    .map(|key| sup.profiles.find(key))
+                    .transpose()
+                    .and_then(|from| sup.remove(project, from.as_deref(), "remove", &ctx)),
             ),
         ),
+        AdminRequest::ProfileList => ("profile-list", changed(sup.profile_lines())),
+        AdminRequest::ProfileRename { profile, name } => {
+            let answer = sup.profile_rename(profile, name);
+            // The journal names a profile by its id, never its name.
+            note = answer
+                .as_ref()
+                .ok()
+                .map(|p| (None, None, json!({ "profile": p.id })));
+            ("profile-rename", changed(answer))
+        }
+        AdminRequest::ProfileUse { profile, none } => {
+            let answer = if profile.is_some() == *none {
+                Err(ChangeError::Refused(
+                    "name one browser profile, or none of them with --none".into(),
+                ))
+            } else {
+                sup.profile_use(profile.as_deref())
+            };
+            note = answer.as_ref().ok().map(|p| {
+                let id = p.as_ref().filter(|p| p.used).map(|p| p.id.clone());
+                (None, None, json!({ "profile": id }))
+            });
+            ("profile-use", changed(answer))
+        }
+        AdminRequest::ProfileClear { profile } => {
+            let answer = sup.profile_clear(profile);
+            note = answer.as_ref().ok().map(|c| {
+                (
+                    None,
+                    None,
+                    json!({"profile": c.profile.id, "projects": c.projects.len(),
+                           "scratches": c.scratches.len()}),
+                )
+            });
+            ("profile-clear", changed(answer))
+        }
         AdminRequest::Trust {
             path,
             name,
@@ -457,9 +511,15 @@ pub fn handle(
         }
         AdminRequest::BrowserDetect => ("browser-detect", ok(sup.browser_detect())),
         AdminRequest::BrowserShow => ("browser-show", ok(sup.browser_shown(false, Vec::new()))),
-        AdminRequest::ScratchList => ("scratch-list", scratch_list(sup)),
-        AdminRequest::ScratchNew { open, language } => {
-            let answer = scratch_new(sup, *open, language.as_deref());
+        AdminRequest::ScratchList { profile } => {
+            ("scratch-list", scratch_list(sup, profile.as_deref()))
+        }
+        AdminRequest::ScratchNew {
+            open,
+            language,
+            profile,
+        } => {
+            let answer = scratch_new(sup, *open, language.as_deref(), profile.as_ref());
             if let AdminResponse::Ok { result } = &answer {
                 note = Some((
                     None,
@@ -757,6 +817,23 @@ fn scratch_dir(sup: &Supervisor, dir: Option<&str>, reset: bool) -> AdminRespons
     })
 }
 
+/// `devtab doctor`'s line about the browser profiles: how many, and where the next folder goes. A file that cannot be
+/// read is among the companion's problems.
+fn profile_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
+    let Ok(lines) = sup.profile_lines() else {
+        return;
+    };
+    let detail = match lines.iter().find(|p| p.target) {
+        None => "none yet: the first page that connects makes one".to_owned(),
+        Some(p) => format!(
+            "{} (`devtab profile list`); a folder added now goes to {}",
+            lines.len(),
+            p.name
+        ),
+    };
+    checks.push(check("ok", "browser profiles", detail));
+}
+
 /// `devtab doctor`'s lines about the scratches on disk: the folder (where it comes from, its mode, what to know about
 /// it), then how many, their bytes, where.
 fn scratch_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
@@ -816,6 +893,9 @@ fn scratch_checks(sup: &Supervisor, checks: &mut Vec<Check>) {
 fn scratch_listed(sup: &Supervisor, entry: crate::scratches::Entry) -> ScratchListed {
     ScratchListed {
         display_path: sup.display(&entry.path),
+        profiles: sup
+            .profiles
+            .names(&sup.profiles.holders(Thing::Scratch, &entry.summary.id)),
         scratch: entry.summary,
     }
 }
@@ -839,9 +919,13 @@ fn scratch_refused(e: crate::scratches::Refused, limit: u64) -> AdminResponse {
     }
 }
 
-/// `devtab scratch list`.
-fn scratch_list(sup: &Supervisor) -> AdminResponse {
-    match sup.scratches.list() {
+/// `devtab scratch list`: every scratch, or those of one browser profile.
+fn scratch_list(sup: &Supervisor, profile: Option<&str>) -> AdminResponse {
+    let holder = match profile.map(|key| sup.profiles.find(key)).transpose() {
+        Ok(id) => id.map_or(Holder::Everyone, Holder::Of),
+        Err(e) => return changed(Err::<(), _>(e)),
+    };
+    match sup.scratches_seen(&holder) {
         Ok(all) => ok(all
             .into_iter()
             .map(|e| scratch_listed(sup, e))
@@ -870,10 +954,16 @@ fn scratch_opened(sup: &Supervisor, entry: crate::scratches::Entry, open: bool) 
 }
 
 /// `devtab scratch new` and the menu bar's "New Scratch…": an empty scratch in `language` (plain text without
-/// one), then the page on it. The person asked, so the pause of writing (which stops the page) does not stop it. A
+/// one) and in a browser profile (`profile`, else the one in effect), then a page of that profile on it. The person
+/// asked, so the pause of writing (which stops the page) does not stop it. A
 /// language is any id `scratch.write` takes (D34: the page's editor decides which it has), not only the ones of the
 /// list the companion keeps.
-fn scratch_new(sup: &Supervisor, open: bool, language: Option<&str>) -> AdminResponse {
+fn scratch_new(
+    sup: &Supervisor,
+    open: bool,
+    language: Option<&str>,
+    profile: Option<&String>,
+) -> AdminResponse {
     let language = language.unwrap_or(devtab_companion_api::scratch::DEFAULT_LANGUAGE);
     if !devtab_companion_api::scratch::valid_language(language) {
         return error(
@@ -884,11 +974,15 @@ fn scratch_new(sup: &Supervisor, open: bool, language: Option<&str>) -> AdminRes
             ),
         );
     }
+    let profiles = match sup.target_profiles(profile.map_or(&[], std::slice::from_ref)) {
+        Ok(ids) => ids,
+        Err(e) => return changed(Err::<(), _>(e)),
+    };
     let limit = sup.limits.max_scratches;
-    match sup
-        .scratches
-        .create_new(language, limit, sup.clock.now_ms())
-    {
+    match sup.scratch_made(&profiles, || {
+        sup.scratches
+            .create_new(language, limit, sup.clock.now_ms())
+    }) {
         Ok(entry) => {
             // Told before the page is asked to show it: the page's copy knows the scratch when the opening comes.
             sup.scratch_saw(&entry.summary);
@@ -1804,6 +1898,9 @@ fn list(sup: &Supervisor) -> Vec<ProjectLine> {
                 state: state_name(sup.project_state(&p.id)).into(),
                 display_path: sup.display(&p.root),
                 location: e.location.map(|l| l.name.clone()),
+                profiles: sup
+                    .profiles
+                    .names(&sup.profiles.holders(Thing::Project, &p.id)),
             }
         })
         .collect()
@@ -2022,6 +2119,7 @@ fn doctor(sup: &Supervisor) -> Vec<Check> {
         ),
     ));
     projects_and_folders(sup, &mut checks);
+    profile_checks(sup, &mut checks);
     scratch_checks(sup, &mut checks);
     log_checks(sup, &mut checks);
     sup.browser_checks(&mut checks);

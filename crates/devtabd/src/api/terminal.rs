@@ -15,6 +15,7 @@ use super::{Call, invalid_field, params, to_value};
 use crate::open_files::{Counted, FileEntry, Target, read_text_bytes};
 use crate::policy::paths::{self, not_found};
 use crate::policy::places::{self, Decision, Entry, Facts, Place};
+use crate::profiles::{Holder, Thing};
 use crate::state::{Supervisor, lock};
 use crate::sys::Unavailable;
 use crate::terminal::find_path::{self, Ask, Counts, Limits, Outcome, StartKind, ViewKind};
@@ -173,7 +174,14 @@ pub fn state(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let chosen = call.sup.terminal_switch.current();
     let peer_known = call.conn.terminal_peer_known();
     let sessions = if peer_known && chosen.position != TerminalPosition::Off {
-        call.sup.terminals.list().into_iter().map(session).collect()
+        let holder = call.sup.holder(&call.conn);
+        call.sup
+            .terminals
+            .list()
+            .into_iter()
+            .filter(|line| Supervisor::sees_session(&holder, line.owner.as_deref()))
+            .map(session)
+            .collect()
     } else {
         Vec::new()
     };
@@ -246,7 +254,14 @@ pub fn open(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     });
     let opened = sup
         .terminals
-        .open_with(start, columns, rows, background, p.shell_marks)
+        .open_with(
+            sup.own_id(&call.conn).ok(),
+            start,
+            columns,
+            rows,
+            background,
+            p.shell_marks,
+        )
         .map_err(term_error)?;
     call.journal_detail(json!({
         "session": opened.session,
@@ -708,11 +723,13 @@ fn locate<T: Send + 'static>(
         _ => StartKind::Root,
     };
     let job_sup = Arc::clone(sup);
+    let holder = sup.holder(&call.conn);
     let job = move || {
-        let found = on_disk(&job_sup, &given, parsed.line, parsed.column).or_else(|| {
+        let on_disk = |path: &Path| on_disk(&job_sup, &holder, path, parsed.line, parsed.column);
+        let found = on_disk(&given).or_else(|| {
             let path =
                 spaced.then(|| walk_whole(&job_sup, &chars, kind, folder.as_deref(), &home))??;
-            on_disk(&job_sup, &path, parsed.line, parsed.column)
+            on_disk(&path)
         });
         let Some(found) = found else {
             return if path_worker::unanswered() {
@@ -802,6 +819,7 @@ fn walk_whole(
 /// another computer (`terminal::local_path`).
 fn on_disk(
     sup: &Supervisor,
+    holder: &Holder,
     given: &Path,
     line: Option<u32>,
     column: Option<u32>,
@@ -818,7 +836,7 @@ fn on_disk(
     } else {
         return None;
     };
-    let place = project_place(sup, &canonical);
+    let place = project_place(sup, holder, &canonical);
     Some(Located {
         given,
         canonical,
@@ -829,15 +847,16 @@ fn on_disk(
     })
 }
 
-/// The added project whose root holds `canonical` (the deepest one) and the path inside it, by the companion's
-/// path rules: nothing inside `.git`, nothing not written in UTF-8.
-fn project_place(sup: &Supervisor, canonical: &Path) -> Option<TerminalPathPlace> {
+/// The added project whose root holds `canonical` (the deepest one the page's browser profile holds) and the path
+/// inside it, by the companion's path rules: nothing inside `.git`, nothing not written in UTF-8.
+fn project_place(sup: &Supervisor, holder: &Holder, canonical: &Path) -> Option<TerminalPathPlace> {
     let (project, root) = {
         let config = lock(&sup.config);
         config
             .projects
             .iter()
             .filter(|p| canonical.starts_with(&p.root))
+            .filter(|p| sup.sees(holder, Thing::Project, &p.id))
             .max_by_key(|p| p.root.components().count())
             .map(|p| (p.id.clone(), p.root.clone()))?
     };
@@ -921,7 +940,7 @@ type Walked = (TerminalPathFoundIn, Counts);
 
 /// The walk of `terminal.findPath` on the session's thread, and what it found looked up as `terminal.resolvePath`
 /// looks a path up.
-fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
+fn walk(sup: &Supervisor, holder: &Holder, ask: &Ask<'_>) -> Walked {
     let limits = walk_limits(sup);
     let mut source = FsSource::new(sup.clock.clone(), sup.local_paths());
     let (outcome, counts) = find_path::find(ask, &limits, &mut source);
@@ -940,7 +959,7 @@ fn walk(sup: &Supervisor, ask: &Ask<'_>) -> Walked {
         })
     };
     let answer = match outcome {
-        Outcome::Found(hit) => match on_disk(sup, &hit.path, hit.line, hit.column) {
+        Outcome::Found(hit) => match on_disk(sup, holder, &hit.path, hit.line, hit.column) {
             Some(found) => TerminalPathFoundIn::Found(TerminalPathSpan {
                 found: true,
                 start: u32::try_from(hit.start).unwrap_or(u32::MAX),
@@ -1046,6 +1065,7 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         .retain(|session| sup.terminals.line_of(session).is_some());
     let (n_starts, n_bases) = (starts.len(), p.bases.len());
     let job_sup = Arc::clone(sup);
+    let holder = sup.holder(&call.conn);
     let job = move || {
         let ask = Ask {
             text: &text,
@@ -1056,7 +1076,7 @@ pub fn find_path(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             home: &home,
             views: &views,
         };
-        walk(&job_sup, &ask)
+        walk(&job_sup, &holder, &ask)
     };
     let began = sup.clock.now_ms();
     let (answer, counts, why) = match sup.path_workers.submit(&p.session, job) {
@@ -1465,10 +1485,11 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             )
         })?;
     let job_sup = Arc::clone(sup);
+    let holder = sup.holder(&call.conn);
     let read = sup
         .image_workers
         .ask(&p.image, &*sup.clock, IMAGE_MS, move || {
-            known(image_now(&job_sup, &open.canonical, &open.given))
+            known(image_now(&job_sup, &holder, &open.canonical, &open.given))
         });
     sup.image_workers.let_go();
     let image = read.map_err(too_late)??;
@@ -1477,7 +1498,12 @@ pub fn read_image(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
 }
 
 /// The image at `canonical`, opened as `given`, as it is on disk now (`terminal.readImage`).
-fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalImage, ErrorBody> {
+fn image_now(
+    sup: &Supervisor,
+    holder: &Holder,
+    opened: &Path,
+    given: &Path,
+) -> Result<TerminalImage, ErrorBody> {
     // From the path as it was named: the canonical one of a mapped drive is its share, which the person connected.
     let canonical = sup
         .local_paths()
@@ -1485,7 +1511,7 @@ fn image_now(sup: &Supervisor, opened: &Path, given: &Path) -> Result<TerminalIm
         .and_then(|there| path_worker::heard(devtab_companion_api::platform::canonicalize(there)))
         .filter(|c| *c == opened)
         .ok_or_else(no_such_path)?;
-    let place = project_place(sup, &canonical);
+    let place = project_place(sup, holder, &canonical);
     if place.is_none() && link_mode(sup, &canonical, given).is_none() {
         return Err(no_such_path());
     }

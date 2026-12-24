@@ -68,5 +68,5 @@
     "type": "array"
   },
   "scope": "companion",
-  "summary": "The scratches the companion keeps on disk, by name; each with its id and the version of its text."
+  "summary": "The scratches of the page's profile on disk, by name; each with its id and the version of its text."
 }

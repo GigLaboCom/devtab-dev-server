@@ -38,7 +38,8 @@ runs `devtab-open` itself gets what `devtab open` gives it, a file it can alread
 
 ## What the page can do
 
-- **Projects:** only those that were added. The page can **ask** to add a folder or make a project writable; it
+- **Projects:** only those that were added, and of them those of the page's browser profile (below, "Browser
+  profiles"). The page can **ask** to add a folder or make a project writable; it
   decides nothing alone (below, "Classes and confirmations").
 - **Reading:** the tree (`ignored` files marked, `.git` never shown), files, search (ignored files left out by
   default), git status, diffs, hunks, git identity (name, email, whether commits are signed — nothing else from the
@@ -131,7 +132,8 @@ A project is **view** (read-only) or **mine** (writable: the page may write file
 | Add read-only | at once | inside a trusted folder: at once; elsewhere: the companion's window |
 | Make writable | in the project's folder: at once; inside a writable trusted folder: at once; elsewhere: the person types the folder's name on the terminal, no terminal — refused | inside a writable trusted folder: at once; elsewhere: the companion's window |
 | Trust a folder, make one writable | the folder you are in: at once; another: typed name on the terminal | never — no method exists |
-| Make read-only, remove, untrust | at once | read-only and remove: at once |
+| Make read-only, remove, untrust | at once | read-only and remove: at once (remove: from the page's browser profile, from the companion when no other has it) |
+| Show in a browser profile a project the companion knows | at once | at once: its class and permissions do not change |
 | Capture the environment (runs the login shell) | at once | the companion's window |
 
 - **The window is the supervisor's.** This version has none yet: every request that would need it answers
@@ -548,8 +550,8 @@ writing is paused; at most 200 scratches of 1 MiB, the general write rate, nothi
 moves the scratch to `scratches/.deleted/` (30 days, at most 200), never deletes it for good at once. Scratches are
 the person's own files: the companion does not look for secrets in them. The journal names a scratch by its id only.
 
-Every change is told to every connected page (`scratch.changed`: the id, the version, the name and the language —
-what `scratch.list` already gives any page). A thread watches the folder and its `.meta/` with the system's file
+Every change is told to every connected page that sees the scratch (`scratch.changed`: the id, the version, the name and
+the language — what `scratch.list` already gives it). A thread watches the folder and its `.meta/` with the system's file
 events (not their subfolders, never a poll); an event only makes it list the folder again through the same code as
 `scratch.list` — no path an event names is opened or trusted. A scratch made or opened from the terminal or the menu
 bar goes to a connected page only as an opening of its own (a one-time token, five seconds, the page's extension, a
@@ -567,6 +569,23 @@ original is removed — never over a file already there; what cannot move stays 
 change (where the folder comes from, how many moved), never the folder. A folder macOS guards from a program in the
 background (Desktop, Documents, Downloads, iCloud Drive, cloud storage, other volumes) is accepted with a warning:
 the supervisor may be refused there until the person allows it, and the page then keeps its scratches in the browser.
+
+## Browser profiles
+
+One companion may serve pages of several browser profiles. `profiles.json` says which projects and scratches each holds;
+a page gets only those: its lists, every call that names a project, a scratch or a terminal session (another profile's is
+answered as one that does not exist, by one check before the method runs: `crates/devtabd/src/api/profiles.rs`), its
+subscriptions, its events and its openings.
+
+**This is a convenience, not a boundary.** A page says itself which profile it is, by its install number
+(`hello.install`); the companion does not verify it, and a page that names none sees everything, as pages did before.
+`profiles.list` tells every page the names of the profiles and the names and folders of their projects, so that the
+person can take one over, and `profile.addProject` does it without a window: the person added the folder before, and its
+class, its permissions to push and its trusted folder do not change. So nothing here may be relied on to keep a page from
+a project; what a page may do to a project is decided by the project's class alone.
+
+A file that cannot be read gives errors, never a shorter list, and is not written over. The names are cleaned like a
+scratch's (no control, invisible or bidirectional characters); the journal names a profile by its id only.
 
 ## Finder's Open With
 
@@ -1035,7 +1054,8 @@ as before.
 captured environment and what the person added to it, the permissions to push — a remote's name and a hash of its
 address, the local history's term and size for every project and per project, the browser settings, whether Open With is on and its file
 types, whether links are on and what they do outside the projects, the scratches' folder when the person chose
-one, the update's mode, channel and source when the person set them), `integration.json` (what `devtab integrate on`
+one, the update's mode, channel and source when the person set them), `profiles.json` (the browser profiles: ids, names, the install numbers of their pages, the ids of their projects and
+scratches, when each was last connected, the one of `devtab profile use`; no path), `integration.json` (what `devtab integrate on`
 put into the system: each helper's copy, the folders made for it, whether it was registered; whether three cancels
 stopped links), `pause.json` (only while writing is paused: since when, and whether the terminal or the page paused),
 `terminal.json` (the terminal's position, since when and who set it; the sessions themselves live only in memory),

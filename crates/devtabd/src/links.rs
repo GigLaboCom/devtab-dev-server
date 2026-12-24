@@ -135,7 +135,7 @@ impl Supervisor {
             return Err(not_found("place"));
         };
         let display = self.display(&canonical);
-        let ready_now = || ready(self.activation_target());
+        let ready_now = |target: &Target| ready(self.activation_target(target));
         // A file of an added project: the project's class, no window.
         if let Some((project, rel)) = self
             .project_holding(&canonical)
@@ -307,14 +307,14 @@ impl Supervisor {
         entry: &FileEntry,
         display: String,
         (line, column): (Option<u32>, Option<u32>),
-        ready: &dyn Fn(),
+        ready: &dyn Fn(&Target),
         confirmed: &str,
     ) -> Result<OpenOutcome, LinkRefused> {
         let now = self.clock.now_ms();
         let (delivered, token) = self
-            .offer(Target::File(entry.id.clone()), line, column, ready, now)
+            .offer(&Target::File(entry.id.clone()), line, column, ready, now)
             .map_err(|e| refused(e.code.as_str(), e.message, "flow"))?;
-        let browser = (!delivered).then(|| self.start_browser_for(&token));
+        let browser = (!delivered).then(|| self.start_browser_for(&token, None));
         let (mode, reason) = self.file_mode(entry);
         let mut detail = json!({"entry": "link", "target": "file", "mode": mode_name(mode),
                                 "confirmed": confirmed, "delivered": delivered});

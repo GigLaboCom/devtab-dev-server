@@ -40,6 +40,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (add)
 _arguments "${_arguments_options[@]}" : \
+'*--profile=[The browser profile whose Projects page shows it\: its name or id from \`devtab profile list\`; may be given more than once. Without it, the profile of \`devtab profile use\`, else the one whose page was active last]:NAME|ID:_default' \
 '--write[Make the project writable ("mine"). Without a window for the current folder or a folder inside it, and inside a writable trusted folder; for another folder you type its name to confirm]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -55,6 +56,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (remove)
 _arguments "${_arguments_options[@]}" : \
+'--profile=[Take it out of this browser profile only\: its name or id from \`devtab profile list\`. The project stays while another profile has it; without the flag it leaves every profile]:NAME|ID:_default' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 '::project -- The project'\''s folder (default\: the current folder) or its id from `devtab list`:_default' \
@@ -65,6 +67,89 @@ _arguments "${_arguments_options[@]}" : \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
+;;
+(profile)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+":: :_devtab__subcmd__profile_commands" \
+"*::: :->profile" \
+&& ret=0
+
+    case $state in
+    (profile)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-profile-command-$line[1]:"
+        case $line[1] in
+            (list)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+&& ret=0
+;;
+(rename)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':profile -- The profile\: its name now, or its id from `devtab profile list`:_default' \
+':name -- Its new name (1–100 characters; none of / \ \: * ? " < > |):_default' \
+&& ret=0
+;;
+(use)
+_arguments "${_arguments_options[@]}" : \
+'()--none[Choose none\: back to the profile whose page was active last]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+'::profile -- The profile\: its name or its id from `devtab profile list`:_default' \
+&& ret=0
+;;
+(clear)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':profile -- The profile\: its name or its id from `devtab profile list`:_default' \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__profile__subcmd__help_commands" \
+"*::: :->help" \
+&& ret=0
+
+    case $state in
+    (help)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-profile-help-command-$line[1]:"
+        case $line[1] in
+            (list)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rename)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(use)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(clear)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(help)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
+        esac
+    ;;
+esac
 ;;
 (trust)
 _arguments "${_arguments_options[@]}" : \
@@ -459,6 +544,7 @@ _arguments "${_arguments_options[@]}" : \
             (new)
 _arguments "${_arguments_options[@]}" : \
 '--language=[The scratch'\''s language, an id of the page'\''s editor such as python or rust (\`devtab scratch languages\` lists them); plain text without it]:ID:_default' \
+'--profile=[The browser profile to make it in\: its name or id from \`devtab profile list\`. Without it, the profile of \`devtab profile use\`, else the one whose page was active last]:NAME|ID:_default' \
 '--no-open[Make the scratch only\: do not start the page on it]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
@@ -466,6 +552,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (list)
 _arguments "${_arguments_options[@]}" : \
+'--profile=[Only the scratches of this browser profile\: its name or id from \`devtab profile list\`]:NAME|ID:_default' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 && ret=0
@@ -1395,6 +1482,38 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(profile)
+_arguments "${_arguments_options[@]}" : \
+":: :_devtab__subcmd__help__subcmd__profile_commands" \
+"*::: :->profile" \
+&& ret=0
+
+    case $state in
+    (profile)
+        words=($line[1] "${words[@]}")
+        (( CURRENT += 1 ))
+        curcontext="${curcontext%:*:*}:devtab-help-profile-command-$line[1]:"
+        case $line[1] in
+            (list)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(rename)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(use)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(clear)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+        esac
+    ;;
+esac
+;;
 (trust)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -1920,6 +2039,7 @@ _devtab_commands() {
 'read-only:Make a project read-only ("view") at once' \
 'remove:Remove a project from the companion (nothing in the project is touched)' \
 'list:List the projects with their class, state and folder' \
+'profile:The browser profiles and what each shows\: list them, name them, choose where new folders go' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
 'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
@@ -2172,6 +2292,7 @@ _devtab__subcmd__help_commands() {
 'read-only:Make a project read-only ("view") at once' \
 'remove:Remove a project from the companion (nothing in the project is touched)' \
 'list:List the projects with their class, state and folder' \
+'profile:The browser profiles and what each shows\: list them, name them, choose where new folders go' \
 'trust:Trust a folder\: projects added inside it are writable without asking; or list trusted folders' \
 'untrust:Stop trusting a folder; projects writable only through it become read-only' \
 'push-allow:Let the page push the project of the current folder to a remote (the first push needs it)' \
@@ -2519,6 +2640,36 @@ _devtab__subcmd__help__subcmd__open_commands() {
 _devtab__subcmd__help__subcmd__pause_commands() {
     local commands; commands=()
     _describe -t commands 'devtab help pause commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__profile_commands] )) ||
+_devtab__subcmd__help__subcmd__profile_commands() {
+    local commands; commands=(
+'list:List the browser profiles and what each has' \
+'rename:Give a browser profile a name' \
+'use:Choose the browser profile new folders and scratches go to' \
+'clear:Take out of a browser profile what another profile has too' \
+    )
+    _describe -t commands 'devtab help profile commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__profile__subcmd__clear_commands] )) ||
+_devtab__subcmd__help__subcmd__profile__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help profile clear commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__profile__subcmd__list_commands] )) ||
+_devtab__subcmd__help__subcmd__profile__subcmd__list_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help profile list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__profile__subcmd__rename_commands] )) ||
+_devtab__subcmd__help__subcmd__profile__subcmd__rename_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help profile rename commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__help__subcmd__profile__subcmd__use_commands] )) ||
+_devtab__subcmd__help__subcmd__profile__subcmd__use_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab help profile use commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__help__subcmd__push-allow_commands] )) ||
 _devtab__subcmd__help__subcmd__push-allow_commands() {
@@ -3163,6 +3314,73 @@ _devtab__subcmd__open_commands() {
 _devtab__subcmd__pause_commands() {
     local commands; commands=()
     _describe -t commands 'devtab pause commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile_commands] )) ||
+_devtab__subcmd__profile_commands() {
+    local commands; commands=(
+'list:List the browser profiles and what each has' \
+'rename:Give a browser profile a name' \
+'use:Choose the browser profile new folders and scratches go to' \
+'clear:Take out of a browser profile what another profile has too' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab profile commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__clear_commands] )) ||
+_devtab__subcmd__profile__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile clear commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help_commands] )) ||
+_devtab__subcmd__profile__subcmd__help_commands() {
+    local commands; commands=(
+'list:List the browser profiles and what each has' \
+'rename:Give a browser profile a name' \
+'use:Choose the browser profile new folders and scratches go to' \
+'clear:Take out of a browser profile what another profile has too' \
+'help:Print this message or the help of the given subcommand(s)' \
+    )
+    _describe -t commands 'devtab profile help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help__subcmd__clear_commands] )) ||
+_devtab__subcmd__profile__subcmd__help__subcmd__clear_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile help clear commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help__subcmd__help_commands] )) ||
+_devtab__subcmd__profile__subcmd__help__subcmd__help_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile help help commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help__subcmd__list_commands] )) ||
+_devtab__subcmd__profile__subcmd__help__subcmd__list_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile help list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help__subcmd__rename_commands] )) ||
+_devtab__subcmd__profile__subcmd__help__subcmd__rename_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile help rename commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__help__subcmd__use_commands] )) ||
+_devtab__subcmd__profile__subcmd__help__subcmd__use_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile help use commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__list_commands] )) ||
+_devtab__subcmd__profile__subcmd__list_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile list commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__rename_commands] )) ||
+_devtab__subcmd__profile__subcmd__rename_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile rename commands' commands "$@"
+}
+(( $+functions[_devtab__subcmd__profile__subcmd__use_commands] )) ||
+_devtab__subcmd__profile__subcmd__use_commands() {
+    local commands; commands=()
+    _describe -t commands 'devtab profile use commands' commands "$@"
 }
 (( $+functions[_devtab__subcmd__push-allow_commands] )) ||
 _devtab__subcmd__push-allow_commands() {

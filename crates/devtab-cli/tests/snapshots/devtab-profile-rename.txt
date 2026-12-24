@@ -1,0 +1,28 @@
+Gives a profile the name you type. Its open pages show it at once, a closed one when it connects
+next. A name can be given in the page's settings too; the later of the two counts. It is a name of
+DevTab.Dev's: the browser's own name of the profile is neither read nor changed. Two profiles may
+have the same name; the commands then need the id.
+
+What changes on this machine: the name in profiles.json.
+
+To undo: rename it back.
+
+Usage: devtab profile rename <NAME|ID> <NEW NAME>
+
+Arguments:
+  <NAME|ID>
+          The profile: its name now, or its id from `devtab profile list`
+
+  <NEW NAME>
+          Its new name (1–100 characters; none of / \ : * ? " < > |)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab profile rename DevTabDev-3f2a Work
+  $ devtab profile rename b_abcdefgh23 "Side projects"
+
+Exit codes: 0 renamed; 1 no such profile; 3 a name the rules refuse (empty, too long, or with one of
+/ \ : * ? " < > |), or several profiles have the name given first; 4 the companion is not running.

@@ -176,6 +176,7 @@ mod tests {
             &AdminRequest::ScratchNew {
                 open: true,
                 language: Some("python".into()),
+                profile: None,
             },
         )
         .unwrap();
