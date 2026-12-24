@@ -5,7 +5,8 @@
 #   program in a run of its own); the update's release scripts against stand-ins (scripts/release/update/selftest.sh,
 #   which says SKIPPED on a machine without OpenSSL 3, python3 or curl); the install script rendered and run in
 #   temporary homes under sh, bash --posix and dash (scripts/release/install/selftest.sh; shellcheck where it is
-#   installed); the generated documentation and contract are current (docs/commands.md, docs/api.md, man/,
+#   installed); the release's draft, imported archives and status against stand-ins (scripts/release/selftest.sh); the
+#   generated documentation and contract are current (docs/commands.md, docs/api.md, man/,
 #   completions/, contract/companion-api-v1/); cargo deny.
 #
 #   script/check
@@ -46,6 +47,9 @@ scripts/release/update/selftest.sh
 
 step "the install script"
 scripts/release/install/selftest.sh
+
+step "the release's scripts"
+scripts/release/selftest.sh
 
 step "generated documentation and contract"
 cargo run --locked -q -p xtask -- gen-docs --check

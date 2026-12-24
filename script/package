@@ -3,7 +3,13 @@
 # Builds the release programs for this machine and packs them as one archive of a release, as the release workflow
 # (.github/workflows/release.yml) does on each runner; run it locally to see the same archive.
 #
-#   script/package [--no-build] [--no-menubar] [--out <folder>]
+#   script/package [--arch arm64|x86_64] [--no-build | --build-only] [--no-menubar] [--out <folder>]
+#
+#   --arch        macOS: the processor to build for, when it is not this Mac's: a Mac with Apple silicon builds the
+#                 x86_64 archive too (rustup's target x86_64-apple-darwin; the programs then lie in
+#                 target/<target>/release). Elsewhere, and by default, this machine's own.
+#   --build-only  builds and stops there; --no-build packs what was built. In two steps the build, which runs the
+#                 build scripts of every dependency, is given no signing secret.
 #
 # Writes <out>/devtab-<version>-<os>-<arch>.<ext> (out: dist/), where
 #   version  the workspace's version in Cargo.toml
@@ -16,6 +22,11 @@
 # On macOS with DEVTAB_SIGN=1, script/sign runs on the folder before it is packed (Developer ID signature and
 # notarization). Without it, and on Linux and Windows, nothing is signed.
 #
+# On macOS the archive says nothing of the machine it was built on: the folders of the source, cargo and the toolchain
+# are written into the programs under neutral names (remap_build_paths in script/lib.sh), the archive's entries belong
+# to no account, and scripts/release/check-archive.py refuses the archive when a home folder, this account's name or
+# this machine's name is left in it.
+#
 # cargo is taken from PATH, else from $CARGO_HOME/bin, else from ~/.cargo/bin.
 
 set -euo pipefail
@@ -23,14 +34,18 @@ set -euo pipefail
 root="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 cd "$root"
 build=1
+pack=1
 menubar=1
+for_arch=''
 out="$root/dist"
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --arch) for_arch="${2:?package: --arch needs arm64 or x86_64}"; shift 2 ;;
     --no-build) build=0; shift ;;
+    --build-only) pack=0; shift ;;
     --no-menubar) menubar=0; shift ;;
     --out) out="$2"; shift 2 ;;
-    -h | --help) sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "package: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -48,25 +63,42 @@ case "$(uname -m)" in
   x86_64 | amd64) arch=x86_64 ;;
   *) echo "package: unknown architecture $(uname -m)" >&2; exit 2 ;;
 esac
+# Another processor than this Mac's: cargo's target, and its folder under target/.
+target=()
+release="$root/target/release"
+if [[ -n $for_arch && $for_arch != "$arch" ]]; then
+  [[ $os == macos ]] || { echo "package: --arch $for_arch: only a Mac builds for another processor" >&2; exit 2; }
+  case "$for_arch" in
+    arm64) triple=aarch64-apple-darwin ;;
+    x86_64) triple=x86_64-apple-darwin ;;
+    *) echo "package: --arch is arm64 or x86_64, not $for_arch" >&2; exit 2 ;;
+  esac
+  arch="$for_arch"
+  target=(--target "$triple")
+  release="$root/target/$triple/release"
+fi
 name="devtab-$version-$os-$arch"
 
 if [[ $build -eq 1 ]]; then
   # shellcheck source=script/lib.sh
   source script/lib.sh
   find_cargo package || exit 2
+  remap_build_paths package "$root" || exit 2
   # Linux: the menu bar program's development packages, before the minutes of the companion's own build.
   if [[ $menubar -eq 1 ]]; then menubar_build_deps package "script/package --no-menubar" || exit 2; fi
-  cargo build --locked --release -p devtabd -p devtab-host -p devtab-cli -p devtab-open
+  options=(--locked --release ${target[@]+"${target[@]}"} ${cargo_remap[@]+"${cargo_remap[@]}"})
+  cargo build "${options[@]}" -p devtabd -p devtab-host -p devtab-cli -p devtab-open
   # A run of its own: GPUI's features must not reach devtabd (Cargo.toml, `default-members`).
+  apps=(assemble-apps --release ${target[@]+"${target[@]}"})
   if [[ $menubar -eq 1 ]]; then
-    cargo build --locked --release -p devtab-menubar
-    cargo run --locked --quiet -p xtask -- assemble-apps --release
+    cargo build "${options[@]}" -p devtab-menubar
   else
-    cargo run --locked --quiet -p xtask -- assemble-apps --release --no-menubar
+    apps+=(--no-menubar)
   fi
+  cargo run --locked --quiet -p xtask -- "${apps[@]}"
 fi
+[[ $pack -eq 1 ]] || exit 0
 
-release="$root/target/release"
 mkdir -p "$out"
 stage="$out/$name"
 rm -rf "${stage:?}" "${out:?}/$name.$ext"
@@ -102,8 +134,24 @@ if [[ $os == macos && ${DEVTAB_SIGN:-0} == 1 ]]; then
 fi
 
 case "$ext" in
-  tar.gz) tar -C "$out" -czf "$out/$name.$ext" "$name" ;;
+  tar.gz)
+    # Open to every account, whatever the umask of who packs: a private one closed the folders and the licences.
+    chmod -R u=rwX,go=rX "$stage"
+    if [[ $os == macos ]]; then
+      # The system's own tar: no account's name on the entries, and no `._` files of extended attributes beside them.
+      COPYFILE_DISABLE=1 /usr/bin/tar -C "$out" --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
+        -czf "$out/$name.$ext" "$name"
+    else
+      tar -C "$out" -czf "$out/$name.$ext" "$name"
+    fi
+    ;;
   zip) (cd "$out" && 7z a -tzip -bso0 "$name.$ext" "$name") ;;
 esac
 rm -rf "$stage"
+if [[ $os == macos ]]; then
+  scripts/release/check-archive.py "$out/$name.$ext" --version "$version" --this-machine >&2 || {
+    rm -f "$out/$name.$ext"
+    exit 1
+  }
+fi
 echo "$out/$name.$ext"
