@@ -296,6 +296,8 @@ mod alternative {
             // Not in this implementation's menu; a submenu is not chosen, its choices are.
             Action::OpenFile
             | Action::NewScratch
+            | Action::AddProject
+            | Action::AddProjectTo
             | Action::Settings
             | Action::TerminalLostAfterMenu
             | Action::UpdatesMenu => {}
@@ -577,19 +579,22 @@ impl FilePanel {
     /// Shows the window (files only, one) over the space in front, a full-screen browser's too
     /// (`FullScreenAuxiliary`, `MoveToActiveSpace`); `done` gets the chosen file, or `None` for Cancel.
     pub fn show(prompt: &str, done: impl Fn(Option<std::path::PathBuf>) + 'static) -> Option<Self> {
-        Self::shown(prompt, false, done)
+        Self::shown(prompt, None, false, done)
     }
 
-    /// The same window to choose one folder, which it may also make (the settings window's scratches' folder).
+    /// The same window to choose one folder, with a sentence above the folders. Without a sentence the person may also
+    /// make a folder there (the settings window's scratches' folder); a project's is there already.
     pub fn show_folder(
         prompt: &str,
+        sentence: Option<&str>,
         done: impl Fn(Option<std::path::PathBuf>) + 'static,
     ) -> Option<Self> {
-        Self::shown(prompt, true, done)
+        Self::shown(prompt, sentence, true, done)
     }
 
     fn shown(
         prompt: &str,
+        sentence: Option<&str>,
         folders: bool,
         done: impl Fn(Option<std::path::PathBuf>) + 'static,
     ) -> Option<Self> {
@@ -602,10 +607,11 @@ impl FilePanel {
         let _ = mtm;
         panel.setCanChooseFiles(!folders);
         panel.setCanChooseDirectories(folders);
-        panel.setCanCreateDirectories(folders);
+        panel.setCanCreateDirectories(folders && sentence.is_none());
         panel.setAllowsMultipleSelection(false);
         panel.setResolvesAliases(true);
         panel.setPrompt(Some(&NSString::from_str(prompt)));
+        panel.setMessage(sentence.map(NSString::from_str).as_deref());
         panel.setCollectionBehavior(
             NSWindowCollectionBehavior::FullScreenAuxiliary
                 | NSWindowCollectionBehavior::MoveToActiveSpace,

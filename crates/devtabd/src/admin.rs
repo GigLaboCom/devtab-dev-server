@@ -569,6 +569,11 @@ pub fn handle(
             ("browser-open", answer)
         }
         AdminRequest::MenuBar => ("menu-bar", ok(menu_bar(sup))),
+        // Served on its own connection (`sockets::admin_conn`), as `terminal-mirror` is.
+        AdminRequest::FolderWindow => (
+            "folder-window",
+            error("invalid-params", "this request keeps its connection"),
+        ),
         AdminRequest::BrowserSet {
             kind,
             path,
@@ -1867,6 +1872,7 @@ fn menu_bar(sup: &Supervisor) -> MenuBarState {
         notices,
         terminal: s.terminal,
         update: s.update.map(Box::new),
+        profiles: sup.menu_bar_profiles(),
     }
 }
 

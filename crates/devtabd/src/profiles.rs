@@ -19,6 +19,7 @@
 use crate::api::conn::Conn;
 use crate::changes::ChangeError;
 use crate::state::{Supervisor, lock};
+use devtab_companion_api::admin::MenuBarProfile;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::profile::{
     DEFAULT_NAME, HelloProfile, OwnProfile, ProfileChoice, ProfileCleared, ProfileLine,
@@ -365,16 +366,13 @@ impl Profiles {
         state.fresh = false;
     }
 
-    /// Drops the ids that are no more and gives those without a profile one. `None`: the list is not known now, and
-    /// nothing of it is touched.
-    fn settle(&self, thing: Thing, all: Option<&[String]>) {
-        let Some(all) = all else { return };
+    /// Drops the projects the companion no longer has (`all`: the ones it has).
+    fn drop_projects_but(&self, all: &[String]) {
         self.note(|s| {
             for p in &mut s.profiles {
-                thing.of_mut(p).retain(|id| all.contains(id));
+                p.projects.retain(|id| all.contains(id));
             }
         });
-        self.adopt(thing, all);
     }
 
     /// Gives the ids no profile holds to the profile of `devtab profile use`, else to all.
@@ -586,15 +584,18 @@ impl Supervisor {
     }
 
     /// The companion started: the first time, a profile for each browser it knows, holding everything; every time,
-    /// what is no more goes, and what came without a profile (from the version before, or by hand) gets one.
+    /// a project that is no more goes, and what came without a profile (from the version before, or by hand) gets one.
+    /// A scratch that is not in the folder keeps its profiles: a chosen folder that was moved away is made anew, empty,
+    /// and once it is back each profile holds its own again; an id that never comes back is shown and counted nowhere.
     /// `config_read`: false when `config.toml` was not used, so that no project is known now.
     pub fn profiles_started(&self, config_read: bool) {
         let all = self.everything();
         self.profiles.fill(&self.browser_memory.numbers(), &all);
-        self.profiles
-            .settle(Thing::Project, config_read.then_some(&*all.projects));
-        self.profiles
-            .settle(Thing::Scratch, self.scratch_ids().as_deref());
+        if config_read {
+            self.profiles.drop_projects_but(&all.projects);
+            self.profiles.adopt(Thing::Project, &all.projects);
+        }
+        self.profiles.adopt(Thing::Scratch, &all.scratches);
     }
 
     /// A page said `hello` with an install number: its profile as `welcome.profile` gives it. A new number gets a
@@ -922,6 +923,41 @@ impl Supervisor {
             Holder::Of(id) => vec![id],
             _ => self.default_profile().into_iter().collect(),
         }
+    }
+
+    /// The page's profile, when a terminal's `devtab add` without `--profile` would add to another.
+    pub fn missed_by_terminal(&self, profiles: &[String]) -> Option<String> {
+        let page = profiles.first()?;
+        (self.default_profile().as_ref() != Some(page)).then(|| page.clone())
+    }
+
+    /// The name of the profile a page's folder goes to, when the companion knows several.
+    pub fn name_among_several(&self, profiles: &[String]) -> Option<String> {
+        let several = self
+            .profiles
+            .read(|s| s.profiles.len() > 1)
+            .unwrap_or(false);
+        several.then(|| self.profiles.names(profiles))?.pop()
+    }
+
+    /// The profiles the menu bar offers for "Add Project": none while there is one or none, so that the menu asks
+    /// nothing it need not.
+    pub fn menu_bar_profiles(&self) -> Vec<MenuBarProfile> {
+        let target = self.default_profile();
+        let all = self
+            .profiles
+            .read(|s| {
+                s.profiles
+                    .iter()
+                    .map(|p| MenuBarProfile {
+                        id: p.id.clone(),
+                        name: p.name.clone(),
+                        target: target.as_ref() == Some(&p.id),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if all.len() > 1 { all } else { Vec::new() }
     }
 
     // -----------------------------------------------------------------------------------------------------------

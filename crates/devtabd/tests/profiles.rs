@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::{Harness, PROJECT, Page};
+use common::{Harness, MenuBar, PROJECT, Page};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse, TerminalPosition};
 use devtab_companion_api::envelope::ServerFrame;
 use serde_json::{Value, json};
@@ -763,6 +763,7 @@ fn a_new_number_gets_everything_or_the_person_is_asked() {
         ("project.state", json!({"project": PROJECT})),
         ("events.subscribe", json!({"project": PROJECT})),
         ("project.requestAdd", json!({"path": h.root})),
+        ("project.chooseFolder", json!({})),
         ("scratch.list", json!({})),
         (
             "scratch.write",
@@ -1064,11 +1065,10 @@ fn the_version_before_reads_its_own_files_and_what_it_adds_gets_a_profile_afterw
     let mut both = vec![outside, theirs];
     both.sort();
     assert_eq!(scratches(&second), both);
-    assert!(
-        !std::fs::read_to_string(h.sup.layout.profiles())
-            .unwrap()
-            .contains(&mine)
-    );
+    // The scratch the version before deleted is in no list and no count, though its id is still noted.
+    let listed = one.result("profiles.list", json!({}));
+    assert_eq!(listed["profiles"][0]["scratches"], 1);
+    assert!(!scratches(&one).contains(&mine));
     // With a chosen profile, only there.
     ok(admin(
         &h,
@@ -1303,4 +1303,280 @@ fn the_list_says_what_each_profile_has_and_where_the_next_folder_goes() {
     );
     let doctor = ok(admin(&h, AdminRequest::Doctor)).to_string();
     assert!(doctor.contains("browser profiles"), "{doctor}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The folder the person chooses in the companion's window (its refusals are in `tests/policy.rs`)
+
+fn asked(page: &Page) -> String {
+    page.result("project.chooseFolder", json!({}))["request"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_folder_chosen_for_a_page_is_in_its_profile_when_the_page_hears_of_it() {
+    let h = Harness::new("profiles-chosen");
+    let (one, second) = two(&h);
+    let beside = page_saying(&h, 13, TWO, json!({})).0;
+    rename(&h, &own(&second), "Work");
+    let mut bar = MenuBar::start(&h.sup);
+    for page in [&one, &second, &beside] {
+        drain(page);
+    }
+    // The answer comes before anything the window does, and the window says whose folder it will be.
+    let request = asked(&second);
+    assert!(
+        request.starts_with("w_") && request.len() == 12,
+        "{request}"
+    );
+    assert_eq!(bar.asked(), json!({"profile": "Work"}));
+    let app = repo(&h, "app");
+    bar.choose(&app);
+    let (before, ended) = second.until("project.folderChosen");
+    let id = h.id_of(&app).unwrap();
+    assert_eq!(
+        ended,
+        json!({"request": request, "outcome": "added", "id": id, "class": "view", "via": "dialog"})
+    );
+    assert_eq!(before, ["projects.changed"], "the list has it by now");
+    assert_eq!(projects(&second), std::slice::from_ref(&id));
+    assert_eq!(h.class_of(&id), ("view".into(), "dialog".into()));
+    // Another page of the profile hears of the project, not of the window; another profile's hears nothing.
+    assert_eq!(names(&drain(&beside)), ["projects.changed"]);
+    assert_eq!(names(&drain(&one)), Vec::<&str>::new());
+    assert_eq!(projects(&one), [PROJECT]);
+    assert!(h.server.calls().contains(&"open_project".to_owned()));
+    assert!(!h.journal().join("\n").contains("/app"));
+    // A folder the companion knows, chosen for a profile that does not hold it: its id and its rights as they are.
+    asked(&one);
+    assert_eq!(bar.asked().as_object().unwrap().len(), 1);
+    bar.choose(&app);
+    assert_eq!(one.until("project.folderChosen").1["id"], json!(id));
+    assert_eq!(projects(&one).len(), 2);
+    // And for one that holds it already: nothing changes, and it is no error.
+    drain(&one);
+    asked(&one);
+    bar.asked();
+    bar.choose(&app);
+    let (before, again) = one.until("project.folderChosen");
+    assert_eq!(
+        (&again["outcome"], &again["id"]),
+        (&json!("added"), &json!(id))
+    );
+    assert_eq!(before, Vec::<String>::new());
+    assert_eq!(projects(&one).len(), 2);
+}
+
+/// The page has its answer before the window is asked for, so that no choice, however fast, can come before it: here
+/// the program cannot be asked at all, and the answer comes all the same.
+#[cfg(unix)]
+#[test]
+fn the_answer_does_not_wait_for_the_window() {
+    let h = Harness::new("profiles-chosen-answer");
+    let (one, _second) = two(&h);
+    let (bar, way) = MenuBar::start_stuck(&h.sup);
+    drain(&one);
+    one.send(json!({"type": "call", "id": 7, "method": "project.chooseFolder", "params": {}}));
+    let first = one.recv();
+    assert!(
+        matches!(first, ServerFrame::Result { id: 7, .. }),
+        "{first:?}"
+    );
+    drop((bar, way));
+}
+
+/// However fast the person chooses, the page has its answer first, then the changed list, then how the window ended:
+/// here the program answers in the instant it is asked.
+#[test]
+fn the_answer_the_list_and_the_end_of_the_window_come_in_this_order() {
+    const ROUNDS: usize = 20;
+    let h = Harness::new("profiles-chosen-order");
+    let (one, _second) = two(&h);
+    let mut bar = MenuBar::start(&h.sup);
+    drain(&one);
+    let folders: Vec<PathBuf> = (0..ROUNDS).map(|n| repo(&h, &format!("app-{n}"))).collect();
+    let person = std::thread::spawn(move || {
+        for folder in folders {
+            bar.asked();
+            bar.choose(&folder);
+        }
+        bar
+    });
+    for round in 0..ROUNDS {
+        one.send(
+            json!({"type": "call", "id": 1000 + round, "method": "project.chooseFolder", "params": {}}),
+        );
+        let ServerFrame::Result { result, .. } = one.recv() else {
+            panic!("round {round}: the answer is not first");
+        };
+        let (before, ended) = one.until("project.folderChosen");
+        assert_eq!(before, ["projects.changed"], "round {round}");
+        assert_eq!(ended["request"], result["request"], "round {round}");
+        // What the event says is there already.
+        assert!(
+            projects(&one).contains(&ended["id"].as_str().unwrap().to_owned()),
+            "round {round}"
+        );
+    }
+    person.join().unwrap().end();
+}
+
+#[test]
+fn a_folder_chosen_has_the_rights_devtab_add_gives() {
+    let h = Harness::new("profiles-chosen-rights");
+    let (one, _second) = two(&h);
+    let work = h.dir.path().join("work");
+    let (chosen, typed) = (common::repo(&work, "chosen"), common::repo(&work, "typed"));
+    ok(h.admin_no_tty(
+        AdminRequest::Trust {
+            path: work.to_string_lossy().into_owned(),
+            name: None,
+            mode: None,
+            origin: devtab_companion_api::methods::CreatedVia::Terminal,
+            tty: false,
+        },
+        Some(&work),
+    ));
+    let mut bar = MenuBar::start(&h.sup);
+    asked(&one);
+    bar.asked();
+    bar.choose(&chosen);
+    let ended = one.until("project.folderChosen").1;
+    let added = ok(add(&h, &typed, &[]));
+    for of in [&ended, &added] {
+        assert_eq!(
+            (&of["class"], &of["via"]),
+            (&json!("mine"), &json!("location"))
+        );
+    }
+    // A folder that was made read-only by the person stays so.
+    let id = ended["id"].as_str().unwrap();
+    one.result("project.setView", json!({"project": id}));
+    asked(&one);
+    bar.asked();
+    bar.choose(&chosen);
+    let again = one.until("project.folderChosen").1;
+    assert_eq!(
+        (&again["class"], &again["via"]),
+        (&json!("view"), &json!("person"))
+    );
+}
+
+#[test]
+fn a_page_that_closed_meanwhile_still_gets_the_folder_and_the_person_hears_of_it() {
+    let h = Harness::new("profiles-chosen-closed");
+    let (one, second) = two(&h);
+    rename(&h, &own(&second), "Work");
+    let mut bar = MenuBar::start(&h.sup);
+    asked(&second);
+    bar.asked();
+    drop(second);
+    // The window is still the only one, also for the page that comes back.
+    let second = page_saying(&h, 14, TWO, json!({})).0;
+    assert_eq!(
+        second.code("project.chooseFolder", json!({})),
+        "confirmation-busy"
+    );
+    drain(&second);
+    drain(&one);
+    bar.choose(&repo(&h, "app"));
+    // Nobody hears the window's event: the page that came back hears of the project.
+    assert_eq!(second.until("projects.changed").0, Vec::<String>::new());
+    common::wait_until("the person was told", || !h.browser.notes().is_empty());
+    assert_eq!(
+        h.browser.notes(),
+        ["The project was added to the browser profile Work."]
+    );
+    assert_eq!(projects(&second).len(), 1);
+    assert_eq!(names(&drain(&one)), Vec::<&str>::new());
+    // A folder refused is said too, without its name; a window closed is not worth a word.
+    let refused = h.dir.path().join("plain");
+    std::fs::create_dir_all(&refused).unwrap();
+    for (id, answer, outcome) in [
+        (15, json!({"outcome": "chosen", "path": refused}), "refused"),
+        (16, json!({"outcome": "cancelled"}), "cancelled"),
+    ] {
+        let page = page_saying(&h, id, TWO, json!({})).0;
+        asked(&page);
+        bar.asked();
+        drop(page);
+        bar.answer(answer);
+        common::wait_until("the window ended", || {
+            h.journal_has_detail(&json!({ "outcome": outcome }))
+        });
+    }
+    common::wait_until("the person was told again", || h.browser.notes().len() == 2);
+    assert_eq!(
+        h.browser.notes()[1],
+        "The folder was not added: not a git repository (no .git in the folder)."
+    );
+}
+
+#[test]
+fn the_menu_bar_is_told_the_profiles_only_when_there_are_several() {
+    let h = Harness::new("profiles-menu-bar");
+    let state = || ok(admin(&h, AdminRequest::MenuBar));
+    assert!(state().get("profiles").is_none());
+    let (one, chosen) = new_page(&h, 11, ONE);
+    assert!(state().get("profiles").is_none(), "one asks nothing");
+    let (second, _) = new_page(&h, 12, TWO);
+    second.result("profile.choose", json!({}));
+    let (one, second) = ((own(&one), chosen["name"].clone()), own(&second));
+    rename(&h, &second, "Work");
+    ok(admin(
+        &h,
+        AdminRequest::ProfileUse {
+            profile: Some(one.0.clone()),
+            none: false,
+        },
+    ));
+    assert_eq!(
+        state()["profiles"],
+        json!([
+            {"id": one.0, "name": one.1, "target": true},
+            {"id": second, "name": "Work", "target": false}
+        ])
+    );
+}
+
+/// A chosen folder that was moved away is made anew, empty: each profile's scratches are its own again once it is
+/// back.
+#[test]
+fn scratches_whose_folder_was_away_at_a_start_keep_their_profiles() {
+    let mut h = Harness::new("profiles-folder-away");
+    let dir = h.home().join("notes");
+    ok(admin(
+        &h,
+        AdminRequest::ScratchDir {
+            dir: Some(dir.to_string_lossy().into_owned()),
+            reset: false,
+        },
+    ));
+    let (one, second) = two(&h);
+    let (mine, theirs) = (write_scratch(&one, "one"), write_scratch(&second, "two"));
+    drop((one, second));
+    let away = h.home().join("notes-away");
+    std::fs::rename(&dir, &away).unwrap();
+    h.restart(true);
+    let (one, _) = new_page(&h, 21, ONE);
+    let (second, _) = new_page(&h, 22, TWO);
+    for page in [&one, &second] {
+        assert_eq!(scratches(page), Vec::<String>::new());
+    }
+    assert!(dir.is_dir(), "made anew");
+    // The same while it is away: nothing that is not there is counted.
+    assert_eq!(
+        one.result("profiles.list", json!({}))["profiles"][0]["scratches"],
+        0
+    );
+    drop((one, second));
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::rename(&away, &dir).unwrap();
+    h.restart(true);
+    let (one, _) = new_page(&h, 31, ONE);
+    let (second, _) = new_page(&h, 32, TWO);
+    assert_eq!(scratches(&one), [mine]);
+    assert_eq!(scratches(&second), [theirs]);
 }

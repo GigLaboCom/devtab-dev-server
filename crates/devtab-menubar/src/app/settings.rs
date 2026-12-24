@@ -10,7 +10,7 @@
 use crate::app::Shortcuts;
 use crate::app::hotkey::Registration;
 use crate::app::recorder::{Recorder, RecorderEvent};
-use crate::app::system::{self, FilePanel};
+use crate::app::system::{self, Choose, FilePanel};
 use crate::worker::{self, Folder, FolderJob, Job, Shared};
 use devtab_companion_api::autostart;
 use devtab_companion_api::menubar::{Shortcut, ShortcutAction, System, TrayIconStyle, known_use};
@@ -265,7 +265,7 @@ impl SettingsView {
             return;
         }
         let (answer, answered) = async_channel::bounded::<system::Chosen>(1);
-        let Some(panel) = FilePanel::show("Use for Scratches", true, cx, move |dir| {
+        let Some(panel) = FilePanel::show("Use for Scratches", Choose::Folder, cx, move |dir| {
             let _ = answer.try_send(dir);
         }) else {
             self.folder_failed = Some("The window to choose a folder could not be made.".into());

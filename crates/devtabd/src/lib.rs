@@ -20,6 +20,7 @@ pub mod confirm;
 pub mod dirs;
 pub mod encodings;
 pub mod env;
+pub mod folder_window;
 pub mod git;
 pub mod graph;
 pub mod history_keep;

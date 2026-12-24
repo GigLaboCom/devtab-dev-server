@@ -1,9 +1,13 @@
-//! One request on `admin.sock`, as `devtab` sends it, and its answer. Only the worker's thread calls it: reaching the
-//! socket by its name changes the process's current folder (`layout::connect_in`), which nothing else here uses.
+//! One request on `admin.sock`, as `devtab` sends it, and its answer; and the one connection the program keeps, on
+//! which the supervisor asks for the window to choose a folder ([`FolderWindow`]). The worker's and the folder window's
+//! threads call it: reaching the socket by its name makes `run/` the process's current folder (`layout::connect_in`),
+//! the same for both, and nothing else here uses that folder.
 
 use devtab_companion_api::admin::{AdminRequest, AdminResponse};
+use devtab_companion_api::folder_window::{FOLDER_FRAME_BYTES, FolderAnswer, FolderAsk};
 use devtab_companion_api::frames::{read_frame, write_frame};
 use devtab_companion_api::layout::{ADMIN_SOCKET, Layout, connect_in};
+use devtab_companion_api::platform::net::UnixStream;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -25,6 +29,38 @@ pub enum Failure {
 /// Sends one request and returns the supervisor's answer. A request that asks for a confirmation is given up (the
 /// connection closes, which cancels it): the menu bar never confirms anything; none of its requests asks.
 pub fn ask(layout: &Layout, request: &AdminRequest) -> Result<Value, Failure> {
+    send(layout, request).map(|(_, result)| result)
+}
+
+/// The connection on which the supervisor asks for the window to choose a folder (`folder-window`). While it is open,
+/// a page may ask for the window; dropping it says that there is none.
+pub struct FolderWindow(UnixStream);
+
+impl FolderWindow {
+    /// Tells the supervisor that the program can show the window. An older one refuses the request.
+    pub fn open(layout: &Layout) -> Result<Self, Failure> {
+        let (stream, _) = send(layout, &AdminRequest::FolderWindow)?;
+        // A page may ask in a minute or never.
+        stream
+            .set_read_timeout(None)
+            .map_err(|_| Failure::NotRunning)?;
+        Ok(Self(stream))
+    }
+
+    /// The next request, waited for; `None` once the companion is gone.
+    pub fn asked(&mut self) -> Option<FolderAsk> {
+        let frame = read_frame(&mut self.0, FOLDER_FRAME_BYTES).ok()??;
+        serde_json::from_slice(&frame).ok()
+    }
+
+    /// How the window ended; false when the companion is gone.
+    pub fn answer(&mut self, answer: &FolderAnswer) -> bool {
+        serde_json::to_vec(answer)
+            .is_ok_and(|body| write_frame(&mut self.0, &body, FOLDER_FRAME_BYTES).is_ok())
+    }
+}
+
+fn send(layout: &Layout, request: &AdminRequest) -> Result<(UnixStream, Value), Failure> {
     let mut stream = connect_in(&layout.run(), ADMIN_SOCKET).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             Failure::Said("this process may not reach the companion's socket".into())
@@ -41,7 +77,7 @@ pub fn ask(layout: &Layout, request: &AdminRequest) -> Result<Value, Failure> {
         .flatten()
         .ok_or(Failure::NotRunning)?;
     match serde_json::from_slice::<AdminResponse>(&frame) {
-        Ok(AdminResponse::Ok { result }) => Ok(result),
+        Ok(AdminResponse::Ok { result }) => Ok((stream, result)),
         Ok(AdminResponse::Error { message, .. }) => Err(Failure::Said(message)),
         Ok(AdminResponse::Confirm { .. }) => Err(Failure::Said(
             "this needs a confirmation in the terminal: use `devtab`".into(),

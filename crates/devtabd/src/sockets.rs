@@ -272,6 +272,11 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         admin::terminal_mirror(sup, (title, *columns, *rows), &caller, stream);
         return;
     }
+    // So does the menu bar program's, for as long as it can show the window to choose a folder.
+    if matches!(request, Ok(AdminRequest::FolderWindow)) {
+        crate::folder_window::serve(sup, stream);
+        return;
+    }
     let (answer, stop) = match request {
         Ok(AdminRequest::Stop) => (
             AdminResponse::Ok {
@@ -282,16 +287,7 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         Ok(request) => {
             // What the system says about the caller: its current folder, and whether it has a terminal (which
             // must agree with what `devtab` says about its own input).
-            let says_tty = matches!(
-                request,
-                AdminRequest::Add { tty: true, .. }
-                    | AdminRequest::Trust { tty: true, .. }
-                    | AdminRequest::EnvPathAdd { tty: true, .. }
-                    | AdminRequest::EnvKeep { tty: true, .. }
-                    | AdminRequest::HistoryPurge { tty: true, .. }
-                    | AdminRequest::HistoryKeep { tty: true, .. }
-            );
-            let tty = says_tty && sys::has_controlling_tty(peer.pid) == Some(true);
+            let tty = says_tty(&request) && sys::has_controlling_tty(peer.pid) == Some(true);
             let caller = admin::AdminCaller {
                 cwd: sys::process_cwd(peer.pid),
                 sandboxed: peer.sandboxed,
@@ -334,6 +330,19 @@ pub fn admin_conn(sup: &Arc<Supervisor>, mut stream: UnixStream) {
         crate::sys::note_stopped(&sup.layout.stop_marker());
         crate::shutdown(sup);
     }
+}
+
+/// Whether `devtab` says that its input is a terminal.
+fn says_tty(request: &AdminRequest) -> bool {
+    matches!(
+        request,
+        AdminRequest::Add { tty: true, .. }
+            | AdminRequest::Trust { tty: true, .. }
+            | AdminRequest::EnvPathAdd { tty: true, .. }
+            | AdminRequest::EnvKeep { tty: true, .. }
+            | AdminRequest::HistoryPurge { tty: true, .. }
+            | AdminRequest::HistoryKeep { tty: true, .. }
+    )
 }
 
 fn answer_open(mut stream: &UnixStream, answer: &OpenAnswer) -> bool {

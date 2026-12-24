@@ -373,6 +373,11 @@ pub enum AdminRequest {
     /// in words and counts — never a project's name or a path — and the messages for the person it is to post as
     /// notifications, each given once ([`MenuBarState`]).
     MenuBar,
+    /// The menu bar program can show the window to choose a folder (`project.chooseFolder`; not journaled). After the
+    /// `ok` the connection stays open: the supervisor sends a [`crate::folder_window::FolderAsk`] when a page asks,
+    /// the program answers with a [`crate::folder_window::FolderAnswer`]. A chosen folder is added as `add` adds it,
+    /// read-only. Closing the connection says that there is no window any more.
+    FolderWindow,
     /// Ask the update's sources now, as the person asked (`devtab update --check`, the menu bar's "Check for
     /// Updates…"): a version this installation took back is offered again; nothing is downloaded here. `via` as in
     /// `TerminalSet`.
@@ -542,6 +547,20 @@ pub struct MenuBarState {
     /// The update (absent: an older supervisor; the menu then has no item of the update).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<Box<crate::updates::UpdateLine>>,
+    /// The browser profiles, when there are several, for the menu's "Add Project": the one place where the menu shows
+    /// what the person named (absent: one profile, none, or an older supervisor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<MenuBarProfile>,
+}
+
+/// A browser profile the menu bar can add a project to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuBarProfile {
+    pub id: String,
+    pub name: String,
+    /// The one a folder goes to when none is named (`devtab profile use`, else active last).
+    pub target: bool,
 }
 
 /// A message for the person, to post as a system notification.

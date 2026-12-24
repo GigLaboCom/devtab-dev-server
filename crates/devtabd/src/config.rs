@@ -706,6 +706,12 @@ pub fn new_notice_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("n_", taken)
 }
 
+/// A new id of a page's request for the window to choose a folder (`project.chooseFolder`): `w_` and 10 base32
+/// characters.
+pub fn new_window_id() -> std::io::Result<String> {
+    new_id("w_", &|_| false)
+}
+
 fn new_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     loop {

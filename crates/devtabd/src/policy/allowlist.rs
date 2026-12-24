@@ -450,6 +450,13 @@ pub const METHODS: &[MethodRule] = &[
         &["open_project"],
         classes::request_add,
     ),
+    // The folder is the person's, chosen in the system's window: the page names none (`crate::folder_window`).
+    row(
+        "project.chooseFolder",
+        Scope::Companion,
+        &["open_project"],
+        classes::choose_folder,
+    ),
     waiting(
         "project.requestMine",
         Scope::AnyProject,
@@ -841,6 +848,7 @@ pub fn of_a_profile(rule: &MethodRule) -> bool {
                 || [
                     "projects.list",
                     "project.requestAdd",
+                    "project.chooseFolder",
                     "profile.setName",
                     "profile.addProject",
                 ]
@@ -982,6 +990,7 @@ mod tests {
             "project.setView",
             "project.remove",
             "project.requestAdd",
+            "project.chooseFolder",
             "project.requestMine",
             "history.requestPurge",
             "openFile.forget",

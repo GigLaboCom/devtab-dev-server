@@ -1,6 +1,6 @@
 //! macOS: the services `cocoa` gives both implementations, under the names the GPUI application uses.
 
-use super::Chosen;
+use super::{Choose, Chosen};
 use crate::cocoa;
 use crate::tray_look::{self, Look, Surroundings};
 use crate::{TEMPLATE, TEMPLATE_SIDE};
@@ -176,7 +176,7 @@ impl FilePanel {
     /// Shows `NSOpenPanel` over the space in front, a full-screen browser's too; `done` gets the answer once.
     pub fn show(
         prompt: &str,
-        folders: bool,
+        what: Choose<'_>,
         _cx: &mut App,
         done: impl FnOnce(Chosen) + 'static,
     ) -> Option<Self> {
@@ -186,10 +186,12 @@ impl FilePanel {
                 done(Ok(file));
             }
         };
-        if folders {
-            cocoa::FilePanel::show_folder(prompt, answer)
-        } else {
-            cocoa::FilePanel::show(prompt, answer)
+        match what {
+            Choose::File => cocoa::FilePanel::show(prompt, answer),
+            Choose::Folder => cocoa::FilePanel::show_folder(prompt, None, answer),
+            Choose::ExistingFolder(sentence) => {
+                cocoa::FilePanel::show_folder(prompt, Some(sentence), answer)
+            }
         }
         .map(Self)
     }

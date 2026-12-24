@@ -17,7 +17,7 @@ Each project has a class:
 | `via` | Meaning |
 |---|---|
 | `terminal` | you ran `devtab add` (read-only) or `devtab add --write` (writable) |
-| `dialog` | the companion's window, after the page asked (no window in this version) |
+| `dialog` | you chose the folder in the window the page asked for (read-only) |
 | `location` | it lies in a [trusted folder](trusted-folders.md): writable, or read-only when the folder is |
 | `person` | you made it read-only (`devtab read-only`); a trusted folder does not make it writable again |
 
@@ -36,6 +36,24 @@ which browser profile the project went to; `--profile` names one, or several ([B
 The folder must be a git repository — a `.git` folder, or a worktree whose main repository is added (and writable,
 before the worktree can be) — on a local volume, and not your home folder, a folder above it, a folder inside
 `~/Library`, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.aws`, `~/.kube`, or a system folder.
+
+## Add without a terminal
+
+- **On the page:** Choose a folder… opens your system's window to choose a folder. Choose the project's folder — the one
+  with `.git` in it — and it is on the page at once, read-only (writable inside a writable trusted folder), in the browser
+  profile of that page.
+- **In the menu bar:** Add Project… opens the same window. With several browser profiles it is a submenu, Add Project To,
+  with the profiles' names; the one marked is where `devtab add` would put the folder ([The menu bar](menu-bar.md)).
+
+The rules are those of `devtab add` above. A folder that cannot be a project is refused with the reason and nothing
+changes; a folder that is a project already stays as it is, and joins the profile if it was not there. `devtab remove`
+undoes it.
+
+The window is shown by the companion's menu bar program, not by the page: the page never names a folder and does not see
+the path of the one you choose. One window is open at a time, for as long as you like; if you close the page meanwhile, the
+folder still goes to its profile and a notification says so. Closing the window without a folder counts as a "no"
+([below](#what-the-page-can-ask)). When the menu bar program is not running (`devtab menubar on` starts it), or the system
+has no such window, the page shows the command for a terminal instead.
 
 ## When you are asked to confirm
 
@@ -62,9 +80,10 @@ Adding read-only, making read-only and removing never ask.
 
 The page cannot add a project or make it writable on its own. It can **ask**:
 
+- **Choose a folder:** the system's window, in which you choose ([above](#add-without-a-terminal)).
 - **Add project** (with a folder's path): inside a trusted folder it is added at once (writable, or read-only in a
-  read-only folder). Elsewhere it needs the companion's own window — which this version does not have yet, so the
-  page shows you the command instead (`cd <folder> && devtab add`). For a folder inside another added project, or
+  read-only folder). Elsewhere it needs a confirmation in the companion's own window — which this version does not have
+  yet, so the page shows you the command instead (`cd <folder> && devtab add`). For a folder inside another added project, or
   one whose `.git` is a file, the window is needed even inside a trusted folder.
 - **Make writable**: at once inside a writable trusted folder (unless you made the project read-only); otherwise the
   window, or the command (`cd <folder> && devtab add --write`).
@@ -72,13 +91,16 @@ The page cannot add a project or make it writable on its own. It can **ask**:
   the companion when no other profile has it.
 - **Add a project another browser profile has**: at once, with the class it has.
 
-Whatever the reason the page's "Add project" is refused — no such folder, not a repository, not allowed — it gets
+Whatever the reason the page's "Add project" with a path is refused — no such folder, not a repository, not allowed — it gets
 the same answer, so that it cannot learn which folders exist on your machine.
 
-When the window comes, it is drawn by the companion, not by the page, and the page has no way to answer it. Cancel
-is the default; a window not answered in two minutes is a "no". After a "no", the page cannot ask about the same
-folder for 30 seconds; after three "no"s in ten minutes, the page's requests are refused until you run
+When the window of a confirmation comes, it is drawn by the companion, not by the page, and the page has no way to answer
+it. Cancel is the default; a window not answered in two minutes is a "no". After a "no", the page cannot ask about the
+same folder for 30 seconds; after three "no"s in ten minutes, the page's requests are refused until you run
 `devtab resume-requests`.
+
+Closing the window to choose a folder is not a "no": you can open it again at once. Only after you closed it five times in
+ten minutes does the page have to wait.
 
 ## Make read-only, list, remove
 

@@ -23,6 +23,7 @@ pub mod cursor;
 pub mod envelope;
 pub mod errors;
 pub mod events;
+pub mod folder_window;
 pub mod frames;
 pub mod layout;
 pub mod limits;

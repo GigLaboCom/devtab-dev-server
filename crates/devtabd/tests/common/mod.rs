@@ -666,6 +666,97 @@ impl devtabd::browser::BrowserSystem for NoBrowser {
     }
 }
 
+/// The menu bar program's end of `folder-window`: the test is the program, and the person at its window.
+pub struct MenuBar {
+    stream: devtabd::sys::UnixStream,
+    served: std::thread::JoinHandle<()>,
+}
+
+impl MenuBar {
+    /// Starts a program that can show the window; the supervisor knows it when this returns.
+    pub fn start(sup: &Arc<Supervisor>) -> Self {
+        let (ours, theirs) = devtabd::sys::UnixStream::pair().unwrap();
+        Self::served(sup, ours, theirs)
+    }
+
+    /// A program that reads nothing more, with no room left for the supervisor's next request, which therefore waits.
+    /// Also the supervisor's end, to be kept as long as the program is.
+    #[cfg(unix)]
+    pub fn start_stuck(sup: &Arc<Supervisor>) -> (Self, devtabd::sys::UnixStream) {
+        use std::io::Write as _;
+        let (ours, theirs) = devtabd::sys::UnixStream::pair().unwrap();
+        let mut way = theirs.try_clone().unwrap();
+        let bar = Self::served(sup, ours, theirs);
+        way.set_nonblocking(true).unwrap();
+        for size in [1024, 1] {
+            let full = loop {
+                if let Err(e) = way.write(&vec![0; size]) {
+                    break e;
+                }
+            };
+            assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock, "{full}");
+        }
+        way.set_nonblocking(false).unwrap();
+        (bar, way)
+    }
+
+    fn served(
+        sup: &Arc<Supervisor>,
+        mut ours: devtabd::sys::UnixStream,
+        theirs: devtabd::sys::UnixStream,
+    ) -> Self {
+        ours.set_read_timeout(Some(PATIENCE)).unwrap();
+        let before = sup.folder_window.programs();
+        let served = {
+            let sup = sup.clone();
+            std::thread::spawn(move || devtabd::folder_window::serve(&sup, theirs))
+        };
+        let answer = devtab_companion_api::frames::read_frame(&mut ours, 1 << 16).unwrap();
+        let answer: AdminResponse = serde_json::from_slice(&answer.unwrap()).unwrap();
+        assert_eq!(answer, AdminResponse::Ok { result: json!({}) });
+        wait_until("the supervisor knows the program", || {
+            sup.folder_window.programs() > before
+        });
+        Self {
+            stream: ours,
+            served,
+        }
+    }
+
+    /// The next request for the window, waited for.
+    pub fn asked(&mut self) -> Value {
+        let frame = devtab_companion_api::frames::read_frame(&mut self.stream, 1 << 16).unwrap();
+        serde_json::from_slice(&frame.expect("the connection is open")).unwrap()
+    }
+
+    pub fn answer(&mut self, answer: Value) {
+        devtab_companion_api::frames::write_frame(
+            &mut self.stream,
+            answer.to_string().as_bytes(),
+            1 << 16,
+        )
+        .unwrap();
+    }
+
+    /// The person chooses this folder.
+    pub fn choose(&mut self, folder: &Path) {
+        self.answer(json!({"outcome": "chosen", "path": folder}));
+    }
+
+    /// The program ends; the supervisor is done with it when this returns.
+    pub fn end(self) {
+        drop(self.stream);
+        self.served.join().unwrap();
+    }
+
+    /// The supervisor closed the connection.
+    pub fn closed(mut self) {
+        let frame = devtab_companion_api::frames::read_frame(&mut self.stream, 1 << 16);
+        assert!(!matches!(frame, Ok(Some(_))), "{frame:?}");
+        self.served.join().unwrap();
+    }
+}
+
 pub const PROJECT: &str = "p_abcdefgh23";
 
 impl Harness {
@@ -1315,6 +1406,18 @@ impl Page {
             .try_recv()
             .ok()
             .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+    }
+
+    /// Waits for an event of this name: the names of the events before it, and its data.
+    pub fn until(&self, wanted: &str) -> (Vec<String>, Value) {
+        let mut before = Vec::new();
+        loop {
+            match self.recv() {
+                ServerFrame::Event { name, data, .. } if name == wanted => return (before, data),
+                ServerFrame::Event { name, .. } => before.push(name),
+                other => panic!("not an event: {other:?}"),
+            }
+        }
     }
 
     /// The token of an `open.requested` event waiting now.

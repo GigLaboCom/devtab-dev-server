@@ -1,4 +1,23 @@
 {
+  "companion.folderWindow": {
+    "data": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`companion.state.folderWindow`, and the data of `companion.folderWindow`.",
+      "properties": {
+        "available": {
+          "description": "The menu bar program is running and can show the system's window to choose a folder: `project.chooseFolder`\nworks. Otherwise a folder is added by its path (`project.requestAdd`) or in a terminal (`devtab add`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "title": "FolderWindowState",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): the window to choose a folder can be shown now, or no longer (the menu bar program started or ended). The data is `companion.state.folderWindow`."
+  },
   "companion.paused": {
     "data": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -321,6 +340,210 @@
       "type": "object"
     },
     "summary": "The project's class or state changed (for example, its folder went missing), or — with no data — what `project.state` says changed after the page's `git.fetch` or `git.pull`: read it again."
+  },
+  "project.folderChosen": {
+    "data": {
+      "$defs": {
+        "FolderRefusal": {
+          "description": "Why a folder the person chose is not a project now.",
+          "oneOf": [
+            {
+              "const": "not-a-repository",
+              "description": "No `.git` in the folder: not a repository, or a folder inside one.",
+              "type": "string"
+            },
+            {
+              "const": "not-allowed",
+              "description": "The home folder or one above it, a private or system folder, or the companion's own state.",
+              "type": "string"
+            },
+            {
+              "const": "worktree",
+              "description": "`.git` is a file that names no main repository added before: a worktree of another repository, a submodule, or\na broken link.",
+              "type": "string"
+            },
+            {
+              "const": "network-volume",
+              "description": "The folder is on a network volume.",
+              "type": "string"
+            },
+            {
+              "const": "not-found",
+              "description": "The folder is no more.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "The companion could not check or keep it.",
+              "type": "string"
+            }
+          ]
+        },
+        "NoFolderWindow": {
+          "description": "Why there is no window to choose a folder.",
+          "oneOf": [
+            {
+              "const": "no-window",
+              "description": "The menu bar program is not running, or the system has no window to choose a folder.",
+              "type": "string"
+            },
+            {
+              "const": "busy",
+              "description": "The menu bar program shows another window to choose a file or a folder.",
+              "type": "string"
+            }
+          ]
+        },
+        "ProjectClass": {
+          "oneOf": [
+            {
+              "const": "view",
+              "description": "Read-only: the page reads, nothing more.",
+              "type": "string"
+            },
+            {
+              "const": "mine",
+              "description": "Writable: the page may also write files (and use git, in later versions).",
+              "type": "string"
+            }
+          ]
+        },
+        "Via": {
+          "description": "How the project got its class.",
+          "oneOf": [
+            {
+              "const": "terminal",
+              "description": "A command in the person's terminal (`devtab add`, `devtab add --write`).",
+              "type": "string"
+            },
+            {
+              "const": "dialog",
+              "description": "The companion's confirmation window, after the page asked.",
+              "type": "string"
+            },
+            {
+              "const": "location",
+              "description": "A trusted folder (`devtab trust`) the project lies in or was added through; `location` names the folder\n(null when it is no longer trusted).",
+              "type": "string"
+            },
+            {
+              "const": "person",
+              "description": "The person made it read-only (`devtab read-only`, `project.setView`); a trusted folder does not make it\nwritable again.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`project.folderChosen`: how the window of a `project.chooseFolder` ended. Treat an `outcome` or a `reason` you do\nnot know as a refusal: the lists may grow.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The person chose a folder, and it is in the profile of the page that asked: `projects.list` has it.",
+          "properties": {
+            "class": {
+              "$ref": "#/$defs/ProjectClass"
+            },
+            "id": {
+              "type": "string"
+            },
+            "outcome": {
+              "const": "added",
+              "type": "string"
+            },
+            "request": {
+              "description": "The answer of `project.chooseFolder`.",
+              "type": "string"
+            },
+            "via": {
+              "$ref": "#/$defs/Via"
+            }
+          },
+          "required": [
+            "outcome",
+            "request",
+            "id",
+            "class",
+            "via"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person closed the window without choosing a folder.",
+          "properties": {
+            "outcome": {
+              "const": "cancelled",
+              "type": "string"
+            },
+            "request": {
+              "description": "The answer of `project.chooseFolder`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "request"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The folder the person chose cannot be a project; nothing changed.",
+          "properties": {
+            "outcome": {
+              "const": "refused",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/FolderRefusal"
+            },
+            "request": {
+              "description": "The answer of `project.chooseFolder`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "request",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The window was not shown, or its program ended while it was open.",
+          "properties": {
+            "command": {
+              "description": "What the person can run in the folder in a terminal instead.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outcome": {
+              "const": "unavailable",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/NoFolderWindow"
+            },
+            "request": {
+              "description": "The answer of `project.chooseFolder`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "request",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "FolderChosen"
+    },
+    "summary": "Sent to one connection (`project` null), once after each answered `project.chooseFolder` of it: how the window ended. `added`: the folder is in the page's profile (`projects.changed` came before, unless it was there already); `cancelled`: the person closed the window; `refused`: the folder cannot be a project; `unavailable`: no window was shown, or its program ended."
   },
   "projects.changed": {
     "data": {

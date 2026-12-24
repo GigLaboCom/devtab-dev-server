@@ -20,6 +20,7 @@ use common::Canonical as _;
 
 use common::{TempDir, workspace};
 use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::folder_window::{FolderAsked, FolderChosen, FolderWindowState};
 use devtab_companion_api::layout::Layout;
 use devtab_companion_api::methods::{
     BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, Claimed, ClassResult, CommitMessages,
@@ -225,6 +226,7 @@ fn check_type(method: &str, frame: &Value) {
         "history.content" => serde_json::from_value::<HistoryContent>(result).is_ok(),
         "locations.list" => serde_json::from_value::<Vec<LocationSummary>>(result).is_ok(),
         "project.requestAdd" => serde_json::from_value::<RequestAdded>(result).is_ok(),
+        "project.chooseFolder" => serde_json::from_value::<FolderAsked>(result).is_ok(),
         "project.requestMine" | "project.setView" => {
             serde_json::from_value::<ClassResult>(result).is_ok()
         }
@@ -3268,6 +3270,117 @@ fn contract_vectors_of_the_browser_profiles() {
     write_or_compare(&vectors, h.dir.path());
 }
 
+/// The vectors of the window to choose a folder, on a harness of their own, the test in the place of the menu bar
+/// program: `project.chooseFolder` with its refusals, `project.folderChosen` for each way the window ends, and
+/// `companion.folderWindow` as the program starts and ends.
+#[test]
+fn contract_vectors_of_the_folder_window() {
+    const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
+    /// The ids the run gives: the window's request, a project's, and a profile's in the command.
+    fn normalise(v: Value) -> Value {
+        match v {
+            Value::Object(m) => Value::Object(
+                m.into_iter()
+                    .map(|(k, v)| {
+                        let v = match (k.as_str(), v) {
+                            ("request", Value::String(_)) => json!("w_<ID>"),
+                            ("id", Value::String(_)) => json!("p_<ID>"),
+                            ("command", Value::String(s)) => match s.split_once(" b_") {
+                                Some((command, _)) => json!(format!("{command} b_<ID>")),
+                                None => json!(s),
+                            },
+                            (_, v) => normalise(v),
+                        };
+                        (k, v)
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+    let h = common::Harness::new("contract-folder-window");
+    let page = |id: u64, install: &str| {
+        let hello = json!({"type": "hello", "extension": "1.7.0", "api": [1], "install": install, "profile": {}});
+        h.page_with(id, Some(EXTENSION), hello)
+    };
+    let first = page(2, "7c9e6679-7425-40de-944b-e07fc1f90ae7");
+    let second = page(3, "0b9f3a52-6a1d-4c1e-9b7a-3f1f0f6a2c11");
+    let mut vectors: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut next = 1;
+    let mut ask = |vectors: &mut BTreeMap<String, Vec<Value>>,
+                   page: &common::Page,
+                   params: Value,
+                   expected: &str| {
+        const METHOD: &str = "project.chooseFolder";
+        let response = serde_json::to_value(page.call(METHOD, params.clone())).unwrap();
+        check_type(METHOD, &response);
+        let code = response["error"]["code"].as_str().unwrap_or("ok");
+        assert_eq!(code, expected, "{response}");
+        let mut answered = normalise(response);
+        answered["id"] = json!(next);
+        let request = json!({"type": "call", "id": next, "method": METHOD, "params": params});
+        next += 1;
+        vectors
+            .entry(METHOD.into())
+            .or_default()
+            .push(json!({"request": request, "response": answered}));
+    };
+    let event = |vectors: &mut BTreeMap<String, Vec<Value>>, name: &str| {
+        let data = first.until(name).1;
+        assert!(
+            match name {
+                "project.folderChosen" =>
+                    serde_json::from_value::<FolderChosen>(data.clone()).is_ok(),
+                _ => serde_json::from_value::<FolderWindowState>(data.clone()).is_ok(),
+            },
+            "{data}"
+        );
+        let event = json!({"type": "event", "name": name, "project": null, "data": data});
+        vectors
+            .entry(name.into())
+            .or_default()
+            .push(json!({"event": normalise(event)}));
+    };
+    let v = &mut vectors;
+    ask(v, &second, json!({}), "profile-not-chosen");
+    second.result("profile.choose", json!({}));
+    ask(v, &second, json!({}), "confirmation-unavailable");
+    ask(v, &first, json!({}), "confirmation-unavailable");
+    let mut bar = common::MenuBar::start(&h.sup);
+    event(v, "companion.folderWindow");
+    ask(v, &first, json!({"path": "/w/app"}), "invalid-params");
+    let plain = h.dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for (n, answer) in [
+        json!({"outcome": "chosen", "path": common::repo(h.dir.path(), "app")}),
+        json!({"outcome": "chosen", "path": plain}),
+        json!({"outcome": "busy"}),
+        json!({"outcome": "cancelled"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ask(v, &first, json!({}), "ok");
+        if n == 0 {
+            ask(v, &second, json!({}), "confirmation-busy");
+        }
+        bar.asked();
+        bar.answer(answer);
+        event(v, "project.folderChosen");
+    }
+    // One was closed above; after the fifth in ten minutes the next one waits.
+    for _ in 1..devtabd::confirm::limits::WINDOWS_CLOSED {
+        first.result("project.chooseFolder", json!({}));
+        bar.asked();
+        bar.answer(json!({"outcome": "cancelled"}));
+        first.until("project.folderChosen");
+    }
+    ask(v, &first, json!({}), "rate-limited");
+    bar.end();
+    event(v, "companion.folderWindow");
+    write_or_compare(&vectors, h.dir.path());
+}
+
 /// `hello.json` before the terminal, in bytes: the terminal's methods, event and limits add at most 4 KiB to it.
 const HELLO_BEFORE_THE_TERMINAL: usize = 14_612;
 /// What the marks of the history add to `hello.json`, in bytes, at most: their methods, event and limits in each of
@@ -3281,6 +3394,10 @@ const THE_GROUPS: usize = 128;
 /// What the browser profiles add to `hello.json`, in bytes, at most: their four methods, event and limit in each of its
 /// three welcomes, and `profile` in the two of a page that names its install number.
 const THE_PROFILES: usize = 1024;
+
+/// What the window to choose a folder adds to `hello.json`, in bytes, at most: its method and two events in each of the
+/// three welcomes.
+const THE_FOLDER_WINDOW: usize = 512;
 
 /// `hello.json` before the update (within the terminal's budget), in bytes: the update's three methods, two events
 /// and one limit add at most 1 KiB to it.
@@ -3359,7 +3476,13 @@ fn welcome_size() {
     const { assert!(HELLO_BEFORE_THE_UPDATE <= HELLO_BEFORE_THE_TERMINAL + 4096) };
     assert!(
         hello.len()
-            <= HELLO_BEFORE_THE_UPDATE + 1024 + THE_MARKS + THE_RENAMES + THE_GROUPS + THE_PROFILES,
+            <= HELLO_BEFORE_THE_UPDATE
+                + 1024
+                + THE_MARKS
+                + THE_RENAMES
+                + THE_GROUPS
+                + THE_PROFILES
+                + THE_FOLDER_WINDOW,
         "hello.json is {} bytes",
         hello.len()
     );

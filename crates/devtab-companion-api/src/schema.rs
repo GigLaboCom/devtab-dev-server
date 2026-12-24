@@ -5,6 +5,7 @@
 use crate::envelope::{ClientFrame, ServerFrame};
 use crate::errors::ErrorCode;
 use crate::events::EVENTS;
+use crate::folder_window::FolderAsked;
 use crate::limits::Limits;
 use crate::methods::{
     BranchCreated, BranchDeleted, BranchRenamed, CheckedOut, CheckoutParams, ClaimParams, Claimed,
@@ -490,6 +491,15 @@ pub const METHODS: &[MethodInfo] = &[
                   after the person confirms in the companion's window; every refusal of the folder is `not-found`.",
         params: || schema_for!(RequestAddParams),
         result: || schema_for!(RequestAdded),
+        stream: None,
+    },
+    MethodInfo {
+        name: "project.chooseFolder",
+        scope: Scope::Companion,
+        summary: "Asks the companion to show the system's window to choose a folder. Takes nothing: the page names no \
+                  path. Answers at once that the window was asked for; `project.folderChosen` says how it ended.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(FolderAsked),
         stream: None,
     },
     MethodInfo {
@@ -1374,7 +1384,20 @@ fn classes_sections(s: &mut String) {
          answered within 120 seconds is a decline; `cancel` closes it. Inside a trusted folder, every refusal \
          of the folder by `project.requestAdd` — no such folder, not a repository, not allowed — is the same \
          `not-found`; outside the trusted folders, every path is answered alike before anything about it is looked \
-         at (in this version `confirmation-unavailable`), so that the answer never tells whether a path exists.\n\n",
+         at (in this version `confirmation-unavailable`), so that the answer never tells whether a path exists.\n\n\
+         **The window to choose a folder.** `project.chooseFolder` needs no confirmation: the person chooses the \
+         folder themselves, in the system's window that the companion's menu bar program shows. The page sends `{}`, \
+         gets `{\"request\":\"w_…\"}` at once, and `project.folderChosen` with that `request` when the window closed; it \
+         neither names a path nor answers the window. The folder is added as `devtab add` adds it: read-only, or with \
+         the rights of the trusted folder it lies in; one the companion knows keeps its id and its rights. It goes to \
+         the browser profile of the page that asked, also when that page has closed meanwhile (then nobody gets the \
+         event, and the menu bar program tells the person). The window has no time limit. There is one at a time \
+         (`confirmation-busy`). Closing it without a folder is no decline and turns nothing off; after five closed \
+         within ten minutes the next one is `rate-limited`, with `retryAfterMs`. \
+         While the menu bar program is not running, or the system has no such window, \
+         `companion.state.folderWindow.available` is false (`companion.folderWindow` tells a change) and the method \
+         answers `confirmation-unavailable` with `reason: no-window` and `command`, to run in the folder in a \
+         terminal: offer the path and the command then, not the window.\n\n",
     );
 }
 
@@ -2034,8 +2057,8 @@ fn profile_section(s: &mut String) {
          - `{\"state\":\"choose\",\"profiles\":[{\"id\":\"b_…\",\"name\":\"Work\",\"projects\":3,\"scratches\":5,\"seenMs\":…}]}` \
          — the number is new and there are other profiles. Ask the person and call `profile.choose`: `{}` makes a new, \
          empty profile, `{\"profile\":\"b_…\"}` continues as that one (the number joins it). Until then every method \
-         of projects, scratches and the terminal, and `project.requestAdd`, `profile.setName` and \
-         `profile.addProject`, answer `profile-not-chosen` with `reason: choose`.\n\
+         of projects, scratches and the terminal, and `project.requestAdd`, `project.chooseFolder`, \
+         `profile.setName` and `profile.addProject`, answer `profile-not-chosen` with `reason: choose`.\n\
          - `{\"state\":\"unavailable\"}` — the companion could not read which profile holds what. Methods of \
          projects, scratches and the terminal answer `internal`: a list is never shorter than it should be without \
          a word.\n\n\
@@ -2055,7 +2078,8 @@ fn profile_section(s: &mut String) {
          started in (`terminal.state`, `terminal.attach` and the rest: `session-gone` for another's); one started with \
          `devtab run` by every profile. `terminal.changed` counts the sessions this page sees.\n\n\
          **Adding and removing.** `project.requestAdd` adds to the page's profile; a folder the companion knows \
-         already is added at once, with its id, its rights and its history. `profile.addProject` does the same by the \
+         already is added at once, with its id, its rights and its history; so does `project.chooseFolder` with the \
+         folder the person chooses. `profile.addProject` does the same by the \
          id of a project of another profile, as `profiles.list` gives it. `project.remove` and `scratch.delete` take it \
          out of the page's profile; when no other profile holds it, the project leaves the companion and the scratch \
          is deleted, as before. A page of the profile hears `projects.changed` or `scratch.changed`; the other \

@@ -74,6 +74,20 @@
           }
         ]
       },
+      "FolderWindowState": {
+        "additionalProperties": false,
+        "description": "`companion.state.folderWindow`, and the data of `companion.folderWindow`.",
+        "properties": {
+          "available": {
+            "description": "The menu bar program is running and can show the system's window to choose a folder: `project.chooseFolder`\nworks. Otherwise a folder is added by its path (`project.requestAdd`) or in a terminal (`devtab add`).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "type": "object"
+      },
       "HistoryKeepState": {
         "additionalProperties": false,
         "description": "`companion.state.history`: the local history's term and size for every project without its own, and how many\nprojects have their own. Only the person changes them (`devtab history keep`).",
@@ -182,6 +196,10 @@
       "env": {
         "$ref": "#/$defs/EnvState"
       },
+      "folderWindow": {
+        "$ref": "#/$defs/FolderWindowState",
+        "description": "Whether the companion can show the window to choose a folder now (`project.chooseFolder`); a change is told with\n`companion.folderWindow`. Companions older than the window do not send it."
+      },
       "history": {
         "$ref": "#/$defs/HistoryKeepState",
         "description": "How long and how much local history is kept for every project without its own, and how many projects have\ntheir own. Companions older than the setting do not send it."
@@ -218,7 +236,8 @@
       "deletePolicy",
       "openFiles",
       "log",
-      "history"
+      "history",
+      "folderWindow"
     ],
     "title": "CompanionState",
     "type": "object"
