@@ -18,7 +18,7 @@
 //! here under this repository's licence.
 
 use crate::app::hotkey::{self, Meaning};
-use crate::app::keys::{self, Keys};
+use crate::app::keys;
 use devtab_companion_api::menubar::{Hotkey, Key, Named, System};
 use gpui::prelude::*;
 use gpui::{
@@ -312,7 +312,9 @@ impl Render for Recorder {
                 }),
             )
             .child(match (showing, prompt) {
-                (Some(chord), _) => Keys::new(hotkey::keystroke(chord), BETWEEN).into_any_element(),
+                (Some(chord), _) => {
+                    keys::badge(&hotkey::keystroke(chord), BETWEEN, cx).into_any_element()
+                }
                 (None, Some(prompt)) => div()
                     .text_sm()
                     .text_color(if listening { ring } else { muted })

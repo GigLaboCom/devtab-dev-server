@@ -7,7 +7,7 @@
 
 use devtab_companion_api::menubar::System;
 use gpui::prelude::*;
-use gpui::{App, Keystroke, Modifiers, SharedString, Window, div, relative};
+use gpui::{App, Keystroke, Modifiers, relative};
 use gpui_component::ActiveTheme as _;
 use gpui_component::kbd::Kbd;
 
@@ -37,35 +37,14 @@ pub fn spelled(stroke: &Keystroke, divider: &str) -> String {
     parts.join(divider)
 }
 
-/// The badge a shortcut is shown in: `Kbd`'s look, with the divider handed in.
-#[derive(IntoElement)]
-pub struct Keys {
-    stroke: Keystroke,
-    divider: SharedString,
-}
-
-impl Keys {
-    pub fn new(stroke: Keystroke, divider: impl Into<SharedString>) -> Self {
-        Self {
-            stroke,
-            divider: divider.into(),
-        }
-    }
-}
-
-impl RenderOnce for Keys {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
-            .text_color(cx.theme().foreground)
-            .bg(cx.theme().muted)
-            .py_0p5()
-            .px_1p5()
-            .rounded(cx.theme().radius)
-            .line_height(relative(1.2))
-            .text_sm()
-            .flex_shrink_0()
-            .child(spelled(&self.stroke, &self.divider))
-    }
+/// The badge a shortcut is shown in: `Kbd`'s, larger, in the colour of the text, with `divider` between the keys.
+pub fn badge(stroke: &Keystroke, divider: &str, cx: &App) -> Kbd {
+    Kbd::label(spelled(stroke, divider))
+        .text_color(cx.theme().foreground)
+        .px_1p5()
+        .rounded(cx.theme().radius)
+        .line_height(relative(1.2))
+        .text_sm()
 }
 
 #[cfg(test)]
