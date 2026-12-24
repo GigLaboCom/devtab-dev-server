@@ -111,6 +111,11 @@ impl Layout {
     pub fn browser(&self) -> PathBuf {
         self.root.join("browser.json")
     }
+    /// `profiles.json`: which projects and scratches each browser profile holds, the profiles' names and install
+    /// numbers, 0600. No earlier version reads it, and none of what it says is written anywhere else.
+    pub fn profiles(&self) -> PathBuf {
+        self.root.join("profiles.json")
+    }
     /// `scratch-languages.json`: the languages of the page's editor the last page named in `hello` (D62), which the
     /// menu bar's New Scratch… shows; absent until a page has named them, 0600.
     pub fn scratch_languages(&self) -> PathBuf {

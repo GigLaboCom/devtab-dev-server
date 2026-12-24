@@ -300,6 +300,8 @@ pub struct SessionLine {
     pub session: String,
     /// `page` or `person`.
     pub origin: &'static str,
+    /// The browser profile that sees it; `None`: every one.
+    pub owner: Option<String>,
     /// `running` or `exited`.
     pub state: &'static str,
     pub code: Option<i64>,
@@ -484,12 +486,14 @@ impl Terminals {
 
     /// Opens the person's shell in a new PTY.
     pub fn open(&self, start: Start, columns: u16, rows: u16) -> Result<Opened, TermError> {
-        self.open_with(start, columns, rows, None, false)
+        self.open_with(None, start, columns, rows, None, false)
     }
 
-    /// [`Terminals::open`] with the page's theme, for `COLORFGBG`, and with the shell's marks when `shell_marks`.
+    /// [`Terminals::open`] for a page of the browser profile `owner`, with the page's theme, for `COLORFGBG`, and with
+    /// the shell's marks when `shell_marks`.
     pub fn open_with(
         &self,
+        owner: Option<String>,
         start: Start,
         columns: u16,
         rows: u16,
@@ -524,7 +528,7 @@ impl Terminals {
         let mut reg = lock(&inner.registry);
         inner.prune(&mut reg);
         inner.check_room(&reg)?;
-        let mut opened = inner.spawn_page(&mut reg, &request, title)?;
+        let mut opened = inner.spawn_page(&mut reg, &request, title, owner)?;
         opened.marks = marks;
         Ok(opened)
     }
@@ -535,7 +539,7 @@ impl Terminals {
         let mut reg = lock(&self.inner.registry);
         self.inner.check_room(&reg)?;
         self.inner
-            .spawn_page(&mut reg, request, shell::shell_name(&request.program))
+            .spawn_page(&mut reg, request, shell::shell_name(&request.program), None)
     }
 
     /// The mirror of `devtab run`: a person's session fed by [`Mirror::push`].
@@ -549,6 +553,7 @@ impl Terminals {
         let session = Arc::new(Session {
             id,
             origin: Origin::Person,
+            owner: None,
             started_ms: inner.clock.now_ms(),
             title,
             pty: None,
@@ -867,6 +872,17 @@ impl Terminals {
         let mut reg = lock(&self.inner.registry);
         self.inner.prune(&mut reg);
         live(&reg)
+    }
+
+    /// Whose the running sessions are ([`SessionLine::owner`]): how many each browser profile sees.
+    pub fn live_owners(&self) -> Vec<Option<String>> {
+        let mut reg = lock(&self.inner.registry);
+        self.inner.prune(&mut reg);
+        reg.sessions
+            .iter()
+            .filter(|s| lock(&s.state).life == Life::Running)
+            .map(|s| s.owner.clone())
+            .collect()
     }
 
     /// What a change of the terminal's position does, by the position policy; how many sessions it ended.
@@ -1267,6 +1283,7 @@ fn line(s: &Session) -> SessionLine {
     SessionLine {
         session: s.id.clone(),
         origin: s.origin.as_str(),
+        owner: s.owner.clone(),
         state,
         code,
         title,
@@ -1376,6 +1393,7 @@ impl Inner {
         reg: &mut Registry,
         request: &PtyRequest,
         title: String,
+        owner: Option<String>,
     ) -> Result<Opened, TermError> {
         let host = lock(&self.pty).clone();
         let pty: Arc<dyn Pty> = Arc::from(host.spawn(request).map_err(TermError::PtyFailed)?);
@@ -1383,6 +1401,7 @@ impl Inner {
         let session = Arc::new(Session {
             id: id.clone(),
             origin: Origin::Page,
+            owner,
             started_ms: self.clock.now_ms(),
             title: title.clone(),
             pty: Some(pty.clone()),

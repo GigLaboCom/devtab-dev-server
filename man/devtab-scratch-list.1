@@ -4,15 +4,19 @@
 .SH NAME
 devtab\-scratch\-list \- List the scratches on disk with their files
 .SH SYNOPSIS
-\fBdevtab scratch list\fR [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdevtab scratch list\fR [\fB\-\-profile\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Prints each scratch the page keeps on disk: its id, its language, its size, when its text last changed, its name and its file. Changes nothing.
+Prints each scratch the page keeps on disk: its id, its language, its size, when its text last changed, its name, its file and the browser profiles that have it in (parentheses). With \-\-profile, only those of one profile. Changes nothing.
 .SH OPTIONS
+.TP
+\fB\-\-profile\fR \fI<NAME|ID>\fR
+Only the scratches of this browser profile: its name or id from `devtab profile list`
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
 Examples:
   $ devtab scratch list
+  $ devtab scratch list \-\-profile Work
 
-Exit codes: 0 done; 4 the companion is not running.
+Exit codes: 0 done; 1 no such browser profile; 4 the companion is not running.

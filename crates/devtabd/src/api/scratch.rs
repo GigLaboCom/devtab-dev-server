@@ -7,9 +7,15 @@
 //! (`too-large`); the write rate; free space on the state's volume (`disk-low`); then the folder, one operation at a
 //! time: the scratch is there (`not-found`), the count (`too-many-scratches`), the version (`conflict`). The journal
 //! names the scratch by its id, never its name or text; a write of the text alone leaves no line. Each change is
-//! told to every page after the answer (`scratch.changed`, `crate::scratch_events`).
+//! told to every page that sees the scratch after the answer (`scratch.changed`, `crate::scratch_events`).
+//!
+//! Which scratches a page sees is its browser profile's (`crate::profiles`): another's id is `not-found` before any
+//! of this (`super::profiles::refused`), a new one belongs to the page's profile, and a delete takes it out of that
+//! profile only while another holds it.
 
 use super::{Call, internal, invalid_field, params, to_value};
+use crate::changes::ChangeError;
+use crate::profiles::{Holder, Thing};
 use crate::scratches::{Entry, Refused};
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
 use devtab_companion_api::methods::{Empty, NoParams};
@@ -19,7 +25,7 @@ use devtab_companion_api::scratch::{
 };
 use serde_json::{Value, json};
 
-fn not_found() -> ErrorBody {
+pub fn not_found() -> ErrorBody {
     ErrorBody::new(ErrorCode::NotFound, "no such scratch")
 }
 
@@ -109,8 +115,7 @@ pub fn list(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
     let all = call
         .sup
-        .scratches
-        .list()
+        .scratches_seen(&call.sup.holder(&call.conn))
         .map_err(|e| refused(call, Refused::Io(e)))?;
     to_value(&all.into_iter().map(summary).collect::<Vec<_>>())
 }
@@ -174,14 +179,15 @@ pub fn write(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
             sup.writes.take()?;
             check_room(call)?;
             let entry = sup
-                .scratches
-                .create(
-                    name,
-                    language,
-                    p.text.as_bytes(),
-                    sup.limits.max_scratches,
-                    sup.clock.now_ms(),
-                )
+                .scratch_made(&sup.targets_of(&call.conn), || {
+                    sup.scratches.create(
+                        name,
+                        language,
+                        p.text.as_bytes(),
+                        sup.limits.max_scratches,
+                        sup.clock.now_ms(),
+                    )
+                })
                 .map_err(|e| refused(call, e))?;
             call.journal_detail(json!({"scratch": entry.summary.id, "new": true}));
             entry
@@ -246,12 +252,25 @@ pub fn delete(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let p: ScratchParams = params(raw)?;
     check_id(&p.id)?;
     call.sup.writes.take()?;
-    call.sup
-        .scratches
-        .delete(&p.id, call.sup.clock.now_ms())
+    let sup = call.sup.clone();
+    if let Holder::Of(profile) = sup.holder(&call.conn) {
+        sup.scratches.find(&p.id).map_err(|e| refused(call, e))?;
+        let still = sup
+            .profiles
+            .let_go(&profile, Thing::Scratch, &p.id)
+            .map_err(ChangeError::for_page)?;
+        if !still.is_empty() {
+            call.journal_detail(
+                json!({"scratch": p.id, "profile": profile, "stillIn": still.len()}),
+            );
+            call.after_reply(move || sup.scratch_left(&p.id, &profile));
+            return to_value(&Empty {});
+        }
+    }
+    sup.scratches
+        .delete(&p.id, sup.clock.now_ms())
         .map_err(|e| refused(call, e))?;
     call.journal_detail(json!({"scratch": p.id}));
-    let sup = call.sup.clone();
     call.after_reply(move || sup.scratch_gone(&p.id));
     to_value(&Empty {})
 }

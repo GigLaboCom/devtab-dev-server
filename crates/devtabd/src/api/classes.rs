@@ -6,6 +6,7 @@
 use super::conn::Cancel;
 use super::{Call, params, to_value};
 use crate::changes::{Caller, ChangeError, Ctx};
+use crate::profiles::Holder;
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::methods::{
     ClassResult, Empty, EnvCaptured, LocationSummary, NoParams, ProjectParams, RequestAddParams,
@@ -31,6 +32,7 @@ fn with_ctx<T>(call: &Call, f: impl FnOnce(&Ctx<'_>) -> T) -> T {
         caller: Caller::Browser,
         confirmer: confirmer.as_ref(),
         cancel: &call.cancel,
+        profiles: call.sup.targets_of(&call.conn),
     };
     f(&ctx)
 }
@@ -85,11 +87,18 @@ pub fn set_view(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     })
 }
 
+/// Out of the page's profile; out of the companion when no other holds it, or when the page has none.
 pub fn remove(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let _p: ProjectParams = params(raw)?;
     let id = call.project()?.id.clone();
-    with_ctx(call, |ctx| call.sup.remove(&id, "project.remove", ctx))
-        .map_err(ChangeError::for_page)?;
+    let from = match call.sup.holder(&call.conn) {
+        Holder::Of(profile) => Some(profile),
+        _ => None,
+    };
+    with_ctx(call, |ctx| {
+        call.sup.remove(&id, from.as_deref(), "project.remove", ctx)
+    })
+    .map_err(ChangeError::for_page)?;
     to_value(&Empty {})
 }
 

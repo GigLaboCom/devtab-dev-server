@@ -1,0 +1,50 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH devtab-profile 1  "devtab-profile " 
+.SH NAME
+devtab\-profile \- The browser profiles and what each shows: list them, name them, choose where new folders go
+.SH SYNOPSIS
+\fBdevtab profile\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+.SH DESCRIPTION
+One companion serves the extension of every browser profile you use, and each profile has its own projects and scratches: a folder added in one does not appear in the other. A profile is known by a number its page names when it connects; the companion never looks into the browser for it. The first time a new profile connects while others are known, its page asks whether it is new or continues as one of them.
+.PP
+It keeps things apart for you, it does not guard them: every profile is yours, on your machine. A project\*(Aqs class (read\-only or writable), its permissions to push, the trusted folders and the local history belong to the folder and are the same in every profile that has it.
+.PP
+  devtab profile list     the profiles: how many projects and scratches each has, when its page was seen
+  devtab profile rename   give one a name (the page\*(Aqs settings do the same)
+  devtab profile use      choose where `devtab add`, `devtab scratch new` and the menu bar put things
+  devtab profile clear    take out of one what another profile has too
+.PP
+`devtab add`, `devtab remove`, `devtab scratch new` and `devtab scratch list` take \-\-profile.
+.PP
+What changes on this machine: profiles.json in ~/Library/Application Support/DevTab.Dev/ (`list` changes nothing). No project folder and no scratch is touched.
+.PP
+To undo: each command\*(Aqs help says how.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.SH SUBCOMMANDS
+.TP
+devtab\-profile\-list(1)
+List the browser profiles and what each has
+.TP
+devtab\-profile\-rename(1)
+Give a browser profile a name
+.TP
+devtab\-profile\-use(1)
+Choose the browser profile new folders and scratches go to
+.TP
+devtab\-profile\-clear(1)
+Take out of a browser profile what another profile has too
+.TP
+devtab\-profile\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Examples:
+  $ devtab profile list
+  $ devtab profile rename DevTabDev\-3f2a Work
+  $ devtab profile use Work
+  $ devtab add \-\-profile Work
+
+Exit codes: 0 done; 1 no such profile; 3 a name the rules refuse, or one several profiles have; 4 the companion is not running.

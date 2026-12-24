@@ -22,6 +22,7 @@ use devtab_companion_api::admin::{
     AdminRequest, AdminResponse, BrowserKind, ExtensionChannel, WhenClosed,
 };
 use devtabd::browser::ProfileSearch;
+use devtabd::profiles::Thing;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -353,6 +354,54 @@ fn two_profiles_are_told_apart_by_the_install_number_and_the_answer_is_remembere
         "{stored}"
     );
     journal_is_clean(&h, &["Profile 2", INSTALL]);
+}
+
+#[test]
+fn what_one_browser_profile_holds_starts_the_browser_in_that_profile() {
+    const OTHER: &str = "other-install-number-0000";
+    let h = harness("browser-holders");
+    h.browser.search(ProfileSearch::List);
+    for (folder, install) in [("Default", INSTALL), ("Profile 2", OTHER)] {
+        let dir = profile(&h, chrome_data(), folder, Some(false));
+        settings_log(
+            &dir,
+            format!("\x01\x02companionInstall\"{install}\"").as_bytes(),
+        );
+    }
+    chrome(&h);
+    let asking = |install: &str| {
+        let mut hello = hello(Some(install));
+        hello["profile"] = json!({});
+        hello
+    };
+    // The first holds the project, the second a scratch; both are closed.
+    drop(h.page_with(3, Some(EXT), asking(INSTALL)));
+    let second = h.page_with(4, Some(EXT), asking(OTHER));
+    second.result("profile.choose", json!({}));
+    let scratch = second.result(
+        "scratch.write",
+        json!({"name": "a", "language": "plaintext", "text": "a"}),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(second);
+    std::fs::write(h.root.join("README.md"), "a\n").unwrap();
+    let folder = |answer: &Value| answer["browser"]["profile"].clone();
+    let _claimed = claims_on_launch(&h, EXT, hello(Some(INSTALL)));
+    assert_eq!(
+        folder(&open(&h, &h.root.join("README.md"))),
+        json!("Default")
+    );
+    let held = |thing, id: &str| {
+        let found = h.sup.choose_browser_for(Some((thing, id))).unwrap();
+        found.choice.unwrap().folder
+    };
+    assert_eq!(
+        held(Thing::Project, common::PROJECT).as_deref(),
+        Some("Default")
+    );
+    assert_eq!(held(Thing::Scratch, &scratch).as_deref(), Some("Profile 2"));
 }
 
 #[test]
@@ -922,6 +971,7 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         AdminRequest::ScratchNew {
             open: true,
             language: None,
+            profile: None,
         },
         None,
     ));
@@ -956,6 +1006,7 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         AdminRequest::ScratchNew {
             open: true,
             language: None,
+            profile: None,
         },
         None,
     ));
@@ -980,6 +1031,7 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         AdminRequest::ScratchNew {
             open: false,
             language: None,
+            profile: None,
         },
         None,
     ));
@@ -999,7 +1051,7 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         None,
     ));
     assert_eq!(code, "not-found");
-    let listed = ok(h.admin_no_tty(AdminRequest::ScratchList, None));
+    let listed = ok(h.admin_no_tty(AdminRequest::ScratchList { profile: None }, None));
     assert_eq!(listed.as_array().unwrap().len(), 3);
     // The page sees the same scratches, by id and without a path.
     let page = h.result("scratch.list", json!({}));
@@ -1011,6 +1063,7 @@ fn a_new_scratch_is_made_on_disk_and_the_page_starts_on_its_address() {
         AdminRequest::ScratchNew {
             open: false,
             language: None,
+            profile: None,
         },
         None,
     ));
@@ -1029,6 +1082,7 @@ fn a_new_scratch_takes_a_language_and_refuses_one_that_is_no_language_id() {
         AdminRequest::ScratchNew {
             open: false,
             language: Some("python".into()),
+            profile: None,
         },
         None,
     ));
@@ -1046,6 +1100,7 @@ fn a_new_scratch_takes_a_language_and_refuses_one_that_is_no_language_id() {
         AdminRequest::ScratchNew {
             open: false,
             language: Some("zig".into()),
+            profile: None,
         },
         None,
     ));
@@ -1055,6 +1110,7 @@ fn a_new_scratch_takes_a_language_and_refuses_one_that_is_no_language_id() {
             AdminRequest::ScratchNew {
                 open: false,
                 language: Some(bad.into()),
+                profile: None,
             },
             None,
         ));
@@ -1062,7 +1118,7 @@ fn a_new_scratch_takes_a_language_and_refuses_one_that_is_no_language_id() {
         assert!(message.contains("not a language id"), "{message}");
     }
     assert_eq!(
-        ok(h.admin_no_tty(AdminRequest::ScratchList, None))
+        ok(h.admin_no_tty(AdminRequest::ScratchList { profile: None }, None))
             .as_array()
             .unwrap()
             .len(),

@@ -36,7 +36,7 @@
     "response": {
       "error": {
         "code": "not-found",
-        "message": "no such opening: it was claimed already, it expired, or it is for another extension"
+        "message": "no such opening: it was claimed already, it expired, or it is for another extension or browser profile"
       },
       "id": 105,
       "type": "error"

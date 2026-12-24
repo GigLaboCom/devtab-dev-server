@@ -5,9 +5,10 @@ use crate::cli::{
     CompletionsArgs, DoctorArgs, EntryChoice, EnvArgs, EnvCommand, ExecutesMode, FilesArgs,
     FilesCommand, HistoryArgs, HistoryCommand, InitArgs, InstallHostArgs, IntegrateArgs,
     IntegrateCommand, JournalArgs, LineSeparatorMode, LogArgs, MenubarArgs, MenubarCommand,
-    OpenArgs, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs, ScratchArgs, ScratchCommand,
-    ScratchDirArgs, SecretsArgs, SecretsCommand, ServerArgs, ServerCommand, ServerGitMode, Shell,
-    StatusArgs, TerminalArgs, TerminalCommand, TrustArgs, UntrustArgs, WhenClosedChoice,
+    OpenArgs, ProfileArgs, ProfileCommand, PushAllowArgs, PushForgetArgs, ReadOnlyArgs, RemoveArgs,
+    ScratchArgs, ScratchCommand, ScratchDirArgs, SecretsArgs, SecretsCommand, ServerArgs,
+    ServerCommand, ServerGitMode, Shell, StatusArgs, TerminalArgs, TerminalCommand, TrustArgs,
+    UntrustArgs, WhenClosedChoice,
 };
 use crate::doctor;
 use crate::elevate;
@@ -154,6 +155,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::ReadOnly(a) => read_only(&layout, &a),
         Command::Remove(a) => remove(&layout, &a),
         Command::List => list(&layout),
+        Command::Profile(a) => profile(&layout, &a),
         Command::Trust(a) => trust(&layout, &a),
         Command::Untrust(a) => untrust(&layout, &a),
         Command::PushAllow(a) => push_allow(&layout, &a),
@@ -223,6 +225,7 @@ fn add(layout: &Layout, a: &AddArgs) -> Done {
             path: path.to_string_lossy().into_owned(),
             write: a.write,
             tty: elevate::has_terminal(),
+            profiles: a.profiles.clone(),
         },
     )?)?;
     let folder = added
@@ -264,7 +267,21 @@ fn add(layout: &Layout, a: &AddArgs) -> Done {
     } else {
         println!("The Projects page can read it. To undo: devtab remove (in the same folder)");
     }
+    if !added.new && !added.joined.is_empty() {
+        println!(
+            "Now in {} too, with the same class and history. To take it out of one: devtab remove --profile <name>",
+            in_profiles(&added.joined)
+        );
+    } else if !added.profiles.is_empty() {
+        println!("It is in {}.", in_profiles(&added.profiles));
+    }
     Ok(())
+}
+
+/// "the browser profile Work", "the browser profiles Work, Home".
+fn in_profiles(names: &[String]) -> String {
+    let s = if names.len() == 1 { "" } else { "s" };
+    format!("the browser profile{s} {}", names.join(", "))
 }
 
 pub(crate) fn project_key(project: &str) -> Result<String, Fail> {
@@ -337,17 +354,141 @@ fn push_forget(layout: &Layout, a: &PushForgetArgs) -> Done {
 }
 
 fn remove(layout: &Layout, a: &RemoveArgs) -> Done {
-    let v = admin(
+    let removed: devtab_companion_api::admin::Removed = parse(admin(
         layout,
         &AdminRequest::Remove {
             project: project_key(&a.project)?,
+            profile: a.profile.clone(),
         },
-    )?;
+    )?)?;
+    if !removed.still_in.is_empty() {
+        println!(
+            "Took {} out of {}. It stays in {}; `devtab add --profile <name>` in its folder brings it back.",
+            removed.id,
+            in_profiles(&removed.profiles),
+            in_profiles(&removed.still_in)
+        );
+        return Ok(());
+    }
+    let from = if removed.profiles.is_empty() {
+        String::new()
+    } else {
+        format!(" (it was in {})", in_profiles(&removed.profiles))
+    };
     println!(
-        "Removed {}. Its history stays (the server's index of it is deleted); `devtab add` in its folder brings it back.",
-        v["id"].as_str().unwrap_or_default()
+        "Removed {}{from}. Its history stays (the server's index of it is deleted); `devtab add` in its folder brings it back.",
+        removed.id
     );
     Ok(())
+}
+
+/// `devtab profile …`.
+fn profile(layout: &Layout, a: &ProfileArgs) -> Done {
+    use devtab_companion_api::profile::{ProfileCleared, ProfileLine};
+    match &a.command {
+        ProfileCommand::List => {
+            let list: Vec<ProfileLine> = parse(admin(layout, &AdminRequest::ProfileList)?)?;
+            if list.is_empty() {
+                println!(
+                    "No browser profiles yet: the first DevTab.Dev page that connects makes one."
+                );
+            }
+            for p in &list {
+                let seen = if p.connected {
+                    "connected".to_owned()
+                } else {
+                    ago(p.seen_ms)
+                };
+                println!(
+                    "{}  {:<20}  {:>3} projects  {:>4} scratches  {seen}",
+                    p.id, p.name, p.projects, p.scratches
+                );
+            }
+            if let Some(p) = list.iter().find(|p| p.target) {
+                let why = if p.used {
+                    "chosen; `devtab profile use --none` goes back to the one active last"
+                } else {
+                    "active last; `devtab profile use` chooses one"
+                };
+                eprintln!(
+                    "(a folder added without --profile goes to {}: {why})",
+                    p.name
+                );
+            }
+        }
+        ProfileCommand::Rename(r) => {
+            let p: ProfileLine = parse(admin(
+                layout,
+                &AdminRequest::ProfileRename {
+                    profile: r.profile.clone(),
+                    name: r.name.clone(),
+                },
+            )?)?;
+            println!("{} is now named {}.", p.id, p.name);
+        }
+        ProfileCommand::Use(u) => {
+            let p: Option<ProfileLine> = parse(admin(
+                layout,
+                &AdminRequest::ProfileUse {
+                    profile: u.profile.clone(),
+                    none: u.none,
+                },
+            )?)?;
+            match p {
+                Some(p) if p.used => println!(
+                    "Folders and scratches from this terminal and the menu bar go to {} ({}). To undo: devtab profile \
+                     use --none",
+                    p.name, p.id
+                ),
+                Some(p) => println!(
+                    "Folders and scratches from this terminal and the menu bar go to the browser profile active last: \
+                     {} ({}) now.",
+                    p.name, p.id
+                ),
+                None => println!("No browser profile is chosen, and none is known yet."),
+            }
+        }
+        ProfileCommand::Clear(c) => {
+            let c: ProfileCleared = parse(admin(
+                layout,
+                &AdminRequest::ProfileClear {
+                    profile: c.profile.clone(),
+                },
+            )?)?;
+            cleared(&c);
+        }
+    }
+    Ok(())
+}
+
+/// What `devtab profile clear` prints: what left the profile, and what stayed because no other has it.
+fn cleared(c: &devtab_companion_api::profile::ProfileCleared) {
+    let name = &c.profile.name;
+    if c.projects.is_empty() && c.scratches.is_empty() {
+        println!("Nothing left {name}: no other browser profile has what it has.");
+    } else {
+        println!(
+            "Out of {name}, still in another browser profile: {} projects, {} scratches.",
+            c.projects.len(),
+            c.scratches.len()
+        );
+    }
+    for p in &c.projects {
+        println!("  {p}");
+    }
+    for s in &c.scratches {
+        println!("  scratch {s}");
+    }
+    if !(c.projects_left.is_empty() && c.scratches_left.is_empty()) {
+        println!("Stays in {name}, the only browser profile that has it:");
+        for p in &c.projects_left {
+            println!("  {p}");
+        }
+        for s in &c.scratches_left {
+            println!("  scratch {s}");
+        }
+        println!("Remove these one by one: `devtab remove <folder>`, and a scratch on the page.");
+    }
 }
 
 fn list(layout: &Layout) -> Done {
@@ -357,8 +498,13 @@ fn list(layout: &Layout) -> Done {
     }
     for p in projects {
         let folder = p.location.map_or_default(|l| format!("  [{l}]"));
+        let profiles = if p.profiles.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", p.profiles.join(", "))
+        };
         println!(
-            "{}  {:<4}  {:<8}  {:<7}  {}{folder}",
+            "{}  {:<4}  {:<8}  {:<7}  {}{folder}{profiles}",
             p.id, p.class, p.via, p.state, p.display_path
         );
     }
@@ -730,8 +876,14 @@ fn ago(ms: u64) -> String {
 fn scratch_opened(o: &devtab_companion_api::scratch::ScratchOpened, made: bool) -> Done {
     let s = &o.scratch.scratch;
     if made {
+        let profiles = &o.scratch.profiles;
+        let place = if profiles.is_empty() {
+            String::new()
+        } else {
+            format!(", in {}", in_profiles(profiles))
+        };
         println!(
-            "Made the scratch {} ({}): {}",
+            "Made the scratch {} ({}): {}{place}",
             s.id, s.name, o.scratch.display_path
         );
     }
@@ -763,15 +915,28 @@ fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
             Ok(())
         }
         ScratchCommand::Dir(d) => scratch_dir(layout, d),
-        ScratchCommand::List => {
-            let list: Vec<ScratchListed> = parse(admin(layout, &AdminRequest::ScratchList)?)?;
+        ScratchCommand::List(only) => {
+            let list: Vec<ScratchListed> = parse(admin(
+                layout,
+                &AdminRequest::ScratchList {
+                    profile: only.profile.clone(),
+                },
+            )?)?;
             if list.is_empty() {
-                println!("No scratches on disk. Make one: devtab scratch new");
+                match &only.profile {
+                    None => println!("No scratches on disk. Make one: devtab scratch new"),
+                    Some(name) => println!("No scratches in the browser profile {name}."),
+                }
             }
             for l in list {
                 let s = &l.scratch;
+                let profiles = if l.profiles.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ({})", l.profiles.join(", "))
+                };
                 println!(
-                    "{}  {:<10}  {:>8} B  {:<10}  {}  {}",
+                    "{}  {:<10}  {:>8} B  {:<10}  {}  {}{profiles}",
                     s.id,
                     s.language,
                     s.size,
@@ -788,6 +953,7 @@ fn scratch(layout: &Layout, a: &ScratchArgs) -> Done {
                 &AdminRequest::ScratchNew {
                     open: !n.no_open,
                     language: n.language.clone(),
+                    profile: n.profile.clone(),
                 },
             )?)?;
             scratch_opened(&o, true)
@@ -3727,6 +3893,7 @@ fn init_environment_and_questions(layout: &Layout, a: &InitArgs) {
                     &AddArgs {
                         path: here,
                         write: false,
+                        profiles: Vec::new(),
                     },
                 ) {
                     println!("   not added: {m}");

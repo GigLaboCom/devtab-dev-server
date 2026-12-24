@@ -93,6 +93,16 @@ pub struct CompanionPaused {}
 #[serde(deny_unknown_fields)]
 pub struct CompanionResumed {}
 
+/// `profiles.changed`: a browser profile was made, chosen, renamed or cleared. `profile` is this page's own as it is
+/// now: keep its name when the person gave it later than the page's. Read `profiles.list` again if it is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfilesChanged {
+    /// The page's own profile; absent while it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::profile::OwnProfile>,
+}
+
 /// `scratch.changed`: a scratch on disk was made, written, renamed or deleted — by a page, by `devtab scratch new`
 /// or the menu bar's New Scratch…, by a change of the scratches' folder, or by an edit in the folder outside the page
 /// (the companion watches the folder). The same state is not sent twice. Read the scratch again (`scratch.read`) when
@@ -103,8 +113,8 @@ pub struct ScratchChanged {
     /// The scratch's id: `s_` and 10 base32 characters.
     #[schemars(regex(pattern = r"^s_[a-z2-7]{10}$"))]
     pub id: String,
-    /// The scratch is gone (deleted, or its file removed outside the page); `version`, `name` and `language` are
-    /// null then.
+    /// The scratch is gone (deleted, its file removed outside the page, or taken out of this page's profile only);
+    /// `version`, `name` and `language` are null then.
     pub deleted: bool,
     /// The version of its text now, as `scratch.list` gives it (a rename keeps it).
     pub version: Option<String>,
@@ -203,9 +213,15 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "projects.changed",
-        summary: "Sent to every connection (`project` null): a project was added or removed, a class changed, or a \
-                  trusted folder changed; read `projects.list` and `locations.list` again.",
+        summary: "Sent (`project` null) to every connection whose list it changes: a project was added or removed, a \
+                  class changed, or a trusted folder changed; read `projects.list` and `locations.list` again.",
         schema: || schemars::schema_for!(ProjectsChanged),
+    },
+    EventInfo {
+        name: "profiles.changed",
+        summary: "Sent to every connection (`project` null): a browser profile was made, chosen, renamed or cleared. \
+                  `profile` is the page's own as it is now (absent while it has none).",
+        schema: || schemars::schema_for!(ProfilesChanged),
     },
     EventInfo {
         name: "open.requested",
@@ -227,10 +243,10 @@ pub const EVENTS: &[EventInfo] = &[
     },
     EventInfo {
         name: "scratch.changed",
-        summary: "Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — \
+        summary: "Sent to every connection of the browser profiles that hold it (`project` null): a scratch on disk was made, written, renamed or deleted — \
                   by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the \
                   scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it \
-                  when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it \
+                  when `deleted` (also when only this page's profile gave it up). The same state is not sent twice. Its name in `welcome.events` tells the page it \
                   need not ask `scratch.list` on a timer.",
         schema: || schemars::schema_for!(ScratchChanged),
     },

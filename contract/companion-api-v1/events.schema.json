@@ -165,6 +165,63 @@
     },
     "summary": "Sent to one connection (`project` null): a person opened a file, or made or opened a scratch, and this page reported the latest focus (`page.activity`; for a scratch, only a page that named `scratch` in its `opens`); claim `token` with `openFile.claim`."
   },
+  "profiles.changed": {
+    "data": {
+      "$defs": {
+        "OwnProfile": {
+          "additionalProperties": false,
+          "description": "A page's own profile: the answer of `profile.choose` and `profile.setName`, the data of `profiles.changed`.",
+          "properties": {
+            "id": {
+              "description": "The companion's id: `b_` and 10 base32 characters.",
+              "pattern": "^b_[a-z2-7]{10}$",
+              "type": "string"
+            },
+            "name": {
+              "description": "The name in effect. When `named` is true and `namedMs` is later than the page's, the page keeps this one.",
+              "type": "string"
+            },
+            "named": {
+              "description": "The person gave the name; false: the companion made it from the install number.",
+              "type": "boolean"
+            },
+            "namedMs": {
+              "description": "When the person gave it (ms since the epoch); 0 when `named` is false.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "named",
+            "namedMs"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`profiles.changed`: a browser profile was made, chosen, renamed or cleared. `profile` is this page's own as it is\nnow: keep its name when the person gave it later than the page's. Read `profiles.list` again if it is shown.",
+      "properties": {
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OwnProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The page's own profile; absent while it has none."
+        }
+      },
+      "title": "ProfilesChanged",
+      "type": "object"
+    },
+    "summary": "Sent to every connection (`project` null): a browser profile was made, chosen, renamed or cleared. `profile` is the page's own as it is now (absent while it has none)."
+  },
   "project.changed": {
     "data": {
       "$defs": {
@@ -273,7 +330,7 @@
       "title": "ProjectsChanged",
       "type": "object"
     },
-    "summary": "Sent to every connection (`project` null): a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again."
+    "summary": "Sent (`project` null) to every connection whose list it changes: a project was added or removed, a class changed, or a trusted folder changed; read `projects.list` and `locations.list` again."
   },
   "scratch.changed": {
     "data": {
@@ -282,7 +339,7 @@
       "description": "`scratch.changed`: a scratch on disk was made, written, renamed or deleted — by a page, by `devtab scratch new`\nor the menu bar's New Scratch…, by a change of the scratches' folder, or by an edit in the folder outside the page\n(the companion watches the folder). The same state is not sent twice. Read the scratch again (`scratch.read`) when\n`version` is not the one the page has; drop it when `deleted`.",
       "properties": {
         "deleted": {
-          "description": "The scratch is gone (deleted, or its file removed outside the page); `version`, `name` and `language` are\nnull then.",
+          "description": "The scratch is gone (deleted, its file removed outside the page, or taken out of this page's profile only);\n`version`, `name` and `language` are null then.",
           "type": "boolean"
         },
         "id": {
@@ -319,7 +376,7 @@
       "title": "ScratchChanged",
       "type": "object"
     },
-    "summary": "Sent to every connection (`project` null): a scratch on disk was made, written, renamed or deleted — by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it when `deleted`. The same state is not sent twice. Its name in `welcome.events` tells the page it need not ask `scratch.list` on a timer."
+    "summary": "Sent to every connection of the browser profiles that hold it (`project` null): a scratch on disk was made, written, renamed or deleted — by a page (the one that wrote it too), from the terminal or the menu bar, by a change of the scratches' folder, or outside the page in the folder; read it again when `version` changed, drop it when `deleted` (also when only this page's profile gave it up). The same state is not sent twice. Its name in `welcome.events` tells the page it need not ask `scratch.list` on a timer."
   },
   "server.restarted": {
     "data": {

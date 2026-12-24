@@ -1,7 +1,8 @@
 //! The handshake (§4.2): the first frame must be `hello`; the companion answers `welcome` with the API version
 //! both speak, its methods and limits — or `unsupported-version` and closes. An install number in `hello` is noted
 //! for the origin the relay named, and so are the languages of the page's editor (`hello.languages`, D62): the last
-//! list is what the menu bar's New Scratch… offers.
+//! list is what the menu bar's New Scratch… offers. The number is also the page's browser profile
+//! (`crate::profiles`), settled before the answer: `welcome.profile` says which, or that the person has to choose.
 
 use super::Flow;
 use super::conn::Conn;
@@ -19,6 +20,7 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         install,
         languages,
         extension,
+        profile,
     } = frame
     else {
         conn.send(&ServerFrame::Error {
@@ -43,6 +45,11 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         .status()
         .version
         .unwrap_or_else(|| devtab_server_client::pin::Pin::pinned().version);
+    // Kept only for an origin the relay named; a malformed number is no number.
+    let install = install.filter(|i| conn.origin().is_some() && crate::browser::valid_install(i));
+    let profile = install
+        .as_deref()
+        .map(|i| Box::new(sup.profile_arrived(conn, i, profile)));
     conn.send(&ServerFrame::Welcome(Welcome {
         companion: COMPANION_VERSION.to_owned(),
         api: chosen,
@@ -51,11 +58,11 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         methods: sup.offered_methods(),
         events: devtab_companion_api::events::event_names(),
         limits: sup.limits.announced(),
+        profile,
     }));
     conn.greeted.store(true, Ordering::SeqCst);
     sup.hub.register(conn);
-    // The install number tells which browser profile holds this page's extension (`crate::browser`); kept only for
-    // an origin the relay named.
+    // The install number tells which browser profile holds this page's extension (`crate::browser`).
     if let (Some(install), Some(origin)) = (install, conn.origin()) {
         sup.saw_install(&origin, &install);
     }

@@ -37,7 +37,8 @@ Five programs, all installed for one user:
   origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
   asks launchd to start it — it never starts it itself.
 - **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
-  (`devtab add [--write]`, `devtab read-only`, `devtab remove`), trusted folders (`devtab trust`, `devtab untrust`),
+  (`devtab add [--write]`, `devtab read-only`, `devtab remove`), which browser profile shows what (`devtab profile
+  list|rename|use|clear`, `--profile`), trusted folders (`devtab trust`, `devtab untrust`),
   the environment for git hooks (`devtab env capture|show|path-add|keep`), local history
   (`devtab history purge|exclude|include`), opening one file outside the projects on the page (`devtab open`,
   `devtab files list|forget|policy`), the browser it starts when no page is open (`devtab browser
@@ -61,7 +62,11 @@ Five programs, all installed for one user:
   same program is the companion's tray icon (the desktop's tray, the notification area), started by its systemd user
   unit or its task of the Task Scheduler.
 
-Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, the server's
+Several browser profiles may use one companion; each has its own set of projects and scratches
+([docs/guide/profiles.md](guide/profiles.md)).
+
+Everything the companion keeps is in `~/Library/Application Support/DevTab.Dev/`: its configuration, which browser
+profile has what (`profiles.json`), the server's
 state (local history), its own copies of files (`snapshots/`, by default five working days and 512 MiB a project,
 `devtab history keep`; up to 2 GiB in all, never secrets), the last commit
 messages of each project (`messages/`), its journal and its debug log (`logs/`, set in `logging.toml`:

@@ -37,6 +37,7 @@ use crate::methods::{
     TerminalOpenPathParams, TerminalPathFoundIn, TerminalPathOpened, TerminalPathResolved,
     TerminalReadImageParams, TerminalResolvePathParams,
 };
+use crate::profile::{OwnProfile, ProfileChooseParams, ProfileSetNameParams, ProfilesList};
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
 };
@@ -140,7 +141,7 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "projects.list",
         scope: Scope::Companion,
-        summary: "The added projects with their class, branch and state.",
+        summary: "The projects of the page's profile with their class, branch and state.",
         params: || schema_for!(NoParams),
         result: || schema_for!(Vec<ProjectSummary>),
         stream: None,
@@ -511,9 +512,46 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "project.remove",
         scope: Scope::AnyProject,
-        summary: "Removes a project from the companion at once; nothing in its folder is touched, its history stays.",
+        summary: "Removes a project from the page's profile at once, and from the companion when no other profile holds \
+                  it; nothing in its folder is touched, its history stays.",
         params: || schema_for!(ProjectParams),
         result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
+        name: "profiles.list",
+        scope: Scope::Companion,
+        summary: "The browser profiles the companion knows, each with its name, its projects and how many scratches it \
+                  holds, and which one is the page's. Answers before a profile is chosen too.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(ProfilesList),
+        stream: None,
+    },
+    MethodInfo {
+        name: "profile.choose",
+        scope: Scope::Companion,
+        summary: "What the person answered when `welcome.profile` was `choose`: continue as `profile` (the page's \
+                  install number joins it), or without it a new, empty profile.",
+        params: || schema_for!(ProfileChooseParams),
+        result: || schema_for!(OwnProfile),
+        stream: None,
+    },
+    MethodInfo {
+        name: "profile.setName",
+        scope: Scope::Companion,
+        summary: "Gives the page's own profile the name the person typed; `namedMs` of the answer is the time to keep \
+                  with it.",
+        params: || schema_for!(ProfileSetNameParams),
+        result: || schema_for!(OwnProfile),
+        stream: None,
+    },
+    MethodInfo {
+        name: "profile.addProject",
+        scope: Scope::Companion,
+        summary: "Adds a project another profile holds (`profiles.list`) to the page's own, with its id, class and \
+                  history as they are.",
+        params: || schema_for!(ProjectParams),
+        result: || schema_for!(RequestAdded),
         stream: None,
     },
     MethodInfo {
@@ -770,7 +808,7 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "scratch.list",
         scope: Scope::Companion,
-        summary: "The scratches the companion keeps on disk, by name; each with its id and the version of its text.",
+        summary: "The scratches of the page's profile on disk, by name; each with its id and the version of its text.",
         params: || schema_for!(NoParams),
         result: || schema_for!(Vec<ScratchSummary>),
         stream: None,
@@ -805,7 +843,8 @@ pub const METHODS: &[MethodInfo] = &[
         name: "scratch.delete",
         scope: Scope::Companion,
         summary: "Deletes a scratch: it leaves the list at once, and its file is kept in the companion's folder \
-                  of deleted scratches for a while (see Scratches).",
+                  of deleted scratches for a while (see Scratches); one another profile holds too leaves only this \
+                  page's list.",
         params: || schema_for!(ScratchParams),
         result: || schema_for!(Empty),
         stream: None,
@@ -1211,6 +1250,7 @@ fn topic_sections(s: &mut String) {
     history_section(s);
     renames_section(s);
     open_files_section(s);
+    profile_section(s);
     scratch_section(s);
     pause_section(s);
     log_section(s);
@@ -1293,6 +1333,10 @@ fn handshake_paragraph(s: &mut String) {
          rule is not kept (the list before stays) and `hello` is answered the same; a field of another shape makes the \
          frame invalid, as any frame. Send it in every `hello`: the page's languages are the truth, and its names \
          follow the page's language.\n\n\
+         `profile` (optional; older pages omit it) says that the page can ask the person which browser profile it is, \
+         and carries the name the person gave it (see Browser profiles). An older companion refuses a `hello` with a \
+         field it does not know (`invalid-params`, and the connection closes): connect again without the field, and \
+         send it again once `welcome.limits` has `maxProfileNameChars`.\n\n\
          `welcome.events` lists every event this companion sends; a companion older than the field sends none. \
          `scratch.changed` among them means the page hears every change of a scratch on disk and need not ask \
          `scratch.list` on a timer (see Scratches).\n\n",
@@ -1974,6 +2018,55 @@ fn pause_section(s: &mut String) {
     );
 }
 
+/// The section of `docs/api.md` about browser profiles (`profiles.list`, `profile.*`).
+fn profile_section(s: &mut String) {
+    s.push_str("## Browser profiles\n\n");
+    s.push_str(
+        "One companion serves the extension of several browser profiles; each has its own set of projects and \
+         scratches. A profile is recognised by `hello.install`. The number is the page's own word, so this is a \
+         convenience for one person with several profiles, not a boundary between two people: a folder's rights (its \
+         class, its pushes, the trusted folder it lies in), the terminal's position and the local history are the \
+         same in every profile that holds the folder.\n\n\
+         **In the handshake.** A page that can ask the person sends `profile` in `hello`, `{}` or \
+         `{\"name\":\"Work\",\"namedMs\":1700000000000}` when the person named it, and reads `welcome.profile`:\n\n\
+         - `{\"state\":\"chosen\",\"id\":\"b_…\",\"name\":\"Work\",\"named\":true,\"namedMs\":…}` — the page's own \
+         profile. A new install number gets one at once when there is no other profile: it holds everything there is.\n\
+         - `{\"state\":\"choose\",\"profiles\":[{\"id\":\"b_…\",\"name\":\"Work\",\"projects\":3,\"scratches\":5,\"seenMs\":…}]}` \
+         — the number is new and there are other profiles. Ask the person and call `profile.choose`: `{}` makes a new, \
+         empty profile, `{\"profile\":\"b_…\"}` continues as that one (the number joins it). Until then every method \
+         of projects, scratches and the terminal, and `project.requestAdd`, `profile.setName` and \
+         `profile.addProject`, answer `profile-not-chosen` with `reason: choose`.\n\
+         - `{\"state\":\"unavailable\"}` — the companion could not read which profile holds what. Methods of \
+         projects, scratches and the terminal answer `internal`: a list is never shorter than it should be without \
+         a word.\n\n\
+         A new number of a page that sends no `profile` in `hello` (an older extension) gets a profile that holds \
+         everything there is, as before. A page that names no install number has no `welcome.profile` and sees every \
+         project, scratch and session.\n\n\
+         **The name.** A profile the person did not name is `DevTabDev-` and 4 characters of the hash of its number (6 \
+         when another profile has that name). A name follows the rules of a scratch's (at most \
+         `limits.maxProfileNameChars` characters). The page keeps the person's name with its time and sends both in \
+         every `hello`; `devtab profile rename` changes it in the companion. Of the two the later counts: when `named` \
+         is true and `namedMs` is later than the page's own, the page takes the companion's name. An open page hears of \
+         it with `profiles.changed`, whose `profile` is the page's own profile as it is now; a closed one in its next \
+         `welcome`. A name in `hello` that breaks a rule is not kept, and the connection goes on.\n\n\
+         **What another profile holds is unknown to this one.** `projects.list` and `scratch.list` do not have it; a \
+         call that names such a project or scratch answers `not-found`, as for an id that never was; no event tells of \
+         it; a path in a terminal's output is in no project. A terminal session is seen by the profile it was \
+         started in (`terminal.state`, `terminal.attach` and the rest: `session-gone` for another's); one started with \
+         `devtab run` by every profile. `terminal.changed` counts the sessions this page sees.\n\n\
+         **Adding and removing.** `project.requestAdd` adds to the page's profile; a folder the companion knows \
+         already is added at once, with its id, its rights and its history. `profile.addProject` does the same by the \
+         id of a project of another profile, as `profiles.list` gives it. `project.remove` and `scratch.delete` take it \
+         out of the page's profile; when no other profile holds it, the project leaves the companion and the scratch \
+         is deleted, as before. A page of the profile hears `projects.changed` or `scratch.changed`; the other \
+         profiles hear nothing.\n\n\
+         **From the person.** `devtab add`, `devtab scratch new`, the menu bar and \"Open With\" use the profile named \
+         with `--profile`, else the one of `devtab profile use`, else the one whose page was active last \
+         (`page.activity`, then the last connected). An opening of a project's file or of a scratch goes to a page of a \
+         profile that holds it; `openFile.claim` of another profile's page answers `not-found` and leaves the token.\n\n",
+    );
+}
+
 /// The section of `docs/api.md` about scratches on disk (`scratch.*`).
 fn scratch_section(s: &mut String) {
     s.push_str("## Scratches\n\n");
@@ -2013,7 +2106,7 @@ fn scratch_section(s: &mut String) {
          then, and a later claim is `not-found`), the companion starts the browser and profile an opening would \
          start, at `#/projects/scratches/<id>`. A page that did not name `scratch` is never given a scratch's \
          opening, not even by `openFile.pending`. `devtab scratch list` shows the scratches with their files.\n\n\
-         **Told at once.** Every change of a scratch is sent to every connection as `scratch.changed` \
+         **Told at once.** Every change of a scratch is sent to every connection that sees it as `scratch.changed` \
          (`project` null): `{\"id\",\"deleted\",\"version\",\"name\",\"language\"}`, the last three null when \
          `deleted`. It comes after the answer of the call that made the change (to the page that made it, too), and \
          for a scratch made from the terminal or the menu bar before its opening. A change made outside the page \
@@ -2529,6 +2622,10 @@ mod tests {
                 // The `renames` of the history's feeds is a flag: the history across the renames the page made,
                 // which names no folder.
                 if ["history.file", "history.project"].contains(&m.name) && name == "renames" {
+                    continue;
+                }
+                // The `name` of `profile.setName` is the person's name of their browser profile, kept by the companion.
+                if m.name == "profile.setName" && name == "name" {
                     continue;
                 }
                 // The `mode` of `git.checkout` is how changes in a switch's way are moved aside (`smart` or

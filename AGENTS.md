@@ -76,7 +76,16 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   supervisor and the menu bar program rewrite at their start (`FILES` of `crates/devtab-update/src/install/state_before.rs`)
   are kept before an update's swap and put back on a rollback; a new such file goes into that list. The large stores
   — the history's copies, the scratches, the journal, the logs, the server's folders, `update-state.json` — change
-  their format only by adding, so that the previous released version still reads them.
+  their format only by adding, so that the previous released version still reads them. So does `profiles.json`, which is
+  not in that list: a rollback would delete it, and what it holds must be there after the next update.
+- **A new limit is not written to `config.toml` at its default** (`LIMITS_SINCE_THE_LAST_VERSION` in
+  `crates/devtabd/src/config.rs`): the previous version refuses the whole file for a name it does not know.
+- **Which browser profile holds what is only in `profiles.json`** (`crates/devtabd/src/profiles.rs`), never a field of
+  `config.toml` or of a scratch's record. One check before every handler (`api::profiles::refused`, the methods of
+  `allowlist::of_a_profile`) answers what another profile holds as what does not exist; a new method that names a project,
+  a scratch or a session by another field goes through it too, and a new event about one is sent only to the pages that see
+  it. A page takes a scratch missing from `scratch.list` for deleted: when a list cannot be known, answer an error, never a
+  shorter list. It is a convenience, not a boundary: never lean a permission on it.
 - **`unsafe` lives in the supervisor's system files `crates/devtabd/src/sys/macos.rs`, `sys/linux.rs` and
   `sys/windows.rs` (with its modules `sys/windows/registry.rs` and `sys/windows/recycle.rs`; on Windows also the
   supervisor's own console, its stderr and the sign-in a stop names), in the helper's Cocoa module

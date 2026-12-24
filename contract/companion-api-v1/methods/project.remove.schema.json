@@ -23,5 +23,5 @@
     "type": "object"
   },
   "scope": "project",
-  "summary": "Removes a project from the companion at once; nothing in its folder is touched, its history stays."
+  "summary": "Removes a project from the page's profile at once, and from the companion when no other profile holds it; nothing in its folder is touched, its history stays."
 }

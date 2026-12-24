@@ -119,6 +119,9 @@ pub fn page_activity(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
                 .any(|k| k == devtab_companion_api::methods::OPENS_SCRATCH)
         }),
     });
+    if let Ok(profile) = call.sup.own_id(&call.conn) {
+        call.sup.profile_seen(&profile, now, false);
+    }
     // Reported often; not a line each time.
     call.journal_skip();
     to_value(&Empty {})
@@ -126,10 +129,15 @@ pub fn page_activity(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
 
 pub fn pending(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
+    let holder = call.sup.holder(&call.conn);
+    let scratches = call.conn.claims_scratches();
     to_value(&PendingOpens {
         tokens: call
             .sup
-            .pending_opens(call.conn.origin().as_deref(), call.conn.claims_scratches()),
+            .pending_opens(call.conn.origin().as_deref(), &|target| {
+                (scratches || !matches!(target, Target::Scratch(_)))
+                    && call.sup.sees_target(&holder, target)
+            }),
     })
 }
 
@@ -142,7 +150,10 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         ));
     }
     let sup = &call.sup;
-    let pending = sup.claim_open(&p.token, call.conn.origin().as_deref())?;
+    let holder = sup.holder(&call.conn);
+    let pending = sup.claim_open(&p.token, call.conn.origin().as_deref(), &|target| {
+        sup.sees_target(&holder, target)
+    })?;
     let gone = || ErrorBody::new(ErrorCode::NotFound, "the file is no longer open");
     let claimed = match pending.target {
         Target::File(id) => {

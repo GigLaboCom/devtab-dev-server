@@ -1,0 +1,18 @@
+Prints each browser profile the companion knows: its id, its name (DevTabDev- and 4 characters until
+you name it), how many projects and scratches it has, and whether its page is connected or when it
+last was. The last line says where a folder added without --profile goes. `devtab list` names the
+profiles of each project.
+
+Changes nothing.
+
+Usage: devtab profile list
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab profile list
+
+Exit codes: 0 listed; 1 profiles.json cannot be read (`devtab doctor` says what to do); 4 the
+companion is not running.

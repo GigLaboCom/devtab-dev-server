@@ -246,6 +246,11 @@ one wins, and the journal says who (`terminal-lost-after`, with `"via": "termina
 sessions without a view count against the 20 sessions: when they are full, the page cannot open another until you end
 some — the companion never ends one by itself to make room.
 
+## Browser profiles
+
+A page shows the sessions opened in its own [browser profile](profiles.md), and those of `devtab run`. `devtab terminal
+status` and the menu bar count them all, and the limit on their number is one for all profiles.
+
 ## Ending sessions
 
 ```sh

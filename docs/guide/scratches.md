@@ -70,6 +70,10 @@ devtab scratch list                    # id, language, size, when it last change
 devtab scratch open s_k3m9x2a7qp
 ```
 
+A scratch belongs to a browser profile, and only pages of that profile show it: the one named with `--profile`, else the
+one of `devtab profile use`, else the one whose page was active last ([Browser profiles](profiles.md)). All of them lie in
+one folder.
+
 `new` names the scratch as the page names a new one — `scratch`, then `scratch_1`, `scratch_2`, … — and starts the
 DevTab.Dev page on it, in the browser and profile an opening would start ([browser.md](browser.md)), at the
 scratch's address. When the browser cannot be started, the scratch is made all the same and the message says why.
@@ -89,8 +93,8 @@ text changed since — in another tab, or in your editor — nothing is written 
 
 ## Deleting, and taking one back
 
-Deleting a scratch on the page moves its file and record to `.deleted/` in the scratches' folder. To take one back, move both back
-by hand:
+Deleting a scratch on the page moves its file and record to `.deleted/` in the scratches' folder — unless another
+[browser profile](profiles.md) has it too: then it only leaves this profile. To take one back, move both back by hand:
 
 ```sh
 cd "$(devtab scratch path)"
@@ -98,7 +102,8 @@ mv .deleted/s_k3m9x2a7qp.py .
 mv .deleted/s_k3m9x2a7qp.meta.json .meta/s_k3m9x2a7qp.json
 ```
 
-(Without its record a scratch is listed under its id, in its extension's language.) The companion empties
+(Without its record a scratch is listed under its id, in its extension's language. One taken back belongs to the browser
+profile of `devtab profile use`, or to every one.) The companion empties
 `.deleted/` of what was deleted more than 30 days ago, and keeps at most 200 deleted scratches.
 
 ## Limits

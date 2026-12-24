@@ -356,6 +356,7 @@ fn removing_a_project_deletes_the_index_the_pinned_server_built() {
         &live.sup,
         &AdminRequest::Remove {
             project: PROJECT.into(),
+            profile: None,
         },
         &devtabd::admin::AdminCaller::default(),
         &devtabd::confirm::UnavailableConfirmer,

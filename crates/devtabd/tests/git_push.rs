@@ -394,6 +394,7 @@ fn permissions_are_forgotten_when_the_project_stops_being_writable_or_by_push_fo
             path: h.root.display().to_string(),
             write: true,
             tty: false,
+            profiles: Vec::new(),
         },
         Some(&h.root),
     );
@@ -416,6 +417,7 @@ fn permissions_are_forgotten_when_the_project_stops_being_writable_or_by_push_fo
             path: h.root.display().to_string(),
             write: true,
             tty: false,
+            profiles: Vec::new(),
         },
         Some(&h.root),
     );

@@ -247,30 +247,50 @@ pub fn valid_language(language: &str) -> bool {
 /// systems a scratch is downloaded to (the page turns each into `_`).
 const NOT_IN_A_NAME: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Checks a scratch's name: 1 to `max` characters; no control, invisible or bidirectional character (S13: the name
-/// is shown in a terminal and on the page), none of `/ \ : * ? " < > |`; no space or dot at either end. The
-/// sentence says what is wrong.
-pub fn check_name(name: &str, max: u64) -> Result<(), &'static str> {
+/// What is wrong with a name the person gives (a scratch's, a profile's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BadName {
+    Empty,
+    TooLong,
+    /// A control, invisible or bidirectional character, or one no file name holds.
+    Characters,
+    /// A space or a dot at an end.
+    Ends,
+}
+
+/// The rules of a name a person gives: 1 to `max` characters; no control, invisible or bidirectional character (S13:
+/// the name is shown in a terminal and on the page), none of `/ \ : * ? " < > |`; no space or dot at either end.
+pub fn judge_name(name: &str, max: u64) -> Result<(), BadName> {
     let count = name.chars().count() as u64;
     if count == 0 {
-        return Err("a scratch's name is not empty");
+        return Err(BadName::Empty);
     }
     if count > max {
-        return Err("a scratch's name is longer than limits.maxScratchNameChars");
+        return Err(BadName::TooLong);
     }
     if name
         .chars()
         .any(|c| deceptive(c) || NOT_IN_A_NAME.contains(&c))
     {
-        return Err(
-            "a scratch's name holds no control, invisible or bidirectional character and none of / \\ : * ? \" < > |",
-        );
+        return Err(BadName::Characters);
     }
     let ends = |c: char| c.is_whitespace() || c == '.';
     if name.starts_with(ends) || name.ends_with(ends) {
-        return Err("a scratch's name starts and ends with neither a space nor a dot");
+        return Err(BadName::Ends);
     }
     Ok(())
+}
+
+/// Checks a scratch's name ([`judge_name`]). The sentence says what is wrong.
+pub fn check_name(name: &str, max: u64) -> Result<(), &'static str> {
+    judge_name(name, max).map_err(|bad| match bad {
+        BadName::Empty => "a scratch's name is not empty",
+        BadName::TooLong => "a scratch's name is longer than limits.maxScratchNameChars",
+        BadName::Characters => {
+            "a scratch's name holds no control, invisible or bidirectional character and none of / \\ : * ? \" < > |"
+        }
+        BadName::Ends => "a scratch's name starts and ends with neither a space nor a dot",
+    })
 }
 
 /// One scratch, as `scratch.list` gives it (by name, as a tree of files sorts).
@@ -360,6 +380,9 @@ pub struct ScratchListed {
     pub scratch: ScratchSummary,
     /// The file, `~/…`.
     pub display_path: String,
+    /// The names of the browser profiles that hold it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
 }
 
 /// What `devtab scratch new` and `devtab scratch open` did.

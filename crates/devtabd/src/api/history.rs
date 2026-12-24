@@ -1413,6 +1413,7 @@ pub fn request_purge(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
         caller: Caller::Browser,
         confirmer: confirmer.as_ref(),
         cancel: &call.cancel,
+        profiles: Vec::new(),
     };
     call.sup
         .purge_history(&id, &ctx, false)

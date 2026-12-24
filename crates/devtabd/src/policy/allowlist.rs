@@ -4,8 +4,8 @@
 
 use crate::api::{
     Call, classes, completion, events, files, files_write, git_branch, git_graph, git_history,
-    git_push, git_read, git_remote, git_write, history, history_marks, log, open_files, projects,
-    scratch, search, symbols, terminal, tree, update,
+    git_push, git_read, git_remote, git_write, history, history_marks, log, open_files, profiles,
+    projects, scratch, search, symbols, terminal, tree, update,
 };
 use devtab_companion_api::errors::ErrorBody;
 use devtab_companion_api::schema::Scope;
@@ -468,6 +468,17 @@ pub const METHODS: &[MethodRule] = &[
         &["close_project"],
         classes::remove,
     ),
+    // Browser profiles: which projects and scratches the page's profile holds (`profiles.json`); a class, a permission
+    // or a file is never changed here, and the server is never asked. A project is added only by the id of one the person added.
+    row("profiles.list", Scope::Companion, &[], profiles::list),
+    row("profile.choose", Scope::Companion, &[], profiles::choose),
+    row("profile.setName", Scope::Companion, &[], profiles::set_name),
+    row(
+        "profile.addProject",
+        Scope::Companion,
+        &[],
+        profiles::add_project,
+    ),
     waiting(
         "env.requestCapture",
         Scope::Companion,
@@ -805,6 +816,37 @@ pub const UNJOURNALED: &[&str] = &["log.write"];
 /// Whether a call of this method leaves no line in the journal.
 pub fn unjournaled(name: &str) -> bool {
     UNJOURNALED.contains(&name)
+}
+
+/// Whether a method is about scratches: its `id` names one.
+pub fn of_scratches(name: &str) -> bool {
+    name.starts_with("scratch.")
+}
+
+/// Whether a method is about what a browser profile holds — its projects, scratches and terminal sessions — or about
+/// the profile itself: refused until the page's profile is chosen, and for what another profile holds
+/// (`api::profiles::refused`). The rest is the companion's own (its state, its update, the trusted folders' names), an
+/// open file, which belongs to no profile, or how a profile is chosen.
+pub fn of_a_profile(rule: &MethodRule) -> bool {
+    match rule.scope {
+        Scope::AnyProject
+        | Scope::MineProject
+        | Scope::TerminalWatch
+        | Scope::TerminalInput
+        | Scope::TerminalSwitch => true,
+        Scope::File | Scope::EditFile => false,
+        Scope::Companion => {
+            of_scratches(rule.name)
+                || rule.name.starts_with("terminal.")
+                || [
+                    "projects.list",
+                    "project.requestAdd",
+                    "profile.setName",
+                    "profile.addProject",
+                ]
+                .contains(&rule.name)
+        }
+    }
 }
 
 /// Whether a method is refused while writing is paused.

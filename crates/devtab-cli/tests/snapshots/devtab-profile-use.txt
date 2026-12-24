@@ -1,0 +1,31 @@
+Folders and scratches you add from the terminal, the menu bar and Open With go to this profile when
+--profile names none. Without a choice they go to the profile whose page was active last. What a
+page adds always goes to its own.
+
+A folder or a scratch that came without a profile (added by an older version of the companion, or
+put there by hand) goes to this profile too when the companion starts; without a choice, to every
+one.
+
+What changes on this machine: `use` in profiles.json.
+
+To undo: `devtab profile use --none`.
+
+Usage: devtab profile use [OPTIONS] [NAME|ID]
+
+Arguments:
+  [NAME|ID]
+          The profile: its name or its id from `devtab profile list`
+
+Options:
+      --none
+          Choose none: back to the profile whose page was active last
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab profile use Work
+  $ devtab profile use --none
+
+Exit codes: 0 done; 1 no such profile; 3 several profiles have that name; 4 the companion is not
+running.

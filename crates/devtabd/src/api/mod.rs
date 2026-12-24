@@ -26,6 +26,7 @@ pub mod history_marks;
 pub mod index;
 pub mod log;
 pub mod open_files;
+pub mod profiles;
 pub mod projects;
 pub mod scratch;
 pub mod search;
@@ -370,8 +371,13 @@ fn cancel(sup: &Arc<Supervisor>, conn: &Conn, id: u64) {
 
 /// A token of the call's budget: completion has one of its own, so that a person typing never starves the page's
 /// reads, nor they the editor; so has the terminal, and the question whether a path in its output is there one more
-/// on top. Then, for a terminal method, the terminal's rule.
-fn admit(sup: &Supervisor, conn: &Conn, rule: &MethodRule) -> Result<(), ErrorBody> {
+/// on top. Then, for a terminal method, the terminal's rule; then the page's browser profile (`profiles::refused`).
+fn admit(
+    sup: &Supervisor,
+    conn: &Conn,
+    rule: &MethodRule,
+    params: &Value,
+) -> Result<(), ErrorBody> {
     if allowlist::completion(rule.name) {
         sup.completions.take()?;
     } else if allowlist::terminal_budget(rule.name) {
@@ -382,7 +388,9 @@ fn admit(sup: &Supervisor, conn: &Conn, rule: &MethodRule) -> Result<(), ErrorBo
     } else {
         sup.reads.take()?;
     }
-    refused_by_terminal(sup, conn, rule.scope)
+    refused_by_terminal(sup, conn, rule.scope)?;
+    // Which browser profile asks: what another one holds is answered as what is not there.
+    profiles::refused(sup, &sup.holder(conn), rule, params)
 }
 
 fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: Value) {
@@ -418,7 +426,7 @@ fn call(sup: &Arc<Supervisor>, conn: &Arc<Conn>, id: u64, method: &str, params: 
             sup.clock.now_ms().saturating_sub(started),
         );
     };
-    if let Err(e) = admit(sup, conn, rule) {
+    if let Err(e) = admit(sup, conn, rule, &params) {
         finish(None, e.code.as_str());
         send_error(conn, Some(id), e);
         return;

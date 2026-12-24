@@ -18,6 +18,7 @@
 //! taken back then; without such a page the browser is started on the scratch's address (`Supervisor::show_scratch`).
 
 use crate::policy::places::{self, Decision, Entry, Facts, Place, PlaceRules};
+use crate::profiles::{Holder, Thing};
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::Opened;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -138,6 +139,17 @@ pub enum Target {
     Project { id: String, rel: String },
     /// A scratch on disk, by its id: given only to a page that claims scratches (`page.activity.opens`).
     Scratch(String),
+}
+
+impl Target {
+    /// What a browser profile must hold to be shown it; `None`: any page may (an open file belongs to no profile).
+    pub fn held(&self) -> Option<(Thing, &str)> {
+        match self {
+            Target::File(_) => None,
+            Target::Project { id, .. } => Some((Thing::Project, id)),
+            Target::Scratch(id) => Some((Thing::Scratch, id)),
+        }
+    }
 }
 
 /// An opening waiting for a page.
@@ -444,7 +456,7 @@ pub struct PersonOpening<'a> {
     pub column: Option<u32>,
     pub read_only: bool,
     pub via: OpenedVia,
-    pub ready: &'a dyn Fn(),
+    pub ready: &'a dyn Fn(&Target),
 }
 
 /// What an opening did.
@@ -586,7 +598,7 @@ impl Supervisor {
             column,
             read_only,
             via: OpenedVia::Terminal,
-            ready: &|| {},
+            ready: &|_| {},
         })
     }
 
@@ -631,16 +643,16 @@ impl Supervisor {
             column: None,
             read_only: false,
             via: OpenedVia::OpenWith,
-            ready: &|| ready(self.activation_target()),
+            ready: &|target| ready(self.activation_target(target)),
         })
         .map_err(|e| (e.code.as_str().to_owned(), e.message))
     }
 
     /// The bundle identifier of the browser an opening's page is expected in: the one the browser part would
-    /// start, else the one set.
-    pub fn activation_target(&self) -> Option<String> {
+    /// start for it, else the one set.
+    pub fn activation_target(&self, target: &Target) -> Option<String> {
         let kind = self
-            .choose_browser()
+            .choose_browser_for(target.held())
             .ok()
             .and_then(|r| r.choice.ok())
             .map(|c| c.kind)
@@ -741,8 +753,8 @@ impl Supervisor {
             opened_ms: now,
         })?;
         let (delivered, token) =
-            self.offer(Target::File(entry.id.clone()), line, column, ready, now)?;
-        let browser = (!delivered).then(|| self.start_browser_for(&token));
+            self.offer(&Target::File(entry.id.clone()), line, column, ready, now)?;
+        let browser = (!delivered).then(|| self.start_browser_for(&token, None));
         let (mode, reason) = self.file_mode(&entry);
         let mut detail = json!({"entry": via_name(via), "target": "file", "mode": mode_name(mode),
                                 "confirmed": via_name(via), "executes": executes, "delivered": delivered});
@@ -779,7 +791,7 @@ impl Supervisor {
         display: String,
         (line, column): (Option<u32>, Option<u32>),
         via: OpenedVia,
-        ready: &dyn Fn(),
+        ready: &dyn Fn(&Target),
         now: u64,
     ) -> Result<OpenOutcome, ErrorBody> {
         let class = {
@@ -790,7 +802,7 @@ impl Supervisor {
         }
         .ok_or_else(|| refused(ErrorCode::NotFound, "no such file"))?;
         let (delivered, token) = self.offer(
-            Target::Project {
+            &Target::Project {
                 id: project.clone(),
                 rel,
             },
@@ -799,7 +811,8 @@ impl Supervisor {
             ready,
             now,
         )?;
-        let browser = (!delivered).then(|| self.start_browser_for(&token));
+        let browser =
+            (!delivered).then(|| self.start_browser_for(&token, Some((Thing::Project, &project))));
         let mut detail = json!({"entry": via_name(via), "target": "project", "confirmed": via_name(via),
                                 "delivered": delivered});
         if let Some(b) = &browser {
@@ -1000,32 +1013,41 @@ impl Supervisor {
         Ok(kept)
     }
 
+    /// Whether a page may be given an opening: a project's file or a scratch, only one whose browser profile holds it.
+    pub fn sees_target(&self, holder: &Holder, target: &Target) -> bool {
+        target
+            .held()
+            .is_none_or(|(thing, id)| self.sees(holder, thing, id))
+    }
+
     /// Makes an opening wait for a page, calls `ready`, and tells the page with the latest focus, if one of the
-    /// extension the settings name (`[browser] extension`; any, when no id is known) is connected. Whether a page was
-    /// told, and the token.
+    /// extension the settings name (`[browser] extension`; any, when no id is known) is connected whose browser
+    /// profile holds what is opened. Whether a page was told, and the token.
     pub(crate) fn offer(
         &self,
-        target: Target,
+        target: &Target,
         line: Option<u32>,
         column: Option<u32>,
-        ready: &dyn Fn(),
+        ready: &dyn Fn(&Target),
         now: u64,
     ) -> Result<(bool, String), ErrorBody> {
         let token = random_hex(16).map_err(|_| crate::api::internal())?;
         self.open_files.with(|s| {
             s.pending.push(Pending {
                 token: token.clone(),
-                target,
+                target: target.clone(),
                 created_ms: now,
                 origin: None,
                 line,
                 column,
             });
         });
-        ready();
+        ready(target);
         let delivered = self
             .hub
-            .pick_for_open_among(&self.expected_origins())
+            .pick(&self.expected_origins(), |c, _| {
+                self.sees_target(&self.holder(c), target)
+            })
             .is_some_and(|c| self.send_open_requested(&c, &token));
         Ok((delivered, token))
     }
@@ -1047,8 +1069,13 @@ impl Supervisor {
     }
 
     /// The tokens waiting for a page of `origin`; those given to no page yet are bound to it now. A connection whose
-    /// origin the relay did not name gets none; a scratch's, only a page that claims scratches (`scratches`).
-    pub fn pending_opens(&self, origin: Option<&str>, scratches: bool) -> Vec<String> {
+    /// origin the relay did not name gets none, and none is given a target it does not take (`takes`: a scratch, by a
+    /// page that does not claim scratches; what the page's browser profile does not hold).
+    pub fn pending_opens(
+        &self,
+        origin: Option<&str>,
+        takes: &dyn Fn(&Target) -> bool,
+    ) -> Vec<String> {
         let Some(origin) = origin else {
             return Vec::new();
         };
@@ -1059,7 +1086,7 @@ impl Supervisor {
             s.pending
                 .iter_mut()
                 .filter(|p| p.origin.as_deref().is_none_or(|o| o == origin))
-                .filter(|p| scratches || !matches!(p.target, Target::Scratch(_)))
+                .filter(|p| takes(&p.target))
                 .map(|p| {
                     p.origin = Some(origin.to_owned());
                     p.token.clone()
@@ -1069,8 +1096,14 @@ impl Supervisor {
     }
 
     /// Claims a token, once, for a page of `origin`: `not-found` when it is unknown, claimed, expired, bound to
-    /// another extension, or the relay did not name the connection's origin (a refused claim does not use it up).
-    pub fn claim_open(&self, token: &str, origin: Option<&str>) -> Result<Pending, ErrorBody> {
+    /// another extension or another browser profile (`takes`), or the relay did not name the connection's origin (a
+    /// refused claim does not use it up).
+    pub fn claim_open(
+        &self,
+        token: &str,
+        origin: Option<&str>,
+        takes: &dyn Fn(&Target) -> bool,
+    ) -> Result<Pending, ErrorBody> {
         let now = self.clock.now_ms();
         let token_ms = self.limits.open_token_ms;
         self.open_files.with(|s| {
@@ -1082,11 +1115,13 @@ impl Supervisor {
                     p.token == token
                         && origin.is_some()
                         && p.origin.as_deref().is_none_or(|o| Some(o) == origin)
+                        && takes(&p.target)
                 })
                 .ok_or_else(|| {
                     refused(
                         ErrorCode::NotFound,
-                        "no such opening: it was claimed already, it expired, or it is for another extension",
+                        "no such opening: it was claimed already, it expired, or it is for another extension or \
+                         browser profile",
                     )
                 })?;
             let pending = s.pending.remove(at);
@@ -1117,11 +1152,14 @@ impl Supervisor {
         ScratchShown::Started(self.open_page(Some(id)))
     }
 
-    /// Offers a scratch as `open.requested` to the connected page that claims scratches (`page.activity.opens`) with
-    /// the latest focus: the opening's token and when it was made, or `None` when no such page is connected (or it
-    /// could not be told: the opening is taken back).
+    /// Offers a scratch as `open.requested` to the connected page that claims scratches (`page.activity.opens`: a page
+    /// older than that is never sent an opening it could not read) and whose browser profile holds it, with the latest
+    /// focus: the opening's token and when it was made, or `None` when no such page is connected (or it could not be
+    /// told: the opening is taken back).
     pub fn offer_scratch(&self, id: &str) -> Option<(String, u64)> {
-        let conn = self.hub.pick_for_scratch_among(&self.expected_origins())?;
+        let conn = self.hub.pick(&self.expected_origins(), |c, a| {
+            a.scratch && self.sees_scratch(c, id)
+        })?;
         let token = random_hex(16).ok()?;
         let now = self.clock.now_ms();
         self.open_files.with(|s| {

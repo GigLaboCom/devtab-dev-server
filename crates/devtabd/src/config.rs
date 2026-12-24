@@ -20,6 +20,28 @@ use std::path::{Path, PathBuf};
 
 pub const CONFIG_VERSION: u32 = 1;
 
+/// Limits newer than the last released version, by their names in the file: it refuses the whole file for a limit it
+/// does not know, and it must read the file after a rollback. So such a limit is written only when the person set it.
+const LIMITS_SINCE_THE_LAST_VERSION: [&str; 1] = ["maxProfileNameChars"];
+
+fn limits_known_before<S: serde::Serializer>(limits: &Limits, to: S) -> Result<S::Ok, S::Error> {
+    use serde::ser::Error as _;
+    // Through the text of the file itself: it keeps the order the limits are declared in.
+    let written = toml::to_string(limits).map_err(S::Error::custom)?;
+    let defaults = toml::to_string(&Limits::default()).map_err(S::Error::custom)?;
+    let mut kept = Vec::new();
+    for line in written.lines() {
+        let (name, value) = line
+            .split_once(" = ")
+            .ok_or_else(|| S::Error::custom("a limit without a value"))?;
+        if LIMITS_SINCE_THE_LAST_VERSION.contains(&name) && defaults.lines().any(|d| d == line) {
+            continue;
+        }
+        kept.push((name, value.parse::<u64>().map_err(S::Error::custom)?));
+    }
+    to.collect_map(kept)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -30,7 +52,7 @@ pub struct Config {
     #[serde(default)]
     pub server: ServerSection,
     /// Overrides of the API limits (the defaults are documented in docs/api.md).
-    #[serde(default)]
+    #[serde(default, serialize_with = "limits_known_before")]
     pub limits: Limits,
     /// The environment captured from the person's login shell (`devtab init`, `devtab env capture`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -649,6 +671,11 @@ pub fn new_scratch_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("s_", taken)
 }
 
+/// A new browser profile's id: `b_` and 10 base32 characters.
+pub fn new_profile_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
+    new_id("b_", taken)
+}
+
 /// A new id of a mark of a project's history: `m_` and 10 base32 characters.
 pub fn new_mark_id(taken: &dyn Fn(&str) -> bool) -> std::io::Result<String> {
     new_id("m_", taken)
@@ -767,6 +794,124 @@ mod tests {
                      created_ms = 1\ncreated_via = \"terminal\"\n\n[[locations]]\nid = \"l_b\"\npath = \"/b\"\n\
                      name = \"work\"\nmode = \"write\"\ncreated_ms = 1\ncreated_via = \"terminal\"\n";
         assert!(Config::parse(twice).is_err());
+    }
+
+    /// Every limit 0.2.0 knows, by its name in the file. Not to be added to: it refuses the whole file for another one.
+    const LIMITS_OF_0_2_0: [&str; 88] = [
+        "maxRequestBytes",
+        "maxTextBytes",
+        "maxFrameBytes",
+        "relayMaxOutBytes",
+        "relayMaxInBytes",
+        "binarySniffBytes",
+        "maxPathBytes",
+        "maxSegmentBytes",
+        "maxTreeEntries",
+        "maxFindResults",
+        "maxSearchMatches",
+        "maxSearchBytes",
+        "maxHistoryPage",
+        "maxMarks",
+        "maxMarkNameChars",
+        "maxRenameHops",
+        "maxChangedPaths",
+        "maxBrowserConnections",
+        "readsPerSecond",
+        "completionsPerSecond",
+        "maxCompletionItems",
+        "maxCompletionPrefixChars",
+        "maxSymbolItems",
+        "maxSymbolNameChars",
+        "maxOutlineItems",
+        "maxLogPage",
+        "maxGitFiles",
+        "maxGitRefs",
+        "maxBlameLines",
+        "maxBlockRevisions",
+        "graphLongEdgeRows",
+        "maxGraphRows",
+        "maxGraphWindow",
+        "maxGraphSnapshots",
+        "maxGraphRowRefs",
+        "maxGraphCompareRows",
+        "maxGraphContaining",
+        "maxGraphListRuns",
+        "searchesPerConnection",
+        "writesPerSecond",
+        "minSaveIntervalMs",
+        "editSessionMs",
+        "maxFolderFiles",
+        "snapshotBudgetBytes",
+        "diskFloorBytes",
+        "commitTimeoutMs",
+        "maxHookOutputBytes",
+        "maxHookStreamBytes",
+        "pushTimeoutMs",
+        "minPushIntervalMs",
+        "fetchTimeoutMs",
+        "minFetchIntervalMs",
+        "minUpdateCheckIntervalMs",
+        "maxGitPaths",
+        "maxBranchCounts",
+        "maxOpenFiles",
+        "openFileIdleMs",
+        "openTokenMs",
+        "maxPendingOpens",
+        "opensPerTenSeconds",
+        "maxScratches",
+        "maxScratchBytes",
+        "maxScratchNameChars",
+        "maxScratchLanguages",
+        "maxScratchLanguageLabelChars",
+        "maxScratchLanguageExtensions",
+        "maxTerminalSessions",
+        "terminalRingBytes",
+        "terminalFrameBytes",
+        "terminalCreditBytes",
+        "maxTerminalInputBytes",
+        "maxTerminalColumns",
+        "maxTerminalRows",
+        "maxTerminalViewers",
+        "terminalCallsPerSecond",
+        "maxTerminalPathChars",
+        "terminalResolvesPerSecond",
+        "maxTerminalPathStarts",
+        "maxTerminalPathBases",
+        "terminalPathReaddirs",
+        "terminalPathDirEntries",
+        "terminalPathStats",
+        "terminalPathMs",
+        "maxTerminalAddressChars",
+        "maxTerminalImageBytes",
+        "maxTerminalNoticeTitleChars",
+        "maxTerminalNoticeBodyChars",
+        "terminalNoticesPerMinute",
+    ];
+
+    /// The names in `[limits]` of a written configuration.
+    fn written_limits(text: &str) -> Vec<String> {
+        let file: toml::Table = text.parse().unwrap();
+        file["limits"].as_table().unwrap().keys().cloned().collect()
+    }
+
+    #[test]
+    fn a_limit_the_last_version_does_not_know_is_written_only_when_it_was_set() {
+        let mut c = Config::default();
+        let text = toml::to_string_pretty(&c).unwrap();
+        let mut known = LIMITS_OF_0_2_0.map(str::to_owned).to_vec();
+        known.sort();
+        // A limit added since goes into `LIMITS_SINCE_THE_LAST_VERSION`, not into the list above.
+        assert_eq!(written_limits(&text), known);
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        // Every other limit is written as before, whatever its value.
+        c.limits.max_mark_name_chars = 7;
+        c.limits.max_profile_name_chars = 40;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(
+            text.contains("maxMarkNameChars = 7") && text.contains("maxProfileNameChars = 40"),
+            "{text}"
+        );
+        assert_eq!(Config::parse(&text).unwrap(), c);
     }
 
     #[test]

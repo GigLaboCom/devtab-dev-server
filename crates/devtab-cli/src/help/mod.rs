@@ -33,6 +33,7 @@ command line. Two helpers sit beside them: `devtab-open` for Finder's Open With 
 Commands by group:
   Setting up:       init, install-host, uninstall
   Projects:         add, read-only, remove, list
+  Browser profiles: profile list, profile rename, profile use, profile clear
   Trusted folders:  trust, untrust
   Push:             push-allow, push-forget
   Environment:      env capture, env show, env path-add, env keep
@@ -200,8 +201,13 @@ The folder must be a git repository (a .git folder, or a worktree whose main rep
 first, for --write), not your home folder or a folder above it, not inside ~/Library, ~/.ssh, ~/.gnupg, ~/.config, \
 ~/.aws or ~/.kube or a system folder, and on a local volume.
 
-What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml; the server \
-starts keeping a local history of the project's files (in the companion's state folder).
+With several browser profiles, each has its own projects (`devtab help profile`). The project goes to the profiles \
+named with --profile, else to the one of `devtab profile use`, else to the one whose page was active last; the command \
+says which, and an open page of it shows the project at once. A folder another profile has already joins with the same \
+id, class and history.
+
+What changes on this machine: one entry in ~/Library/Application Support/DevTab.Dev/config.toml, and its id in \
+profiles.json; the server starts keeping a local history of the project's files (in the companion's state folder).
 
 What the browser page can do now: read every file of this project, secrets included; with --write, also save, \
 create and rename its files (secrets and .git never), including files that run code such as hooks and .envrc.
@@ -222,7 +228,10 @@ Examples:
   Make a project in another folder writable (you type its name to confirm):
   $ devtab add --write ~/code/other
 
-Exit codes: 0 added (or already added); 3 refused (the message says which rule) or not confirmed; 4 the companion \
+  Show it in two browser profiles:
+  $ cd ~/code/app && devtab add --profile Work --profile Home
+
+Exit codes: 0 added (or already added); 1 no such browser profile; 3 refused (the message says which rule) or not confirmed; 4 the companion \
 is not running.";
 
 pub const READ_ONLY_ABOUT: &str = "Make a project read-only (\"view\") at once";
@@ -242,6 +251,104 @@ Examples:
   $ devtab read-only p_abcdefgh23
 
 Exit codes: 0 done (or already read-only); 1 no such project; 4 the companion is not running.";
+
+pub const PROFILE_ABOUT: &str =
+    "The browser profiles and what each shows: list them, name them, choose where new folders go";
+pub const PROFILE_LONG: &str = "\
+One companion serves the extension of every browser profile you use, and each profile has its own projects and \
+scratches: a folder added in one does not appear in the other. A profile is known by a number its page names when it \
+connects; the companion never looks into the browser for it. The first time a new profile connects while others are \
+known, its page asks whether it is new or continues as one of them.
+
+It keeps things apart for you, it does not guard them: every profile is yours, on your machine. A project's class \
+(read-only or writable), its permissions to push, the trusted folders and the local history belong to the folder and \
+are the same in every profile that has it.
+
+  devtab profile list     the profiles: how many projects and scratches each has, when its page was seen
+  devtab profile rename   give one a name (the page's settings do the same)
+  devtab profile use      choose where `devtab add`, `devtab scratch new` and the menu bar put things
+  devtab profile clear    take out of one what another profile has too
+
+`devtab add`, `devtab remove`, `devtab scratch new` and `devtab scratch list` take --profile.
+
+What changes on this machine: profiles.json in ~/Library/Application Support/DevTab.Dev/ (`list` changes nothing). No \
+project folder and no scratch is touched.
+
+To undo: each command's help says how.";
+pub const PROFILE_AFTER: &str = "\
+Examples:
+  $ devtab profile list
+  $ devtab profile rename DevTabDev-3f2a Work
+  $ devtab profile use Work
+  $ devtab add --profile Work
+
+Exit codes: 0 done; 1 no such profile; 3 a name the rules refuse, or one several profiles have; 4 the companion is \
+not running.";
+
+pub const PROFILE_LIST_ABOUT: &str = "List the browser profiles and what each has";
+pub const PROFILE_LIST_LONG: &str = "\
+Prints each browser profile the companion knows: its id, its name (DevTabDev- and 4 characters until you name it), how \
+many projects and scratches it has, and whether its page is connected or when it last was. The last line says where a \
+folder added without --profile goes. `devtab list` names the profiles of each project.
+
+Changes nothing.";
+pub const PROFILE_LIST_AFTER: &str = "\
+Examples:
+  $ devtab profile list
+
+Exit codes: 0 listed; 1 profiles.json cannot be read (`devtab doctor` says what to do); 4 the companion is not running.";
+
+pub const PROFILE_RENAME_ABOUT: &str = "Give a browser profile a name";
+pub const PROFILE_RENAME_LONG: &str = "\
+Gives a profile the name you type. Its open pages show it at once, a closed one when it connects next. A name can be \
+given in the page's settings too; the later of the two counts. It is a name of DevTab.Dev's: the browser's own name of \
+the profile is neither read nor changed. Two profiles may have the same name; the commands then need the id.
+
+What changes on this machine: the name in profiles.json.
+
+To undo: rename it back.";
+pub const PROFILE_RENAME_AFTER: &str = "\
+Examples:
+  $ devtab profile rename DevTabDev-3f2a Work
+  $ devtab profile rename b_abcdefgh23 \"Side projects\"
+
+Exit codes: 0 renamed; 1 no such profile; 3 a name the rules refuse (empty, too long, or with one of / \\ : * ? \" < > |), \
+or several profiles have the name given first; 4 the companion is not running.";
+
+pub const PROFILE_USE_ABOUT: &str = "Choose the browser profile new folders and scratches go to";
+pub const PROFILE_USE_LONG: &str = "\
+Folders and scratches you add from the terminal, the menu bar and Open With go to this profile when --profile names \
+none. Without a choice they go to the profile whose page was active last. What a page adds always goes to its own.
+
+A folder or a scratch that came without a profile (added by an older version of the companion, or put there by hand) \
+goes to this profile too when the companion starts; without a choice, to every one.
+
+What changes on this machine: `use` in profiles.json.
+
+To undo: `devtab profile use --none`.";
+pub const PROFILE_USE_AFTER: &str = "\
+Examples:
+  $ devtab profile use Work
+  $ devtab profile use --none
+
+Exit codes: 0 done; 1 no such profile; 3 several profiles have that name; 4 the companion is not running.";
+
+pub const PROFILE_CLEAR_ABOUT: &str = "Take out of a browser profile what another profile has too";
+pub const PROFILE_CLEAR_LONG: &str = "\
+After an update every browser profile has all the projects and scratches there were. This empties one of what the \
+others have as well: nothing is removed from the companion. What only this profile has stays in it and is printed, so \
+that nothing is lost; remove those one by one.
+
+What changes on this machine: the lists of this profile in profiles.json. Its open pages show it at once.
+
+To undo: `devtab add --profile <name>` in a project's folder brings the project back to the profile. A scratch cannot \
+be put back into a profile yet: it stays in the others.";
+pub const PROFILE_CLEAR_AFTER: &str = "\
+Examples:
+  $ devtab profile clear Home
+
+Exit codes: 0 done (also when there was nothing to take out); 1 no such profile; 3 several profiles have that name; 4 \
+the companion is not running.";
 
 pub const TRUST_ABOUT: &str =
     "Trust a folder: projects added inside it are writable without asking; or list trusted folders";
@@ -939,8 +1046,11 @@ stays in the companion's state folder, and adding the same folder again gives th
 companion's server closes the project and its index of the project's names (for completion and navigation by \
 name) is deleted; the server builds it anew if the project is added again.
 
-What changes on this machine: the entry leaves config.toml (its id is remembered for that folder); \
-server-home/data/index/<key>/ of the project is deleted.
+Without --profile the project leaves every browser profile. With it, only that one: while another profile has the \
+project, nothing else changes; when none has it any more, it is removed as without the flag.
+
+What changes on this machine: the entry leaves config.toml (its id is remembered for that folder) and profiles.json; \
+server-home/data/index/<key>/ of the project is deleted. Taken out of one profile of several: profiles.json only.
 
 To undo: `devtab add` in the project's folder.";
 
@@ -952,14 +1062,18 @@ Examples:
   Remove a project by its id (from `devtab list`):
   $ devtab remove p_abcdefgh23
 
-Exit codes: 0 removed; 1 no such project; 4 the companion is not running.";
+  Take it out of one browser profile, and leave it in the others:
+  $ cd ~/code/app && devtab remove --profile Work
+
+Exit codes: 0 removed; 1 no such project or browser profile; 3 that profile does not have the project; 4 the companion is not running.";
 
 pub const LIST_ABOUT: &str = "List the projects with their class, state and folder";
 
 pub const LIST_LONG: &str = "\
 Prints each added project: its id, its class (view: read-only; mine: writable), how it got that class (terminal, \
 dialog — the companion's window, location — a trusted folder, person — you made it read-only), its state (open, \
-missing when the folder moved or is gone, error), its folder and the trusted folder it lies in.
+missing when the folder moved or is gone, error), its folder, the trusted folder it lies in in [brackets] and the \
+browser profiles that have it in (parentheses).
 
 Changes nothing.";
 
@@ -2044,6 +2158,9 @@ scratch languages` lists them; another lowercase word is kept too, its file .txt
 you chose the language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the browser \
 cannot be started, the scratch is made all the same and the message says why.
 
+With several browser profiles the scratch belongs to one: --profile, else the one of `devtab profile use`, else the \
+one whose page was active last. A page of that profile shows it.
+
 What changes on this machine: a file in the scratches' folder; the open page shows it, or the browser is started (a \
 new tab of the page).
 
@@ -2054,9 +2171,10 @@ Examples:
   $ devtab scratch new
   $ devtab scratch new --language python
   $ devtab scratch new --no-open
+  $ devtab scratch new --profile Work
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a language id; 4 the \
-companion is not running.";
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, not a language id, or no such \
+browser profile; 4 the companion is not running.";
 
 pub const SCRATCH_LANGUAGES_ABOUT: &str =
     "List the languages a scratch can be made in, as the page named them";
@@ -2076,14 +2194,16 @@ Exit codes: 0 done; 4 the companion is not running.";
 pub const SCRATCH_LIST_ABOUT: &str = "List the scratches on disk with their files";
 
 pub const SCRATCH_LIST_LONG: &str = "\
-Prints each scratch the page keeps on disk: its id, its language, its size, when its text last changed, its name and \
-its file. Changes nothing.";
+Prints each scratch the page keeps on disk: its id, its language, its size, when its text last changed, its name, its \
+file and the browser profiles that have it in (parentheses). With --profile, only those of one profile. Changes \
+nothing.";
 
 pub const SCRATCH_LIST_AFTER: &str = "\
 Examples:
   $ devtab scratch list
+  $ devtab scratch list --profile Work
 
-Exit codes: 0 done; 4 the companion is not running.";
+Exit codes: 0 done; 1 no such browser profile; 4 the companion is not running.";
 
 pub const SCRATCH_OPEN_ABOUT: &str = "Open the page on a scratch, by its id";
 

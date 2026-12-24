@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- New: each browser profile has its own projects and scratches. One companion serves them all, knows a profile by the
+  number its page names, and answers what another profile holds as if it were not there; a folder's class, its
+  permissions to push, its trusted folder and its local history stay the same in every profile that has it. After this
+  update every known profile keeps everything it showed, and nothing is asked; a new profile, with an extension that can
+  ask, is new or continues as one of the others. `devtab profile list`, `rename`, `use` and `clear`; `--profile` for
+  `devtab add` (more than once), `remove`, `scratch new` and `scratch list`; `devtab list` names the profiles. An open
+  page shows at once what was added to its profile from the terminal or the menu bar
+  ([docs/guide/profiles.md](docs/guide/profiles.md)).
+- Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
+  the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
+  `devtab profile clear` empties a profile no longer used of what the others have.
+- Changed: the opening of a project's file or of a scratch goes to a page of a profile that holds it, also when another
+  page has the focus.
+- New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
+  previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
+- API (additive, announced in `welcome.methods`, `welcome.events` and `welcome.limits`): `profile` in `hello` and in
+  `welcome`; `profiles.list`, `profile.choose`, `profile.setName` and `profile.addProject`; the event
+  `profiles.changed`; the errors `profile-not-chosen` and `profile-chosen`; `limits.maxProfileNameChars`.
+  `projects.changed`, `scratch.changed` and the count of `terminal.changed` go only to the pages they concern. A page that
+  sends no `profile` in `hello` works as before.
 - The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
   and windows are the same.
 

@@ -32,6 +32,8 @@ const KEPT: &str = "kept.json";
 /// menu bar program's own. Not `update-state.json` (the helper's own), the counter of the server's failures nor the
 /// local history's counts, `history-report.json` (the truth of what happened). The history's files in `snapshots/`
 /// (`marks.jsonl`, `renames.jsonl`, `tree.json`, `watch.json`) belong to its large store, which changes only by adding.
+/// Nor `profiles.json`, which browser profile holds what: a version that does not know it leaves it alone, it changes only
+/// by adding, and a rollback, which removes a file that was not there before, would lose what each profile held.
 pub const FILES: [&str; 11] = [
     "config.toml",
     "host.toml",

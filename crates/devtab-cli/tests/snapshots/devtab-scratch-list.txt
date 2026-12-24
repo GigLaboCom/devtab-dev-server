@@ -1,13 +1,18 @@
 Prints each scratch the page keeps on disk: its id, its language, its size, when its text last
-changed, its name and its file. Changes nothing.
+changed, its name, its file and the browser profiles that have it in (parentheses). With --profile,
+only those of one profile. Changes nothing.
 
-Usage: devtab scratch list
+Usage: devtab scratch list [OPTIONS]
 
 Options:
+      --profile <NAME|ID>
+          Only the scratches of this browser profile: its name or id from `devtab profile list`
+
   -h, --help
           Print help (see a summary with '-h')
 
 Examples:
   $ devtab scratch list
+  $ devtab scratch list --profile Work
 
-Exit codes: 0 done; 4 the companion is not running.
+Exit codes: 0 done; 1 no such browser profile; 4 the companion is not running.

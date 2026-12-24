@@ -4,9 +4,11 @@
 .SH NAME
 devtab\-scratch\-new \- Make an empty scratch (plain text, or \-\-language) and open the page on it
 .SH SYNOPSIS
-\fBdevtab scratch new\fR [\fB\-\-no\-open\fR] [\fB\-\-language\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBdevtab scratch new\fR [\fB\-\-no\-open\fR] [\fB\-\-language\fR] [\fB\-\-profile\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
 Makes an empty scratch in plain text, or in the language \-\-language names (an id of the page\*(Aqs editor: `devtab scratch languages` lists them; another lowercase word is kept too, its file .txt), named as the page names a new one (scratch, scratch_1, …), and shows it: in the open DevTab.Dev page, when one is connected that takes scratches (it has five seconds to take it), else in the page started on it — the browser and profile an opening would start (`devtab browser detect`), at the scratch\*(Aqs address. The menu bar\*(Aqs New Scratch… and its shortcut do the same after you chose the language in their window. Writing paused (`devtab pause`) does not stop it: you asked. When the browser cannot be started, the scratch is made all the same and the message says why.
+.PP
+With several browser profiles the scratch belongs to one: \-\-profile, else the one of `devtab profile use`, else the one whose page was active last. A page of that profile shows it.
 .PP
 What changes on this machine: a file in the scratches\*(Aq folder; the open page shows it, or the browser is started (a new tab of the page).
 .PP
@@ -19,6 +21,9 @@ Make the scratch only: do not start the page on it
 \fB\-\-language\fR \fI<ID>\fR
 The scratch\*(Aqs language, an id of the page\*(Aqs editor such as python or rust (`devtab scratch languages` lists them); plain text without it
 .TP
+\fB\-\-profile\fR \fI<NAME|ID>\fR
+The browser profile to make it in: its name or id from `devtab profile list`. Without it, the profile of `devtab profile use`, else the one whose page was active last
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SH EXTRA
@@ -26,5 +31,6 @@ Examples:
   $ devtab scratch new
   $ devtab scratch new \-\-language python
   $ devtab scratch new \-\-no\-open
+  $ devtab scratch new \-\-profile Work
 
-Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, or not a language id; 4 the companion is not running.
+Exit codes: 0 made (and opened, unless the message says why not); 1 too many scratches, not a language id, or no such browser profile; 4 the companion is not running.

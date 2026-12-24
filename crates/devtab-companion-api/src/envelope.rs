@@ -23,6 +23,11 @@ pub enum ClientFrame {
     /// companion keeps the list it has (or its built-in one); a list that breaks a rule or a limit
     /// (`limits.maxScratchLanguages`, `maxScratchLanguageLabelChars`, `maxScratchLanguageExtensions`) is not kept
     /// and the connection goes on.
+    ///
+    /// `profile`: the page can ask the person which browser profile it is (`welcome.profile` may then answer
+    /// `choose`), and the name the person gave it. Optional: a page without it is an older one, which gets every
+    /// project and scratch when its install number is new. A name that breaks a rule is not kept and the connection
+    /// goes on.
     Hello {
         extension: String,
         api: Vec<u32>,
@@ -31,6 +36,8 @@ pub enum ClientFrame {
         install: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         languages: Option<Vec<crate::scratch::ScratchLanguage>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<crate::profile::HelloProfile>,
     },
     /// A method call; `id` is chosen by the extension and echoed in the answer.
     Call {
@@ -99,6 +106,10 @@ pub struct Welcome {
     pub events: Vec<String>,
     /// Every limit, with the value this companion enforces.
     pub limits: Box<AnnouncedLimits>,
+    /// Which browser profile the companion takes this page for. Absent for a page that named no install number: it
+    /// sees every project and scratch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<crate::profile::WelcomeProfile>>,
 }
 
 /// Picks the highest API version both sides speak.

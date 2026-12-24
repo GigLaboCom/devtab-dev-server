@@ -21,6 +21,9 @@ const MAX_MARKS: usize = 1024;
 pub(crate) struct Session {
     pub id: String,
     pub origin: Origin,
+    /// The browser profile (its id) of the page that started it: the only one that sees it. `None` for a person's
+    /// session and a page without a profile: every page sees it.
+    pub owner: Option<String>,
     pub started_ms: u64,
     /// The shell's name (a page's session) or the mirror's title.
     pub title: String,

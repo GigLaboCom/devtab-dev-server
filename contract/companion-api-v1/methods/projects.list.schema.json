@@ -128,5 +128,5 @@
     "type": "array"
   },
   "scope": "companion",
-  "summary": "The added projects with their class, branch and state."
+  "summary": "The projects of the page's profile with their class, branch and state."
 }

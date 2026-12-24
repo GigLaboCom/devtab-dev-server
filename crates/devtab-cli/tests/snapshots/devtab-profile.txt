@@ -1,0 +1,45 @@
+One companion serves the extension of every browser profile you use, and each profile has its own
+projects and scratches: a folder added in one does not appear in the other. A profile is known by a
+number its page names when it connects; the companion never looks into the browser for it. The first
+time a new profile connects while others are known, its page asks whether it is new or continues as
+one of them.
+
+It keeps things apart for you, it does not guard them: every profile is yours, on your machine. A
+project's class (read-only or writable), its permissions to push, the trusted folders and the local
+history belong to the folder and are the same in every profile that has it.
+
+  devtab profile list     the profiles: how many projects and scratches each has, when its page was
+  seen
+  devtab profile rename   give one a name (the page's settings do the same)
+  devtab profile use      choose where `devtab add`, `devtab scratch new` and the menu bar put
+  things
+  devtab profile clear    take out of one what another profile has too
+
+`devtab add`, `devtab remove`, `devtab scratch new` and `devtab scratch list` take --profile.
+
+What changes on this machine: profiles.json in ~/Library/Application Support/DevTab.Dev/ (`list`
+changes nothing). No project folder and no scratch is touched.
+
+To undo: each command's help says how.
+
+Usage: devtab profile <COMMAND>
+
+Commands:
+  list    List the browser profiles and what each has
+  rename  Give a browser profile a name
+  use     Choose the browser profile new folders and scratches go to
+  clear   Take out of a browser profile what another profile has too
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab profile list
+  $ devtab profile rename DevTabDev-3f2a Work
+  $ devtab profile use Work
+  $ devtab add --profile Work
+
+Exit codes: 0 done; 1 no such profile; 3 a name the rules refuse, or one several profiles have; 4
+the companion is not running.

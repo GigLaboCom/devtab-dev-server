@@ -65,6 +65,7 @@ fn add(h: &Harness, root: &Path, write: bool) -> Value {
             path: root.to_string_lossy().into_owned(),
             write,
             tty: false,
+            profiles: Vec::new(),
         },
         Some(root),
     );
@@ -273,6 +274,7 @@ fn inside_means_the_canonical_root_inside_the_canonical_folder() {
             path: work.join("plain").to_string_lossy().into_owned(),
             write: false,
             tty: false,
+            profiles: Vec::new(),
         },
         Some(&work),
     ));

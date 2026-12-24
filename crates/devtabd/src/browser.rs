@@ -23,6 +23,7 @@
 //! each start: a missing `--profile-directory` would make the browser create an empty profile.
 
 use crate::config::BrowserSection;
+use crate::profiles::Thing;
 use crate::state::{Supervisor, lock};
 pub use crate::sys::ProfileSearch;
 use devtab_companion_api::admin::{
@@ -946,6 +947,17 @@ impl BrowserMemory {
         });
     }
 
+    /// Every install number a page named, of any extension, with when it was last seen: the browser profiles the
+    /// companion knew before `profiles.json`.
+    pub fn numbers(&self) -> Vec<(String, u64)> {
+        self.with(|s| {
+            s.installs
+                .iter()
+                .map(|i| (i.install.clone(), i.seen_ms))
+                .collect()
+        })
+    }
+
     /// The install numbers named by pages of `origins`, the most recent first.
     pub fn installs(&self, origins: &[String]) -> Vec<String> {
         self.with(|s| {
@@ -1059,13 +1071,31 @@ impl Supervisor {
     /// Finds the browser and profile an opening would start now, and remembers a profile found by an install
     /// number.
     pub fn choose_browser(&self) -> Result<Resolved, Problem> {
+        self.choose_browser_for(None)
+    }
+
+    /// The same for something only some of the pages' profiles hold (`crate::profiles`): only the install numbers of
+    /// those are looked for, and the browser profile an earlier opening was claimed in says nothing. When no page of
+    /// them is known here, as for any opening. The profile of `devtab browser set` stays the first of all.
+    pub fn choose_browser_for(&self, held: Option<(Thing, &str)>) -> Result<Resolved, Problem> {
         let ids = self.expected_ids()?;
         let origins: Vec<String> = ids.iter().map(|id| extension_origin(id)).collect();
         let setting = lock(&self.config).browser.clone();
         let roots = self.browser_system().roots();
-        let installs = self.browser_memory.installs(&origins);
+        let mut installs = self.browser_memory.installs(&origins);
         let remembered = self.browser_memory.remembered(&origins);
-        let started = self.browser_memory.started(&origins);
+        let mut started = self.browser_memory.started(&origins);
+        if let Some(holding) = held.and_then(|(t, id)| self.profiles.installs_holding(t, id)) {
+            let theirs: Vec<String> = installs
+                .iter()
+                .filter(|i| holding.contains(i))
+                .cloned()
+                .collect();
+            if !theirs.is_empty() {
+                installs = theirs;
+                started.clear();
+            }
+        }
         let found = resolve(&Lookup {
             roots: &roots,
             setting: &setting,
@@ -1136,7 +1166,9 @@ impl Supervisor {
     ///
     /// Claimed after a start with `--profile-directory`, that profile is remembered (`browser.json`): the next
     /// opening starts it first while it holds the extension.
-    pub fn start_browser_for(&self, token: &str) -> BrowserStart {
+    ///
+    /// `held`: what is opened, when a page's browser profile must hold it to be given the opening.
+    pub fn start_browser_for(&self, token: &str, held: Option<(Thing, &str)>) -> BrowserStart {
         if lock(&self.config).integration.when_closed == WhenClosed::Notify {
             let message =
                 "No DevTab.Dev page is open: the file waits two minutes for it (`devtab integrate \
@@ -1151,7 +1183,7 @@ impl Supervisor {
                 message: Some(message),
             };
         }
-        let choice = match self.choose_browser().and_then(|r| r.choice) {
+        let choice = match self.choose_browser_for(held).and_then(|r| r.choice) {
             Ok(c) => c,
             Err(p) => return self.not_started(&p, 0, None),
         };
@@ -1177,7 +1209,9 @@ impl Supervisor {
         let mut attempts = 0;
         for round in 1..=2u32 {
             if round == 2
-                && let Some(conn) = self.hub.pick_for_open_among(std::slice::from_ref(&origin))
+                && let Some(conn) = self.hub.pick(std::slice::from_ref(&origin), |c, _| {
+                    held.is_none_or(|(t, id)| self.sees(&self.holder(c), t, id))
+                })
                 && self.send_open_requested(&conn, token)
             {
                 if self.wait_for_claim(token) {
@@ -1237,7 +1271,8 @@ impl Supervisor {
     /// With `scratch`, the page at that scratch (`devtab scratch new`, `devtab scratch open`, the menu bar's "New
     /// Scratch"), the same way.
     pub fn open_page(&self, scratch: Option<&str>) -> Result<BrowserStart, Problem> {
-        let choice = self.choose_browser().and_then(|r| r.choice)?;
+        let held = scratch.map(|id| (Thing::Scratch, id));
+        let choice = self.choose_browser_for(held).and_then(|r| r.choice)?;
         choice.check()?;
         let args =
             home_command_line(choice.folder.as_deref(), &choice.id, scratch).ok_or_else(|| {

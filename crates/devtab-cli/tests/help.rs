@@ -233,6 +233,7 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
         "menubar",
         "open",
         "pause",
+        "profile",
         "push-allow",
         "push-forget",
         "read-only",
@@ -258,6 +259,10 @@ fn the_commands_of_this_version_are_exactly_the_documented_ones() {
     assert_eq!(
         nested,
         [
+            "profile list",
+            "profile rename",
+            "profile use",
+            "profile clear",
             "env capture",
             "env show",
             "env path-add",

@@ -3,8 +3,11 @@
 //! (`api/classes.rs`) both come here; the rules are `policy::classes`, `policy::roots` and `policy::locations`.
 //!
 //! A change is written to `config.toml` first, then told: `project.changed` to the connections subscribed to a
-//! project whose class changed, `projects.changed` to every connection, and a journal line for each project whose
-//! class changed (before, after, how it was confirmed — never a path).
+//! project whose class changed, `projects.changed` to every connection whose list it changes, and a journal line for
+//! each project whose class changed (before, after, how it was confirmed — never a path).
+//!
+//! A project added goes to the browser profiles of the request ([`Ctx::profiles`]); one the companion knows already
+//! joins them with its id, its class and its history as they are. Which profile holds what is `crate::profiles`.
 
 use crate::config::{
     Config, LocationEntry, ProjectEntry, RemovedEntry, new_location_id, new_project_id,
@@ -15,9 +18,10 @@ use crate::env::{capture, compose};
 use crate::policy::classes::{self, Channel, Need, RootFacts};
 use crate::policy::locations::{self, FolderRules};
 use crate::policy::roots::{self, RootRules};
+use crate::profiles::Thing;
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::{
-    EnvShown, HistoryPatterns, LocationLine, ProjectEnvLine, Purged, Trusted,
+    EnvShown, HistoryPatterns, LocationLine, ProjectEnvLine, Purged, Removed, Trusted,
 };
 use devtab_companion_api::command::Arg;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
@@ -83,6 +87,8 @@ pub struct Ctx<'a> {
     pub caller: Caller,
     pub confirmer: &'a dyn Confirmer,
     pub cancel: &'a AtomicBool,
+    /// The browser profiles (ids) a project added by this request goes to; empty while the companion knows none.
+    pub profiles: Vec<String>,
 }
 
 impl Ctx<'_> {
@@ -127,6 +133,8 @@ pub struct ProjectOutcome {
     pub changed: bool,
     pub root: PathBuf,
     pub location: Option<String>,
+    /// The browser profiles (ids) that hold it only since this request.
+    pub joined: Vec<String>,
 }
 
 type Snapshot = HashMap<String, (ProjectClass, Via, Option<String>)>;
@@ -179,6 +187,7 @@ impl Supervisor {
             changed,
             root: entry.root.clone(),
             location: e.location.map(|l| l.name.clone()),
+            joined: Vec::new(),
         })
     }
 
@@ -202,7 +211,11 @@ impl Supervisor {
         }
         next.save(&self.layout)
             .map_err(|e| ChangeError::Failed(format!("config.toml cannot be written: {e}")))?;
-        let lists_changed = next.projects != config.projects || next.locations != config.locations;
+        let locations_changed = next.locations != config.locations;
+        let lists_changed = next.projects != config.projects || locations_changed;
+        for entry in next.projects.iter().filter(|p| !before.contains_key(&p.id)) {
+            self.profiles.hold(&ctx.profiles, Thing::Project, &entry.id);
+        }
         let entries: Vec<ProjectEntry> = next.projects.clone();
         *config = next;
         let after = snapshot(&config);
@@ -270,10 +283,54 @@ impl Supervisor {
                 self.hub.publish(id, "project.changed", data);
             }
         }
-        if lists_changed || before != after {
+        if locations_changed {
             self.hub.broadcast("projects.changed", json!({}));
+        } else if lists_changed || before != after {
+            self.tell_projects_touched(&before, &after);
+        }
+        for id in before.keys().filter(|id| !after.contains_key(*id)) {
+            self.profiles.forget(Thing::Project, id);
         }
         Ok(out)
+    }
+
+    /// `projects.changed` to the pages that see a project whose place or class changed between the two.
+    fn tell_projects_touched(&self, before: &Snapshot, after: &Snapshot) {
+        let touched: Vec<&String> = before
+            .iter()
+            .filter(|(id, was)| after.get(*id) != Some(*was))
+            .map(|(id, _)| id)
+            .chain(after.keys().filter(|id| !before.contains_key(*id)))
+            .collect();
+        self.hub
+            .broadcast_to("projects.changed", json!({}), |conn| {
+                let holder = self.holder(conn);
+                // A change of the list that is none of these (its order, a setting of a project) is told to all.
+                touched.is_empty()
+                    || touched
+                        .iter()
+                        .any(|id| self.sees(&holder, Thing::Project, id))
+            });
+    }
+
+    /// Puts a project the companion knows into browser profiles; the ones that did not hold it, whose pages are told
+    /// at once.
+    pub fn join_profiles(&self, profiles: &[String], id: &str) -> Vec<String> {
+        let joined = self.profiles.hold(profiles, Thing::Project, id);
+        if !joined.is_empty() {
+            self.tell_projects(&joined);
+        }
+        joined
+    }
+
+    /// The outcome of an addition: the profiles of the request that hold the project only since it.
+    fn added_to(&self, outcome: ProjectOutcome, ctx: &Ctx<'_>) -> ProjectOutcome {
+        let joined = if outcome.new {
+            ctx.profiles.clone()
+        } else {
+            self.join_profiles(&ctx.profiles, &outcome.id)
+        };
+        ProjectOutcome { joined, ..outcome }
     }
 
     /// Asks the person, after the gate (see [`Self::gate`]) was passed.
@@ -418,8 +475,13 @@ impl Supervisor {
     // -----------------------------------------------------------------------------------------------------------
     // Projects
 
-    /// `devtab add [--write]`.
+    /// `devtab add [--write] [--profile …]`.
     pub fn terminal_add(&self, path: &Path, write: bool, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        self.terminal_class(path, write, ctx)
+            .map(|o| self.added_to(o, ctx))
+    }
+
+    fn terminal_class(&self, path: &Path, write: bool, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
         let (root, existing) = {
             let config = lock(&self.config);
             let root = self.root_check(path, &config)?;
@@ -493,6 +555,10 @@ impl Supervisor {
 
     /// `project.requestAdd`: an absolute path from the page.
     pub fn request_add(&self, raw: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
+        self.request_class(raw, ctx).map(|o| self.added_to(o, ctx))
+    }
+
+    fn request_class(&self, raw: &str, ctx: &Ctx<'_>) -> Result<ProjectOutcome> {
         let lexical = absolute_text(raw)?;
         let canonical = devtab_companion_api::platform::canonicalize(&lexical).ok();
         if let Some(c) = &canonical {
@@ -645,11 +711,47 @@ impl Supervisor {
         Ok(ProjectOutcome { changed, ..after })
     }
 
-    /// `devtab remove`, `project.remove`: by id or root; the id is remembered for the root. The project is closed in
-    /// the server (`change`), then the server's index of it is deleted (`server_index`) and the snapshots of its
-    /// history's graph are dropped (`graph`); its history stays.
-    pub fn remove(&self, key: &str, method: &str, ctx: &Ctx<'_>) -> Result<String> {
+    /// `devtab remove`, `project.remove`: by id or root, out of every browser profile, or out of one (`from`, its id):
+    /// the project stays as it is while another profile holds it. Else it leaves the companion; the id is remembered
+    /// for the root. The project is closed in the server (`change`), then the server's index of it is deleted
+    /// (`server_index`) and the snapshots of its history's graph are dropped (`graph`); its history stays.
+    pub fn remove(
+        &self,
+        key: &str,
+        from: Option<&str>,
+        method: &str,
+        ctx: &Ctx<'_>,
+    ) -> Result<Removed> {
         let id = self.find_project(key)?;
+        let holders = self.profiles.holders(Thing::Project, &id);
+        if let Some(profile) = from {
+            let name = self.profiles.names(&[profile.to_owned()]);
+            if !holders.iter().any(|h| h == profile) {
+                return Err(ChangeError::Refused(format!(
+                    "the browser profile {} does not hold this project: nothing changed",
+                    name.first().map_or(profile, String::as_str)
+                )));
+            }
+            let still = self.profiles.let_go(profile, Thing::Project, &id)?;
+            if !still.is_empty() {
+                self.unsubscribe_profile(profile, &id);
+                self.tell_projects(&[profile.to_owned()]);
+                self.journal.record_detail(
+                    ctx.journal_channel(),
+                    method,
+                    Some(&id),
+                    "ok",
+                    0,
+                    Some(json!({"profile": profile, "stillIn": still.len()})),
+                );
+                return Ok(Removed {
+                    id,
+                    profiles: name,
+                    still_in: self.profiles.names(&still),
+                });
+            }
+        }
+        let names = self.profiles.names(&holders);
         let mut root = None;
         self.change(ctx, method, ctx.journal_channel(), |cfg| {
             if let Some(i) = cfg.projects.iter().position(|p| p.id == id) {
@@ -670,7 +772,11 @@ impl Supervisor {
         {
             tracing::warn!("remove {id}: the server's index could not be deleted: {e}");
         }
-        Ok(id)
+        Ok(Removed {
+            id,
+            profiles: names,
+            still_in: Vec::new(),
+        })
     }
 
     pub fn find_project(&self, key: &str) -> Result<String> {

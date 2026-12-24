@@ -1,0 +1,115 @@
+{
+  "method": "profiles.list",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$defs": {
+      "ProfileProject": {
+        "additionalProperties": false,
+        "description": "A project of a profile, as `profiles.list` gives it: enough to offer it for `profile.addProject`.",
+        "properties": {
+          "displayPath": {
+            "description": "The folder, `~/…`.",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The folder's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "displayPath"
+        ],
+        "type": "object"
+      },
+      "ProfileSummary": {
+        "additionalProperties": false,
+        "description": "One profile of `profiles.list`.",
+        "properties": {
+          "id": {
+            "pattern": "^b_[a-z2-7]{10}$",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "named": {
+            "description": "The person gave the name; false: the companion made it.",
+            "type": "boolean"
+          },
+          "namedMs": {
+            "description": "When the person gave it (ms since the epoch); 0 when `named` is false.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "projects": {
+            "description": "Its projects, in the order they were added to the companion.",
+            "items": {
+              "$ref": "#/$defs/ProfileProject"
+            },
+            "type": "array"
+          },
+          "scratches": {
+            "description": "How many scratches it holds.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seenMs": {
+            "description": "When a page of it was last connected (ms since the epoch); now, while one is.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "named",
+          "namedMs",
+          "seenMs",
+          "projects",
+          "scratches"
+        ],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`profiles.list`: the profiles the companion knows.",
+    "properties": {
+      "profile": {
+        "description": "The id of the page's own profile; absent before the choice, and for a page that named no install number.",
+        "pattern": "^b_[a-z2-7]{10}$",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "profiles": {
+        "items": {
+          "$ref": "#/$defs/ProfileSummary"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "profiles"
+    ],
+    "title": "ProfilesList",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "The browser profiles the companion knows, each with its name, its projects and how many scratches it holds, and which one is the page's. Answers before a profile is chosen too."
+}

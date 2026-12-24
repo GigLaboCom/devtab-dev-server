@@ -1,0 +1,80 @@
+[
+  {
+    "request": {
+      "id": 1,
+      "method": "profiles.list",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 1,
+      "result": {
+        "profiles": [
+          {
+            "id": "b_<ID>",
+            "name": "Work",
+            "named": true,
+            "namedMs": 900000,
+            "projects": [
+              {
+                "displayPath": "<HOME>/repo",
+                "id": "p_abcdefgh23",
+                "name": "repo"
+              }
+            ],
+            "scratches": 0,
+            "seenMs": 1000000
+          }
+        ]
+      },
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "method": "profiles.list",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 11,
+      "result": {
+        "profile": "b_<ID>",
+        "profiles": [
+          {
+            "id": "b_<ID>",
+            "name": "Work",
+            "named": true,
+            "namedMs": 900000,
+            "projects": [
+              {
+                "displayPath": "<HOME>/repo",
+                "id": "p_abcdefgh23",
+                "name": "repo"
+              }
+            ],
+            "scratches": 0,
+            "seenMs": 1000000
+          },
+          {
+            "id": "b_<ID>",
+            "name": "Home",
+            "named": true,
+            "namedMs": 1000000,
+            "projects": [
+              {
+                "displayPath": "<HOME>/repo",
+                "id": "p_abcdefgh23",
+                "name": "repo"
+              }
+            ],
+            "scratches": 0,
+            "seenMs": 1000000
+          }
+        ]
+      },
+      "type": "result"
+    }
+  }
+]

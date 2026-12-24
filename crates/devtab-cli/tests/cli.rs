@@ -1754,6 +1754,120 @@ fn scratches_from_the_command_line() {
 }
 
 #[test]
+fn browser_profiles_from_the_command_line() {
+    let h = Home::new("profiles");
+    let run = |args: &[&str], cwd: &Path| {
+        let out = h.devtab(args, cwd);
+        (out.status.code(), text(&out))
+    };
+    // Two profiles, as pages of two install numbers made them.
+    std::fs::create_dir_all(h.state()).unwrap();
+    std::fs::set_permissions(h.state(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        h.state().join("profiles.json"),
+        r#"{"version":1,"profiles":[
+            {"id":"b_aaaaaaaaaa","name":"Work","named":true,"namedMs":1,"installs":["11111111-aaaa-4aaa-8aaa-111111111111"],"projects":[],"scratches":[],"seenMs":2},
+            {"id":"b_bbbbbbbbbb","name":"DevTabDev-3f2a","named":false,"namedMs":0,"installs":["22222222-bbbb-4bbb-8bbb-222222222222"],"projects":[],"scratches":[],"seenMs":1}]}"#,
+    )
+    .unwrap();
+    assert_eq!(run(&["profile", "list"], &h.home()).0, Some(4));
+    assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());
+    let (code, list) = run(&["profile", "list"], &h.home());
+    assert_eq!(code, Some(0), "{list}");
+    assert!(
+        list.contains("b_aaaaaaaaaa  Work                    0 projects     0 scratches  ")
+            && list.contains("(a folder added without --profile goes to Work: active last;"),
+        "{list}"
+    );
+    assert_eq!(
+        run(&["profile", "rename", "devtabdev-3F2A", "Home"], &h.home()),
+        (Some(0), "b_bbbbbbbbbb is now named Home.\n".to_owned())
+    );
+    let (code, out) = run(&["profile", "rename", "Home", "a/b"], &h.home());
+    assert_eq!(code, Some(3), "{out}");
+    let (code, out) = run(&["profile", "use", "nobody"], &h.home());
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("devtab profile list"), "{out}");
+    assert_eq!(run(&["profile", "use"], &h.home()).0, Some(2));
+    // Where a folder goes, and what each command says of it.
+    let shop = h.home().join("shop");
+    let blog = h.home().join("blog");
+    for p in [&shop, &blog] {
+        std::fs::create_dir_all(p.join(".git")).unwrap();
+    }
+    let (code, out) = run(&["add"], &shop);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.contains("It is in the browser profile Work.\n"),
+        "{out}"
+    );
+    let (_, out) = run(&["profile", "use", "Home"], &h.home());
+    assert!(out.contains("go to Home (b_bbbbbbbbbb)"), "{out}");
+    let (_, out) = run(&["add"], &blog);
+    assert!(
+        out.contains("It is in the browser profile Home.\n"),
+        "{out}"
+    );
+    let (_, out) = run(&["add", "--profile", "Work", "--profile", "Home"], &blog);
+    assert!(
+        out.contains("Now in the browser profile Work too, with the same class and history."),
+        "{out}"
+    );
+    let (code, out) = run(&["add", "--profile", "Play"], &blog);
+    assert_eq!(code, Some(1), "{out}");
+    let (_, list) = run(&["list"], &h.home());
+    assert!(
+        list.lines()
+            .any(|l| l.contains("shop") && l.ends_with("  (Work)"))
+            && list
+                .lines()
+                .any(|l| l.contains("blog") && l.ends_with("  (Work, Home)")),
+        "{list}"
+    );
+    // Scratches.
+    let (_, made) = run(&["scratch", "new", "--no-open"], &h.home());
+    assert!(
+        made.trim_end().ends_with(", in the browser profile Home"),
+        "{made}"
+    );
+    let (_, list) = run(&["scratch", "list", "--profile", "Home"], &h.home());
+    assert!(list.trim_end().ends_with("  (Home)"), "{list}");
+    assert_eq!(
+        run(&["scratch", "list", "--profile", "Work"], &h.home()).1,
+        "No scratches in the browser profile Work.\n"
+    );
+    // Emptied of what the others have, then taken out by name, then everywhere.
+    let (code, out) = run(&["profile", "clear", "Work"], &h.home());
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.contains("Out of Work, still in another browser profile: 1 projects, 0 scratches.")
+            && out.contains("Stays in Work, the only browser profile that has it:\n  ~/shop"),
+        "{out}"
+    );
+    let (code, out) = run(&["remove", "--profile", "Work"], &blog);
+    assert_eq!(code, Some(3), "{out}");
+    assert_eq!(
+        run(&["add", "--profile", "Work", "--profile", "Home"], &shop).0,
+        Some(0)
+    );
+    let (_, out) = run(&["remove", "--profile", "Work"], &shop);
+    assert!(
+        out.contains(" out of the browser profile Work. It stays in the browser profile Home;"),
+        "{out}"
+    );
+    let (_, out) = run(&["remove"], &shop);
+    assert!(
+        out.contains(" (it was in the browser profile Home). Its history stays"),
+        "{out}"
+    );
+    let (_, out) = run(&["profile", "use", "--none"], &h.home());
+    assert!(
+        out.contains("go to the browser profile active last"),
+        "{out}"
+    );
+}
+
+#[test]
 fn the_scratches_folder_is_changed_only_by_the_person_and_the_scratches_move_with_it() {
     let h = Home::new("scratch-dir");
     assert!(h.devtab(&["init", "--yes"], &h.home()).status.success());

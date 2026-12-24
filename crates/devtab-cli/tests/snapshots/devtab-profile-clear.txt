@@ -1,0 +1,25 @@
+After an update every browser profile has all the projects and scratches there were. This empties
+one of what the others have as well: nothing is removed from the companion. What only this profile
+has stays in it and is printed, so that nothing is lost; remove those one by one.
+
+What changes on this machine: the lists of this profile in profiles.json. Its open pages show it at
+once.
+
+To undo: `devtab add --profile <name>` in a project's folder brings the project back to the profile.
+A scratch cannot be put back into a profile yet: it stays in the others.
+
+Usage: devtab profile clear <NAME|ID>
+
+Arguments:
+  <NAME|ID>
+          The profile: its name or its id from `devtab profile list`
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  $ devtab profile clear Home
+
+Exit codes: 0 done (also when there was nothing to take out); 1 no such profile; 3 several profiles
+have that name; 4 the companion is not running.

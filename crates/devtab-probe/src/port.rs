@@ -343,6 +343,7 @@ impl Port {
             api: api.to_vec(),
             install: install.map(str::to_owned),
             languages: None,
+            profile: None,
         };
         if self.send(&frame).is_err() {
             return self.closed_hello(timeout);
