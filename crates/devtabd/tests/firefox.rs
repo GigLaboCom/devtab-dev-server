@@ -17,6 +17,7 @@ use common::{Harness, Page};
 use devtab_companion_api::admin::{AdminRequest, AdminResponse, BrowserKind, ExtensionChannel};
 use devtab_companion_api::firefox::EXTENSION_ID;
 use devtab_companion_api::platform::FIREFOX_DATA_IN_HOME;
+use devtabd::browser::ProfileSearch;
 use devtabd::firefox::Setting;
 use devtabd::profiles::Thing;
 use serde_json::{Value, json};
@@ -376,6 +377,42 @@ fn what_only_one_browser_profile_holds_opens_there() {
         held(Thing::Scratch, &one),
         (BrowserKind::Firefox, Some(ONE.to_owned()))
     );
+}
+
+/// Other browsers are on the machine and none of them holds the extension: the answer names Firefox too, until a page of
+/// it has connected; without a Firefox it does not. The same however the system lets profiles be looked for.
+#[test]
+fn an_extension_no_other_browser_holds_may_be_in_firefox() {
+    for (label, search) in [
+        ("firefox-beside-list", ProfileSearch::List),
+        ("firefox-beside-names", ProfileSearch::ByName),
+    ] {
+        let h = harness(label);
+        h.browser.search(search);
+        for kind in [BrowserKind::Chrome, BrowserKind::Edge] {
+            executable(&h, kind);
+            let profile = h
+                .home()
+                .join(devtabd::sys::browsers::data_in_home(kind))
+                .join("Default");
+            std::fs::create_dir_all(&profile).unwrap();
+            std::fs::write(profile.join("Preferences"), "{}").unwrap();
+        }
+        let path = note(&h, "note.txt");
+        let problem = |h: &Harness| detect(h)["problem"].as_str().unwrap().to_owned();
+        let without = problem(&h);
+        assert!(without.contains("The DevTab.Dev extension"), "{without}");
+        assert!(!without.contains("If it is in Firefox"), "{without}");
+        firefox(&h);
+        let with = problem(&h);
+        assert!(with.starts_with(&without), "{with}");
+        assert!(with.contains("If it is in Firefox"), "{with}");
+        let said = open(&h, &path).to_string();
+        assert!(said.contains("If it is in Firefox"), "{said}");
+        assert!(h.browser.launches().is_empty(), "{label}");
+        seen(&h, 3, INSTALL, ONE);
+        assert_eq!(chosen(&h), Some(BrowserKind::Firefox), "{label}");
+    }
 }
 
 #[test]
