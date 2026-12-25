@@ -156,16 +156,15 @@ unpack the archive, put its `bin/` where the guide says, then run `devtab init`.
 itself ([docs/guide/updates.md](guide/updates.md)); versions before the updater (0.1.0–0.1.2) do not, so the first
 version with it is installed this way. `devtab uninstall` removes it. The steps for each system:
 [docs/guide/install.md](guide/install.md) (the site's «Install the companion» page). On Linux use a
-browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot start the
-companion.
+browser from a deb or rpm package: the companion is not registered in a Snap or Flatpak browser (Ubuntu's own
+Chromium and Firefox).
 
 ## Install (development)
 
 Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium browser,
-or Firefox (not tried on Windows yet); **Windows** (x86_64) as a preview, with
-`packaging/install-dev.ps1`. What depends on the system is kept behind one boundary in the code (see
-[docs/development.md](development.md)). What differs on Linux, and what is not supported there:
-[docs/linux.md](linux.md).
+or Firefox; **Windows** (x86_64) as a preview, with `packaging/install-dev.ps1`. What depends on the system is kept
+behind one boundary in the code (see [docs/development.md](development.md)). What differs on Linux, and what is not
+supported there: [docs/linux.md](linux.md).
 
 ```sh
 packaging/install-dev.sh

@@ -24,28 +24,29 @@
 The companion is built for macOS today, and for Linux and Windows on their branches. Everything that depends on the system
 sits behind one boundary, with one implementation per system:
 
-- `crates/devtabd/src/sys/` — the supervisor's calls into the system: `mod.rs` names the interface (peer
-  credentials, sandbox detection, a process's folder and terminal, the login shell, volumes and free space, reading
-  without following a symlink, the system folders that never hold a project, the Trash, where the Chromium browsers
-  keep their data folders and executables, starting a browser, telling the person); `macos.rs` implements it and is
-  the supervisor's only module with `unsafe` (the sweep of descriptors is `crates/devtab-fds`'s, below). Debug builds look for browser executables only in the folders `DEVTAB_APPLICATIONS`
-  names (separated by `:`) when it is set — the tests and development passes set it to a temporary folder, so they
-  never find or start the machine's own browser. A browser that is not running is started through Launch Services
-  (`open -a … --args`, D68) only by a release build; a debug build starts the executable directly unless
-  `DEVTAB_OPENER` names a stand-in for `open` (`<program> -a <bundle> --args <arguments>`; the end-to-end test of
-  "Open With" uses one that starts the fake browser's executable with the arguments after `--args`). What a click in
-  a terminal's output is handed to (`sys::reveal`, `sys::open_address`, `sys::open_file`: the file manager, the
-  default browser, the default program) is the seam `sys::Opener`, which the tests set to a recording one; a debug
-  build starts the program `DEVTAB_REVEALER`, `DEVTAB_URL_OPENER` or `DEVTAB_FILE_OPENER` names (an absolute path,
-  given the one argument) instead of `open`, `xdg-open`, `explorer.exe` or `ShellExecuteW`. On Linux `DEVTAB_CGROUP`
-  names the file read instead of `/proc/self/cgroup`, `DEVTAB_SYSTEMD_RUN` and `DEVTAB_BUSCTL` the stand-ins for
-  `systemd-run` and `busctl`; a test that sets the first to the companion's unit sets the two others too. The registration of "Open With" and of links goes through
-  `sys::Registrar` (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless
-  `DEVTAB_REGISTRAR` names a stand-in program (`<program> register|unregister|known <bundle>`; for `known` exit 0
-  yes, 1 no; `<program> handlers devtab` prints the bundle identifiers claiming the scheme, one a line), and the tests
-  use a scripted one on fake roots (`crate::integration::IntegrationSystem`). The confirmation window of links has no
-  implementation yet; a debug build takes a stand-in program from `DEVTAB_CONFIRMER` (`<program> <title>`, the lines
-  on its standard input; exit 0 "Open", 1 "Cancel", 2 "not answered"), the tests a scripted confirmer.
+- `crates/devtabd/src/sys/` — the supervisor's calls into the system: `mod.rs` names the interface (peer credentials,
+  sandbox detection, a process's folder and terminal, the login shell, volumes and free space, reading without following
+  a symlink, the system folders that never hold a project, the Trash, where the Chromium browsers keep their data
+  folders and executables, starting a browser, telling the person); `macos.rs` implements it and is the supervisor's
+  only module with `unsafe` (the sweep of descriptors is `crates/devtab-fds`'s, below). Debug builds look for browser
+  executables only in the folders `DEVTAB_APPLICATIONS` names (separated by `:`) when it is set — the tests and
+  development passes set it to a temporary folder, so they never find or start the machine's own browser. A browser that
+  is not running is started through Launch Services (`open -a … --args`, D68) only by a release build; a debug build
+  starts the executable directly unless `DEVTAB_OPENER` names a stand-in for `open` (`<program> -a <bundle> --args
+  <arguments>`; the end-to-end test of "Open With" uses one that starts the fake browser's executable with the arguments
+  after `--args`). What a click in a terminal's output is handed to (`sys::reveal`, `sys::open_address`,
+  `sys::open_file`: the file manager, the default browser, the default program) is the seam `sys::Opener`, which the
+  tests set to a recording one; a debug build starts the program `DEVTAB_REVEALER`, `DEVTAB_URL_OPENER` or
+  `DEVTAB_FILE_OPENER` names (an absolute path, given the one argument) instead of `open`, `xdg-open`, `explorer.exe` or
+  `ShellExecuteW`. On Linux `DEVTAB_CGROUP` names the file read instead of `/proc/self/cgroup`, `DEVTAB_SYSTEMD_RUN` and
+  `DEVTAB_BUSCTL` the stand-ins for `systemd-run` and `busctl`; a test that sets the first to the companion's unit sets
+  the two others too. The registration of "Open With" and of links goes through `sys::Registrar` (Launch Services in
+  `macos.rs`); a debug build never uses it: it registers nothing unless `DEVTAB_REGISTRAR` names a stand-in program
+  (`<program> register|unregister|known <bundle>`; for `known` exit 0 yes, 1 no; `<program> handlers devtab` prints the
+  bundle identifiers claiming the scheme, one a line), and the tests use a scripted one on fake roots
+  (`crate::integration::IntegrationSystem`). The confirmation window of links has no implementation yet; a debug build
+  takes a stand-in program from `DEVTAB_CONFIRMER` (`<program> <title>`, the lines on its standard input; exit 0 "Open",
+  1 "Cancel", 2 "not answered"), the tests a scripted confirmer.
 - `packaging/app/open/` and `packaging/app/link/` — the helper's two application bundles (`Info.plist.in`: document
   types; the URL scheme `devtab`), and `packaging/app/menubar/` — the menu bar program's (`LSUIElement`);
   `cargo run -p xtask -- assemble-apps [--release]` builds `target/<profile>/helpers.noindex/DevTab.Dev Open.app`

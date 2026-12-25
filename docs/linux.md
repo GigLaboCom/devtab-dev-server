@@ -9,10 +9,11 @@ same on both systems.
 
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
 Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (tried with Mozilla's deb package
-on Ubuntu 24.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
+on Ubuntu 24.04 and 26.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
 use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap (their sandbox does not start a
 Native Messaging host outside it; Ubuntu's own Chromium is a Snap, and so is its Firefox, which asks the desktop's
-portal to start one: not tried, so not registered), and systems without `systemd --user` (the companion still runs
+portal to start one: that works on Ubuntu 26.04 once the person has allowed it, but this version does not register the
+companion there), and systems without `systemd --user` (the companion still runs
 started by hand, without autostart).
 
 ## Install a release

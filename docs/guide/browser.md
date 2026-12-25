@@ -183,7 +183,8 @@ Firefox — ~/Library/Application Support/Firefox
 
 Developer Edition, Nightly and other builds have executables of other names: set yours with `--path`. On Linux the
 command is `firefox` from a deb or rpm package; Firefox from a Snap or a Flatpak is
-[not registered](install.md#2-set-up-once-devtab-init).
+[not registered](install.md#2-set-up-once-devtab-init). On Windows a Firefox from the Microsoft Store is not registered
+either: it keeps its profiles in a folder of its own, where the companion does not look. Use Mozilla's installer.
 
 ## When the browser is closed
 

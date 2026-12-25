@@ -217,8 +217,9 @@ pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-/// The browsers in a sandbox (Snap, Flatpak) installed for this user, which cannot start the relay (Firefox's could
-/// ask the desktop's portal to, which was not tried): named when no browser was found, so that the person knows why.
+/// The browsers in a sandbox (Snap, Flatpak) installed for this user, which are not registered: they cannot start the
+/// relay, except a Firefox through the desktop's portal. Named when no browser was found, so that the person knows
+/// why.
 pub fn sandboxed_browsers(layout: &Layout) -> Vec<String> {
     devtab_companion_api::platform::SANDBOXED_BROWSERS
         .iter()
@@ -234,8 +235,8 @@ pub fn no_browser_hint(layout: &Layout) -> String {
         String::new()
     } else {
         format!(
-            " that can start the companion: {} run(s) in a sandbox that does not start it; install Google Chrome \
-             (or Chromium, Brave, Edge, Firefox) from its deb or rpm package",
+            " to register the companion in: {} run(s) in a sandbox, where this version does not register it; install \
+             Google Chrome (or Chromium, Brave, Edge, Firefox) from its deb or rpm package",
             sandboxed.join(", ")
         )
     };
@@ -251,8 +252,8 @@ pub fn sandboxed_firefox_hint(layout: &Layout) -> Option<String> {
     let found = sandboxed_browsers(layout);
     let firefox = found.iter().find(|name| name.starts_with("Firefox"))?;
     Some(format!(
-        "not registered in {firefox}: it runs in a sandbox, and the companion was not tried with it; use Firefox \
-         from Mozilla's deb or rpm package"
+        "not registered in {firefox}: it runs in a sandbox, where this version does not register the companion; use \
+         Firefox from Mozilla's deb or rpm package"
     ))
 }
 

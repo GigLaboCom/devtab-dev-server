@@ -61,7 +61,7 @@ devtab uninstall                           # removes it again (macOS, Linux; --p
 ```
 
 Every step, for each system: [Install the companion](https://devtab.dev/docs/companion/install/). On Linux, use a
-browser from a deb or rpm package: a Snap or Flatpak browser cannot start the companion.
+browser from a deb or rpm package: the companion is not registered in a Snap or Flatpak browser.
 
 ## How the pieces fit
 
