@@ -111,10 +111,13 @@ moved is therefore not found by `devtab init`. For Firefox, make an empty folder
   program is started directly and ends with the companion, as in 0.2.0 and before (Chrome does not: it makes a scope of
   its own). A companion started from a terminal needs no scope. Shells, git and the language servers stay in the unit
   and end with it.
-- **The browser needs the session's display**: devtabd started by `systemd --user` has `DISPLAY` or
-  `WAYLAND_DISPLAY` only when the desktop gave them to the user manager (GNOME and KDE do at log-in). The tray
-  program's unit waits for `graphical-session.target` for the same reason; a desktop that does not start that target
-  (some lighter ones) does not start the tray program at login — run `devtab-menubar` from its own autostart there.
+- **The browser needs the session's display**: the companion's unit starts at log-in before the desktop gives `systemd
+  --user` its `DISPLAY` and `WAYLAND_DISPLAY` (GNOME and KDE do), so devtabd itself has neither until the next restart.
+  Before each program of the person's it asks the manager what its environment is now (`busctl --user`, two seconds at
+  most) and puts it over the one it was started with, as a restart of the unit would; without an answer the kept one
+  stands. The values are never logged. A companion started from a terminal has the terminal's. The tray program's unit
+  waits for `graphical-session.target` instead; a desktop that does not start that target (some lighter ones) does not
+  start the tray program at login — run `devtab-menubar` from its own autostart there.
 - **The tray icon needs a StatusNotifierItem host.** GNOME has none of its own: without the AppIndicator extension
   the icon does not show (the program runs, its shortcuts and notifications work). The legacy X11 tray (XEmbed) is
   not used.

@@ -156,7 +156,7 @@ impl Stand {
                  HOME='{home}' PATH='{dir}/sbin:/usr/bin:/bin' SHELL=/bin/sh DEVTAB_APPLICATIONS='{dir}/Applications' \
                  DEVTAB_TEST_CLOCK='{dir}/clock' DEVTAB_UPDATE_BASE='http://127.0.0.1:{port}' \
                  DEVTAB_UPDATE_TEST_KEY='{key}' DEVTAB_UPDATE_TEST_RELEASE='{release}' DEVTAB_CGROUP='{cgroup}' \
-                 DEVTAB_SYSTEMD_RUN='{dir}/sbin/systemd-run' nohup \"${{1:-{devtabd}}}\" >> '{dir}/devtabd.out' 2>&1 &\necho $! > '{dir}/pid'\n",
+                 DEVTAB_SYSTEMD_RUN='{dir}/sbin/systemd-run' DEVTAB_BUSCTL=/bin/false nohup \"${{1:-{devtabd}}}\" >> '{dir}/devtabd.out' 2>&1 &\necho $! > '{dir}/pid'\n",
                 home = self.layout.home.display(),
                 port = self.world.endpoints.manifest_url().unwrap().port().unwrap(),
                 release = u8::from(release),

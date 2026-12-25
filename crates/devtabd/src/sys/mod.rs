@@ -251,7 +251,8 @@ pub fn trash() -> Option<Arc<dyn Trash>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     /// Nothing to start it with: on Linux no `xdg-open` in `/usr/bin` or `/usr/local/bin`, or no graphical session
-    /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with).
+    /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with, nor in the one that
+    /// `systemd --user` has now when it started it).
     NoOpener,
     /// The system has no program for the file's type (Windows: `SE_ERR_NOASSOC`; Linux: `xdg-open` exits 3, "no
     /// method available").
@@ -290,7 +291,7 @@ impl Opener for SystemOpener {
 }
 
 /// The stand-in a debug build starts instead of the system's program (`DEVTAB_REVEALER`, `DEVTAB_URL_OPENER`,
-/// `DEVTAB_FILE_OPENER`; Linux: `DEVTAB_SYSTEMD_RUN`), when `variable` names an absolute path: the end-to-end tests and the development passes
+/// `DEVTAB_FILE_OPENER`; Linux: `DEVTAB_SYSTEMD_RUN`, `DEVTAB_BUSCTL`), when `variable` names an absolute path: the end-to-end tests and the development passes
 /// open nothing on the machine. A release build never reads them.
 pub(crate) fn stand_in(variable: &str) -> Option<PathBuf> {
     if !cfg!(debug_assertions) {

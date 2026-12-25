@@ -33,6 +33,10 @@ terminal.
   and systemd ends a unit's programs with it. Such a program, and a browser the companion starts, now runs in a scope of
   its own. The update to this version still closes the ones 0.2.0 started: save your work in them first
   ([docs/linux.md](docs/linux.md)).
+- Fixed, on Linux: after a log-in, `devtab open` with Firefox closed and a click in the terminal that opens a file, a
+  folder or an address outside the page did nothing until the companion was restarted. systemd starts the companion
+  before the desktop tells it the display. The companion now asks systemd for the environment each time it starts such a
+  program. 0.2.0 has the fault in the terminal's clicks.
 - New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
   previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
 - New file `firefox.json` in the state folder, which a previous version leaves alone too.

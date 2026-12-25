@@ -102,7 +102,8 @@ impl Home {
             )
             .unwrap();
             std::fs::set_permissions(&manager, std::fs::Permissions::from_mode(0o755)).unwrap();
-            // The stand-in `systemd-run`: what the companion starts in a scope of its own runs in place.
+            // The stand-in `systemd-run`: what the companion starts in a scope of its own runs in place. No manager is
+            // asked for its environment (`DEVTAB_BUSCTL`).
             let scope = dir.join("manager/systemd-run");
             std::fs::write(
                 &scope,
@@ -111,7 +112,7 @@ impl Home {
             .unwrap();
             std::fs::set_permissions(&scope, std::fs::Permissions::from_mode(0o755)).unwrap();
             let run = format!(
-                "HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' DEVTAB_CGROUP='{cgroup}' DEVTAB_SYSTEMD_RUN='{scope}' nohup '{manager}' \"$(sed -n 's/^ExecStart=\"\\(.*\\)\"$/\\1/p' '{unit}')\" >/dev/null 2>&1 &",
+                "HOME='{home}' SHELL='{shell}' DEVTAB_APPLICATIONS='{apps}' DEVTAB_CGROUP='{cgroup}' DEVTAB_SYSTEMD_RUN='{scope}' DEVTAB_BUSCTL=/bin/false nohup '{manager}' \"$(sed -n 's/^ExecStart=\"\\(.*\\)\"$/\\1/p' '{unit}')\" >/dev/null 2>&1 &",
                 home = dir.join("home").display(),
                 shell = shell.display(),
                 apps = dir.join("Applications").display(),

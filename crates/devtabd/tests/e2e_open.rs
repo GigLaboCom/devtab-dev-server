@@ -335,8 +335,9 @@ fn with_no_page_a_browser_not_running_is_started_through_launch_services() {
 }
 
 /// The companion of the service manager (Linux) starts the browser in a scope of its own, so that it does not end with
-/// the companion's unit; one started from a terminal starts it directly, and so does one that can make no scope. The
-/// browser is started once each time. The cgroup and `systemd-run` are stand-ins.
+/// the companion's unit, and on the display `systemd --user` has now, which the companion was started without; one
+/// started from a terminal starts it directly and asks no manager, and so does one that can make no scope. The browser
+/// is started once each time. The cgroup, `systemd-run` and `busctl` are stand-ins.
 #[cfg(target_os = "linux")]
 #[test]
 fn only_the_companion_of_the_service_manager_starts_the_browser_in_a_scope() {
@@ -345,17 +346,17 @@ fn only_the_companion_of_the_service_manager_starts_the_browser_in_a_scope() {
         return;
     }
     let tried = "--user --scope --collect --quiet --expand-environment=no -- true";
-    for (name, unit, runner, calls) in [
-        ("unit", "dev.devtab.companion.service", RUNS, 2),
-        ("terminal", "vte-spawn-1.scope", RUNS, 0),
-        ("no-scope", "dev.devtab.companion.service", "exit 1", 2),
+    let shows = r#"echo '{"type":"as","data":["WAYLAND_DISPLAY=of-the-manager"]}'"#;
+    let unit = "dev.devtab.companion.service";
+    for (name, unit, runner, calls, manager, display) in [
+        ("unit", unit, RUNS, 2, shows, "of-the-manager"),
+        ("terminal", "vte-spawn-1.scope", RUNS, 0, shows, "kept"),
+        ("no-scope", unit, "exit 1", 2, shows, "of-the-manager"),
+        ("no-answer", unit, RUNS, 2, "exit 1", "kept"),
     ] {
         let stand_ins = TempDir::new(&format!("e2e-scope-{name}"));
-        let (cgroup, run, log) = (
-            stand_ins.path().join("cgroup"),
-            stand_ins.path().join("systemd-run"),
-            stand_ins.path().join("calls"),
-        );
+        let [cgroup, run, log, busctl, asked] =
+            ["cgroup", "systemd-run", "calls", "busctl", "asked"].map(|n| stand_ins.path().join(n));
         std::fs::write(
             &cgroup,
             format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}\n"),
@@ -365,11 +366,25 @@ fn only_the_companion_of_the_service_manager_starts_the_browser_in_a_scope() {
             &run,
             &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{runner}\n", log.display()),
         );
-        scripted_browser_is_started_and_its_page_claims(
+        write_exe(
+            &busctl,
+            &format!(
+                "#!/bin/sh\necho asked >> '{}'\n{manager}\n",
+                asked.display()
+            ),
+        );
+        let shown_on = scripted_browser_is_started_and_its_page_claims(
             &format!("e2e-open-{name}"),
             false,
-            &[("DEVTAB_CGROUP", &cgroup), ("DEVTAB_SYSTEMD_RUN", &run)],
+            &[
+                ("DEVTAB_CGROUP", &cgroup),
+                ("DEVTAB_SYSTEMD_RUN", &run),
+                ("DEVTAB_BUSCTL", &busctl),
+                ("WAYLAND_DISPLAY", Path::new("kept")),
+            ],
         );
+        assert_eq!(shown_on.trim_end(), display, "{name}");
+        assert_eq!(asked.exists(), name != "terminal", "{name}");
         let given = std::fs::read_to_string(&log).unwrap_or_default();
         let given: Vec<&str> = given.lines().collect();
         assert_eq!(given.len(), calls, "{name}: {given:?}");
@@ -378,19 +393,20 @@ fn only_the_companion_of_the_service_manager_starts_the_browser_in_a_scope() {
             given
                 .iter()
                 .any(|call| call.contains("chrome-extension://")),
-            name == "unit",
+            name == "unit" || name == "no-answer",
             "{name}: {given:?}"
         );
     }
 }
 
+/// The `WAYLAND_DISPLAY` the browser was started with, one line for each start.
 fn scripted_browser_is_started_and_its_page_claims(
     label: &str,
     through_opener: bool,
     vars: &[(&str, &Path)],
-) {
+) -> String {
     if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
-        return;
+        return String::new();
     }
     let mut c = Companion::new(label, false);
     let opener_calls = c.dir.path().join("opener-calls.txt");
@@ -411,7 +427,8 @@ fn scripted_browser_is_started_and_its_page_claims(
     c.daemon = Some(devtabd.spawn().unwrap());
     c.wait_for_socket();
     let calls = c.dir.path().join("browser-calls.txt");
-    // The fake browser only records its arguments, one per line, and exits.
+    let displays = c.dir.path().join("browser-displays.txt");
+    // The fake browser only records its display and its arguments, one per line, and exits.
     write_exe(
         &c.dir
             .path()
@@ -420,7 +437,8 @@ fn scripted_browser_is_started_and_its_page_claims(
                 devtab_companion_api::admin::BrowserKind::Chrome,
             )),
         &format!(
-            "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done >> '{}'\n",
+            "#!/bin/sh\necho \"$WAYLAND_DISPLAY\" >> '{}'\nfor a in \"$@\"; do echo \"$a\"; done >> '{}'\n",
+            displays.display(),
             calls.display()
         ),
     );
@@ -492,6 +510,7 @@ fn scripted_browser_is_started_and_its_page_claims(
     page.close();
     let calls = std::fs::read_to_string(&calls).unwrap();
     assert_eq!(calls.lines().count(), 2, "started once: {calls}");
+    std::fs::read_to_string(&displays).unwrap()
 }
 
 #[test]
