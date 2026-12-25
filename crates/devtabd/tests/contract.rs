@@ -544,6 +544,8 @@ fn contract_vectors_of_every_method() {
     // The companion's own watching (the default) starts now, as when an updated companion starts: the server's point
     // above is older than the switch and stays served, the server's later points are not. The history's worker does
     // not run here: what the watching notes waits, so that no vector depends on when the system reported a change.
+    // Older by a whole millisecond at least: a point of the very millisecond of the switch is not served.
+    std::thread::sleep(Duration::from_millis(5));
     sup.history.sync_watching(&sup);
     assert!(sup.history.own_since(&sup, PROJECT).is_some());
 
