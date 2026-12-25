@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+One companion for all your browser profiles, each with its own projects and scratches, and a project added without a
+terminal.
+
 - New: each browser profile has its own projects and scratches. One companion serves them all, knows a profile by the
   number its page names, and answers what another profile holds as if it were not there; a folder's class, its
   permissions to push, its trusted folder and its local history stay the same in every profile that has it. After this
