@@ -76,8 +76,9 @@ A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-m
    `~/.local/bin` to your `PATH` if `devtab` is not found.
 4. Run `devtab init` ([step 2](#2-set-up-once-devtab-init)).
 
-On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) runs in
-a sandbox, and the companion is not registered there. For Firefox, Mozilla has a deb and an rpm package.
+On Linux use a browser from a deb or rpm package, or Firefox from the Snap, Ubuntu's own: there your system asks once
+whether Firefox may start the companion ([Firefox from the Snap](browser.md#firefox-from-the-snap)). Another Snap
+browser (Ubuntu's own Chromium) and every one from Flatpak run in a sandbox where the companion is not registered.
 
 ### From the repository (development)
 

@@ -195,9 +195,23 @@ Firefox — ~/Library/Application Support/Firefox
 ```
 
 Developer Edition, Nightly and other builds have executables of other names: set yours with `--path`. On Linux the
-command is `firefox` from a deb or rpm package; Firefox from a Snap or a Flatpak is
+command is `firefox` from a deb or rpm package or Ubuntu's Snap; Firefox from a Flatpak is
 [not registered](install.md#2-set-up-once-devtab-init). On Windows a Firefox from the Microsoft Store is not registered
 either: it keeps its profiles in a folder of its own, where the companion does not look. Use Mozilla's installer.
+
+### Firefox from the Snap
+
+Ubuntu's own Firefox is a Snap: it runs in a sandbox and does not start the companion itself. Your system does, and
+asks you first, once: "Allow Firefox to start WebExtension backend?" with the name "DevTab.Dev companion". Choose
+Allow. `devtab init` says so when it sees that Firefox.
+
+- Ubuntu 24.04 waits 25 seconds for the answer and then keeps a no; its window stays on the screen, but may no longer
+  count. Ubuntu 26.04 waits as long as you need.
+- After a no the page says that the companion did not start, and the system does not ask again. `devtab doctor` then
+  names the reason and prints the command that forgets the answer. Run it, press "Check again" on the page, and choose
+  Allow. The companion itself never changes the answer.
+- The question comes from Ubuntu's version of the desktop's portal (`xdg-desktop-portal`). On a system whose portal has
+  no part for browser extensions, use Firefox from a deb or rpm package.
 
 ## When the browser is closed
 

@@ -16,7 +16,7 @@ pub const SERVICE_MANAGER: &str = "/usr/bin/systemctl";
 pub const BROWSER_PROFILES_IN_HOME: &str = ".config";
 /// Browsers and their configuration folders inside [`BROWSER_PROFILES_IN_HOME`]: the packages of the vendors and
 /// of the distributions (deb, rpm). Flatpak and Snap keep theirs elsewhere and run in a sandbox that does not start a
-/// host outside it: not supported.
+/// host outside it: not supported, but for Firefox from a Snap ([`FIREFOX_DATA_IN_HOME`]).
 pub const BROWSERS: &[(&str, &str)] = &[
     ("Google Chrome", "google-chrome"),
     ("Google Chrome Beta", "google-chrome-beta"),
@@ -29,10 +29,10 @@ pub const BROWSERS: &[(&str, &str)] = &[
 /// Browsers in a sandbox (Snap, Flatpak) and the folder, relative to the home folder, that shows one is installed for
 /// this person. Their sandbox does not start a Native Messaging host outside it, so the companion cannot be
 /// registered with them: `devtab init` names the one it sees and says to install a browser's deb or rpm package.
-/// Ubuntu's own Firefox and Chromium are Snaps.
+/// Ubuntu's own Chromium is a Snap. Its Firefox is one too and is registered: the desktop's portal starts the host for
+/// it ([`FIREFOX_HOSTS_IN_HOME`]).
 pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[
     ("Chromium (Snap)", "snap/chromium"),
-    ("Firefox (Snap)", "snap/firefox"),
     ("Chromium (Flatpak)", ".var/app/org.chromium.Chromium"),
     ("Google Chrome (Flatpak)", ".var/app/com.google.Chrome"),
     ("Brave (Flatpak)", ".var/app/com.brave.Browser"),
@@ -42,12 +42,19 @@ pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[
 /// The folder inside a browser's configuration folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// Firefox's folders of profiles, relative to the home folder: Firefox counts as installed for this person when one
-/// exists. The second is where a newer Firefox keeps the profiles when it had none in the first. Not one of
-/// [`BROWSERS`]: Firefox reads the manifests elsewhere and in a form of its own.
-pub const FIREFOX_DATA_IN_HOME: &[&str] = &[".mozilla/firefox", ".config/mozilla/firefox"];
+/// exists. The second is where a newer Firefox keeps the profiles when it had none in the first; the last two are the
+/// same folders of the Firefox from a Snap, whose home folder is its own. Not one of [`BROWSERS`]: Firefox reads the
+/// manifests elsewhere and in a form of its own.
+pub const FIREFOX_DATA_IN_HOME: &[&str] = &[
+    ".mozilla/firefox",
+    ".config/mozilla/firefox",
+    "snap/firefox/common/.mozilla/firefox",
+    "snap/firefox/common/.config/mozilla/firefox",
+];
 /// The folder Firefox reads a person's host manifests from, relative to the home folder: the same wherever the
-/// profiles are. A Firefox from a Snap or a Flatpak asks the desktop's portal to start a host instead (the Snap's does
-/// on Ubuntu 26.04, once the person has allowed it): it is not registered yet ([`SANDBOXED_BROWSERS`]).
+/// profiles are. A Firefox from a Snap asks the desktop's portal to start a host instead: the portal of Ubuntu reads
+/// this folder too, asks the person once and starts the host outside the sandbox. One from a Flatpak is not registered
+/// ([`SANDBOXED_BROWSERS`]).
 pub const FIREFOX_HOSTS_IN_HOME: &str = ".mozilla/native-messaging-hosts";
 /// The menu bar program, relative to the folder of the companion's binaries: on Linux its icon is in the desktop's
 /// tray (a `StatusNotifierItem`), and the program is started by its own `systemd --user` unit.

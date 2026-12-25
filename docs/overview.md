@@ -156,8 +156,8 @@ unpack the archive, put its `bin/` where the guide says, then run `devtab init`.
 itself ([docs/guide/updates.md](guide/updates.md)); versions before the updater (0.1.0–0.1.2) do not, so the first
 version with it is installed this way. `devtab uninstall` removes it. The steps for each system:
 [docs/guide/install.md](guide/install.md) (the site's «Install the companion» page). On Linux use a
-browser from a deb or rpm package: the companion is not registered in a Snap or Flatpak browser (Ubuntu's own
-Chromium and Firefox).
+browser from a deb or rpm package, or Firefox from the Snap (Ubuntu's own): the companion is not registered in another
+Snap browser (Ubuntu's own Chromium) or one from Flatpak.
 
 ## Install (development)
 

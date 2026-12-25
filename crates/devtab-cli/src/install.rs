@@ -218,8 +218,7 @@ pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
 }
 
 /// The browsers in a sandbox (Snap, Flatpak) installed for this user, which are not registered: they cannot start the
-/// relay, except a Firefox through the desktop's portal. Named when no browser was found, so that the person knows
-/// why.
+/// relay. Named when no browser was found, so that the person knows why. A Firefox from a Snap is not one of them.
 pub fn sandboxed_browsers(layout: &Layout) -> Vec<String> {
     devtab_companion_api::platform::SANDBOXED_BROWSERS
         .iter()
@@ -256,6 +255,11 @@ pub fn sandboxed_firefox_hint(layout: &Layout) -> Option<String> {
          Firefox from Mozilla's deb or rpm package"
     ))
 }
+
+/// What `devtab init` and `install-host` say after registering Firefox when it is there from a Snap: the system asks
+/// before it starts the relay, once.
+pub const SNAP_FIREFOX_IS_ASKED: &str = "Firefox (Snap): the first time it connects, your system asks whether Firefox \
+                                         may start the companion; choose Allow (Ubuntu 24.04 waits 25 seconds for it)";
 
 /// The shared libraries `ldd` cannot find for a program, from its output: the lines `name => not found`.
 pub fn not_found_libraries(ldd_output: &str) -> Vec<String> {
@@ -405,24 +409,26 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_snap_browser_is_named_when_no_browser_is_found() {
+    fn a_browser_in_a_sandbox_is_named_when_no_browser_is_found() {
         let home = std::env::temp_dir().join(format!("devtab-snap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let layout = Layout::for_home(&home);
         assert!(!no_browser_hint(&layout).contains("sandbox"));
-        std::fs::create_dir_all(home.join("snap/firefox")).unwrap();
+        std::fs::create_dir_all(home.join("snap/chromium")).unwrap();
         let hint = no_browser_hint(&layout);
-        assert!(hint.contains("Firefox (Snap)"), "{hint}");
+        assert!(hint.contains("Chromium (Snap)"), "{hint}");
         assert!(hint.contains("deb or rpm"), "{hint}");
         assert!(hint.contains("`devtab init` again"), "{hint}");
-        // Said beside another browser too, until Firefox is there as an ordinary program.
+        // A Firefox from a Flatpak is said beside another browser too, until one is there that can be registered.
+        assert_eq!(sandboxed_firefox_hint(&layout), None);
+        std::fs::create_dir_all(home.join(".var/app/org.mozilla.firefox")).unwrap();
         let hint = sandboxed_firefox_hint(&layout).unwrap();
         assert!(
-            hint.starts_with("not registered in Firefox (Snap)"),
+            hint.starts_with("not registered in Firefox (Flatpak)"),
             "{hint}"
         );
-        std::fs::create_dir_all(home.join(".config/mozilla/firefox")).unwrap();
+        std::fs::create_dir_all(home.join("snap/firefox/common/.mozilla/firefox")).unwrap();
         assert_eq!(sandboxed_firefox_hint(&layout), None);
         std::fs::remove_dir_all(&home).unwrap();
     }

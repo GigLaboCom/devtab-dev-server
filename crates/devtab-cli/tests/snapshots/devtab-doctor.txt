@@ -2,6 +2,8 @@ Checks, and prints one line per check (ok, warn or fail):
   - the launchd agent's file and whether launchd has it loaded;
   - the Native Messaging host manifests in each browser and the extension ids they allow (a
   development id is a warning), and Firefox when it is there and not registered;
+  - on Linux, with a Firefox from a Snap: whether the system keeps a no to its question if Firefox
+  may start the companion, and the command to be asked again;
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the
   server's state, version and commit, the line ends of new files (`devtab server line-separator`),

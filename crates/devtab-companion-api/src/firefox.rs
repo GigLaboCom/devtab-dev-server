@@ -43,6 +43,14 @@ pub fn data_folder(home: &Path) -> Option<PathBuf> {
         .find(|dir| dir.is_dir())
 }
 
+/// Whether this person started a Firefox from a Snap (Linux): the system asks them before it starts the relay for it.
+/// It may be there beside another Firefox.
+pub fn from_snap(home: &Path) -> bool {
+    FIREFOX_DATA_IN_HOME
+        .iter()
+        .any(|dir| dir.starts_with("snap/") && home.join(dir).is_dir())
+}
+
 /// The file of the manifest for Firefox: on macOS and Linux in the folder Firefox reads, beside its folder of
 /// profiles; on Windows in the state folder, named to Firefox by a registry key
 /// (`platform::FIREFOX_HOSTS_IN_REGISTRY`). Its name is the same as in every browser.
@@ -136,6 +144,8 @@ mod tests {
         for dir in FIREFOX_DATA_IN_HOME.iter().rev() {
             std::fs::create_dir_all(home.join(dir)).unwrap();
             assert_eq!(data_folder(&home), Some(home.join(dir)));
+            // The Snap's own folders come last, so they are the first ones here.
+            assert_eq!(from_snap(&home), cfg!(target_os = "linux"), "{dir}");
         }
         std::fs::remove_dir_all(&home).unwrap();
     }

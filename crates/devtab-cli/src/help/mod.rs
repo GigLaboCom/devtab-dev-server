@@ -1219,6 +1219,8 @@ Checks, and prints one line per check (ok, warn or fail):
   - the launchd agent's file and whether launchd has it loaded;
   - the Native Messaging host manifests in each browser and the extension ids they allow (a development id is a \
 warning), and Firefox when it is there and not registered;
+  - on Linux, with a Firefox from a Snap: whether the system keeps a no to its question if Firefox may start the \
+companion, and the command to be asked again;
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server's state, \
 version and commit, the line ends of new files (`devtab server line-separator`), that the server trusts nothing, \
@@ -1470,7 +1472,8 @@ pub const INSTALL_HOST_LONG: &str = "\
 Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome \
 Beta, Chrome Canary, Chromium, Brave, Microsoft Edge, Firefox), so that the extension can reach the relay devtab-host. \
 The manifest names the relay's path and the extension ids allowed to connect; nothing else can connect. Firefox reads \
-its manifests from a folder of its own, and the extension has one id there, for every build.
+its manifests from a folder of its own, and the extension has one id there, for every build. On Linux a Firefox from \
+a Snap is registered the same way; the system asks once whether it may start the companion.
 
 Without an id it allows the extension from the browsers' stores, by the ids this version knows there (a version that \
 knows none asks for one). A development id allowed before stays allowed.

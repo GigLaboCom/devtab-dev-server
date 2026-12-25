@@ -136,14 +136,17 @@ impl Home {
         std::fs::write(&tool, stand_in).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         // On Linux the stand-in `busctl` `devtab menubar status` asks whether a StatusNotifierItem host is on the
-        // session's bus: none (plain GNOME), unless the test writes `sni-host`.
+        // session's bus: none (plain GNOME), unless the test writes `sni-host`. `devtab doctor` asks it for the answer the
+        // system keeps about a Firefox from a Snap: the test's `snap-answer`, else none.
         #[cfg(target_os = "linux")]
         {
             let busctl = dir.join("bin/busctl");
             std::fs::write(
                 &busctl,
                 format!(
-                    "#!/bin/sh\nif [ -e '{host}' ]; then echo 'b true'; else echo 'b false'; fi\n",
+                    "#!/bin/sh\ncase \"$*\" in *' Lookup ss webextensions dev.devtab.companion') exec cat '{answer}' ;; esac\n\
+                     if [ -e '{host}' ]; then echo 'b true'; else echo 'b false'; fi\n",
+                    answer = dir.join("snap-answer").display(),
                     host = dir.join("sni-host").display()
                 ),
             )
@@ -468,6 +471,58 @@ fn firefox_gets_a_manifest_of_its_own_only_when_it_is_there_and_loses_it_again()
         told.contains("not registered: run `devtab install-host`"),
         "{told}"
     );
+}
+
+/// A Firefox from a Snap gets the same manifest, with a word about the question the system asks; `doctor` says when the
+/// answer kept is a no, and how to be asked again. Without the Snap, not a word of either.
+#[cfg(target_os = "linux")]
+#[test]
+fn firefox_from_a_snap_is_registered_and_a_kept_no_of_the_system_is_told() {
+    let h = Home::new("host-firefox-snap");
+    let manifest = firefox_manifest(&h);
+    let run = |args: &[&str]| text(&h.devtab_of_stores(CHROME_STORE, args, &h.home()));
+    let answer = |word: &str| {
+        std::fs::write(
+            h.dir.join("snap-answer"),
+            format!(
+                r#"{{"type":"a{{sas}}v","data":[{{"snap.firefox":["{word}"]}},{{"type":"y","data":0}}]}}"#
+            ),
+        )
+        .unwrap();
+    };
+    // Another Firefox: the system asks nothing about it, whatever is kept.
+    install_firefox(&h);
+    answer("no");
+    let t = run(&["init", "--yes", "--no-menubar"]);
+    assert!(t.contains("(Firefox)") && !t.contains("Snap"), "{t}");
+    assert!(!run(&["doctor"]).contains("Snap"));
+    std::fs::remove_dir_all(
+        h.home()
+            .join(devtab_companion_api::platform::FIREFOX_DATA_IN_HOME[0]),
+    )
+    .unwrap();
+    assert!(!run(&["install-host", "--remove"]).contains("Snap"));
+    assert!(!manifest.exists());
+    // The Snap alone: its folder of profiles is in a home folder of its own, the manifest in the person's.
+    std::fs::create_dir_all(h.home().join("snap/firefox/common/.mozilla/firefox")).unwrap();
+    let t = run(&["init", "--yes", "--no-menubar"]);
+    assert!(manifest.is_file(), "{t}");
+    assert_eq!(t.matches("your system asks whether Firefox").count(), 1);
+    assert!(!t.contains("not registered"), "{t}");
+    assert!(!h.home().join(".mozilla/firefox").exists());
+    assert!(run(&["doctor"]).contains("does not let it start the companion"));
+    answer("yes");
+    assert!(!run(&["doctor"]).contains("(Snap)"));
+    std::fs::remove_file(h.dir.join("snap-answer")).unwrap();
+    assert!(!run(&["doctor"]).contains("(Snap)"));
+    answer("no");
+    let told = run(&["doctor"]);
+    assert!(
+        told.contains("DeletePermission sss webextensions dev.devtab.companion snap.firefox`"),
+        "{told}"
+    );
+    run(&["install-host", "--remove"]);
+    assert!(!h.home().join(".mozilla").exists());
 }
 
 #[test]
