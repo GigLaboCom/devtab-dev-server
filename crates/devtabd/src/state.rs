@@ -156,6 +156,8 @@ pub struct Supervisor {
     /// The install numbers pages named, and the profiles they were found in; the profiles pages opened in after a
     /// start.
     pub browser_memory: crate::browser::BrowserMemory,
+    /// The addresses of the extension's pages in Firefox, and whether the person chose Firefox (`firefox.json`).
+    pub firefox: crate::firefox::FirefoxMemory,
     /// The browser profiles and what each holds (`profiles.json`).
     pub profiles: crate::profiles::Profiles,
     /// The menu bar programs that can show the window to choose a folder, and the one window open.
@@ -288,6 +290,7 @@ impl Supervisor {
                 home: layout.home.clone(),
             })),
             browser_memory: crate::browser::BrowserMemory::new(layout.browser()),
+            firefox: crate::firefox::FirefoxMemory::new(layout.firefox()),
             profiles,
             folder_window: crate::folder_window::FolderWindow::default(),
             scratch_languages: crate::scratch_languages::ScratchLanguages::new(

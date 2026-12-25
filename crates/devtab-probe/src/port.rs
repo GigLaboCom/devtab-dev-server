@@ -339,6 +339,7 @@ impl Port {
         timeout: Duration,
     ) -> Hello {
         let frame = ClientFrame::Hello {
+            address: None,
             extension: extension.to_owned(),
             api: api.to_vec(),
             install: install.map(str::to_owned),

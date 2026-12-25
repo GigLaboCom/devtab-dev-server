@@ -111,6 +111,12 @@ impl Layout {
     pub fn browser(&self) -> PathBuf {
         self.root.join("browser.json")
     }
+    /// `firefox.json`: the addresses of the extension's pages Firefox pages named in `hello`, and whether an opening
+    /// starts Firefox (`devtab browser set --browser firefox`), 0600. No earlier version reads it, and none of what it
+    /// says is written anywhere else: `browser.json` and `config.toml` know no browser of this name.
+    pub fn firefox(&self) -> PathBuf {
+        self.root.join("firefox.json")
+    }
     /// `profiles.json`: which projects and scratches each browser profile holds, the profiles' names and install
     /// numbers, 0600. No earlier version reads it, and none of what it says is written anywhere else.
     pub fn profiles(&self) -> PathBuf {

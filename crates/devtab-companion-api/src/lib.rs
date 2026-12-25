@@ -23,6 +23,7 @@ pub mod cursor;
 pub mod envelope;
 pub mod errors;
 pub mod events;
+pub mod firefox;
 pub mod folder_window;
 pub mod frames;
 pub mod layout;
@@ -60,7 +61,7 @@ pub const MENU_BAR_LAUNCHD_LABEL: &str = "dev.devtab.menubar";
 /// Web Store's first, then Microsoft Edge Add-ons'), none is taken out. This is the one place: with an id here `devtab
 /// init` and `devtab install-host` register the browsers for it without `--extension-id`, and an opening finds the
 /// extension by it. Read through [`store::ids`]. The first is the Chrome Web Store's, the second Microsoft Edge
-/// Add-ons'.
+/// Add-ons'. Firefox's id has another shape and stands in [`firefox::EXTENSION_ID`].
 pub const STORE_EXTENSION_IDS: &[&str] = &[
     "mnfcfkpleneokhfpkimoogljdhighhfn",
     "lkegjfaeaokdejijbkjlmmmifkmopcll",

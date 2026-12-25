@@ -371,6 +371,126 @@ fn install_host_writes_validated_manifests_and_removes_them() {
     );
 }
 
+/// The manifest for Firefox in the test's home folder, and the folder that shows Firefox is there.
+fn firefox_manifest(h: &Home) -> PathBuf {
+    let manifest = devtab_companion_api::firefox::manifest_file(&h.layout());
+    assert!(manifest.starts_with(h.home()));
+    manifest
+}
+
+fn install_firefox(h: &Home) {
+    std::fs::create_dir_all(
+        h.home()
+            .join(devtab_companion_api::platform::FIREFOX_DATA_IN_HOME[0]),
+    )
+    .unwrap();
+}
+
+#[test]
+fn firefox_gets_a_manifest_of_its_own_only_when_it_is_there_and_loses_it_again() {
+    let h = Home::new("host-firefox");
+    std::fs::create_dir_all(h.home().join(chrome_dir())).unwrap();
+    let manifest = firefox_manifest(&h);
+    let run = |args: &[&str]| {
+        let out = h.devtab_of_stores(CHROME_STORE, args, &h.home());
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    let doctor = || text(&h.devtab_of_stores(CHROME_STORE, &["doctor"], &h.home()));
+    // Without Firefox, no word of it and no folder for it.
+    let t = run(&["init", "--yes", "--no-menubar"]);
+    assert!(!t.contains("Firefox"), "{t}");
+    assert!(!manifest.parent().unwrap().exists());
+    assert!(!doctor().contains("Firefox"));
+    // Firefox came later: `doctor` says so, a dry run writes nothing, `init` registers it.
+    install_firefox(&h);
+    assert!(doctor().contains("not registered in Firefox: run `devtab init`"));
+    let t = run(&["install-host", "--dry-run"]);
+    assert!(
+        t.contains("(Firefox)") && t.contains("allowed_extensions"),
+        "{t}"
+    );
+    assert!(!manifest.exists());
+    let id = devtab_companion_api::firefox::EXTENSION_ID;
+    for _ in 0..2 {
+        let t = run(&["init", "--yes", "--no-menubar"]);
+        assert!(t.contains(&format!("allowed in Firefox: {id}\n")), "{t}");
+    }
+    let m: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    assert_eq!(m["name"], "dev.devtab.companion");
+    assert_eq!(m["allowed_extensions"], serde_json::json!([id]));
+    assert_eq!(m.get("allowed_origins"), None);
+    assert!(m["path"].as_str().unwrap().ends_with("devtab-host"));
+    let told = doctor();
+    assert!(
+        told.contains("dev.devtab.companion.json for Firefox (1 allowed extension id(s))")
+            && !told.contains("not registered in Firefox"),
+        "{told}"
+    );
+    // The other browsers' manifests and the list the relay checks are as without Firefox, and `host.toml` has no field
+    // an earlier companion does not know: the id is not in it.
+    assert_eq!(allowed(&h), origins(&[CHROME_STORE]));
+    let host = std::fs::read_to_string(h.state().join("host.toml")).unwrap();
+    assert!(
+        host.contains(manifest.to_str().unwrap()) && !host.contains(id),
+        "{host}"
+    );
+    // A manifest that lets another id in (a version whose id was another one) is told.
+    std::fs::write(
+        &manifest,
+        r#"{"allowed_extensions": ["other@example.com"]}"#,
+    )
+    .unwrap();
+    assert!(doctor().contains("for Firefox does not let the extension connect: run `devtab init`"));
+    let t = run(&["install-host", "--remove"]);
+    assert!(
+        t.contains("removed ") && t.contains(&h.layout().display(&manifest)),
+        "{t}"
+    );
+    assert!(!manifest.exists());
+    // Its folder was made for it and goes with it; Firefox's own stays.
+    assert!(!manifest.parent().unwrap().exists());
+    assert!(devtab_companion_api::firefox::data_folder(&h.home()).is_some());
+    // With no browser registered, a build without the stores' ids registers Firefox by the same command.
+    let told = text(&h.devtab(&["doctor"], &h.home()));
+    assert!(
+        told.contains("not registered: run `devtab install-host`"),
+        "{told}"
+    );
+}
+
+#[test]
+fn firefox_alone_is_a_browser_and_another_program_s_host_stays() {
+    let h = Home::new("host-firefox-alone");
+    install_firefox(&h);
+    let manifest = firefox_manifest(&h);
+    let folder = manifest.parent().unwrap();
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join("other.json"), "{}").unwrap();
+    let out = h.devtab_of_stores(CHROME_STORE, &["install-host"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(manifest.is_file());
+    // The Chromium ids are allowed too, for a browser that comes later.
+    let host: devtab_companion_api::layout::HostConfig =
+        toml::from_str(&std::fs::read_to_string(h.state().join("host.toml")).unwrap()).unwrap();
+    assert_eq!(host.allowed_origins, origins(&[CHROME_STORE]));
+    assert_eq!(host.manifests, vec![manifest.clone()]);
+    // A folder named with --browser-dir is that folder only.
+    std::fs::remove_file(&manifest).unwrap();
+    let custom = h.dir.join("test-profile");
+    let out = h.devtab_of_stores(
+        CHROME_STORE,
+        &["install-host", "--browser-dir", custom.to_str().unwrap()],
+        &h.home(),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!manifest.exists());
+    let out = h.devtab(&["install-host", "--remove"], &h.home());
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(folder.join("other.json").is_file());
+}
+
 /// The ids two browsers' stores could give (no extension has them).
 const CHROME_STORE: &str = "cccccccccccccccccccccccccccccccc";
 const EDGE_STORE: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";

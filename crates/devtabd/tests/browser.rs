@@ -871,18 +871,25 @@ fn a_store_id_and_a_development_id_are_found_side_by_side() {
     )
     .unwrap();
     h.sup.set_store_ids(&[STORE]);
-    // Each once, the store's first, though host.toml names both.
-    assert_eq!(h.sup.expected_origins(), [STORE_EXT, EXT]);
+    // Each once, the store's first, though host.toml names both; the extension's in Firefox last.
+    assert_eq!(
+        h.sup.expected_origins(),
+        [STORE_EXT, EXT, devtab_companion_api::firefox::EXTENSION_ID]
+    );
     for (n, origin) in [(5, STORE_EXT), (6, EXT)] {
         let page = h.page(n, Some(origin));
         page.focused(true, n);
         assert_eq!(open(&h, &note(&h, "a.md"))["delivered"], json!(true));
         assert!(page.open_requested().is_some(), "{origin}");
     }
-    // `devtab browser set --extension` still chooses one of them.
-    for (extension, origin) in [
-        (ExtensionChannel::Store, STORE_EXT),
-        (ExtensionChannel::Dev, EXT),
+    // `devtab browser set --extension` still chooses one of them; the development extension is a Chromium browser's, so
+    // Firefox's is not asked for then.
+    for (extension, origins) in [
+        (
+            ExtensionChannel::Store,
+            vec![STORE_EXT, devtab_companion_api::firefox::EXTENSION_ID],
+        ),
+        (ExtensionChannel::Dev, vec![EXT]),
     ] {
         ok(h.admin_no_tty(
             AdminRequest::BrowserSet {
@@ -894,7 +901,7 @@ fn a_store_id_and_a_development_id_are_found_side_by_side() {
             },
             None,
         ));
-        assert_eq!(h.sup.expected_origins(), [origin]);
+        assert_eq!(h.sup.expected_origins(), origins);
     }
 }
 

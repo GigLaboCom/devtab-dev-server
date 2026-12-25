@@ -202,6 +202,16 @@ impl EventHub {
         conns.push(Arc::downgrade(conn));
     }
 
+    /// How many connections the relay named as `origin`'s and that said hello.
+    pub fn count_of(&self, origin: &str) -> usize {
+        self.live()
+            .iter()
+            .filter(|c| {
+                c.greeted.load(Ordering::SeqCst) && c.origin.get().is_some_and(|o| o == origin)
+            })
+            .count()
+    }
+
     fn live(&self) -> Vec<Arc<Conn>> {
         lock(&self.conns).iter().filter_map(Weak::upgrade).collect()
     }

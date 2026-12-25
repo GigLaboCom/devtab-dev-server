@@ -76,8 +76,10 @@ A release has one archive per system: `devtab-<version>-macos-arm64.tar.gz`, `-m
    `~/.local/bin` to your `PATH` if `devtab` is not found.
 4. Run `devtab init` ([step 2](#2-set-up-once-devtab-init)).
 
-On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) cannot
-start the companion.
+On Linux use a browser from a deb or rpm package: a Snap or Flatpak browser (Ubuntu's own Chromium and Firefox) runs in
+a sandbox and cannot start the companion. For Firefox, Mozilla has a deb and an rpm package. (A Firefox in a sandbox can
+ask the desktop's portal to start a program like the companion; the companion was not tried that way, and is not
+registered there.)
 
 ### From the repository (development)
 
@@ -121,7 +123,11 @@ devtab init --extension-id <id>
 2. puts the companion's icon in the menu bar: `~/Library/LaunchAgents/dev.devtab.menubar.plist`, loaded the same
    way (`devtab menubar on`; `--no-menubar` skips it; [the menu bar](menu-bar.md));
 3. writes the Native Messaging host manifest `dev.devtab.companion.json` into each browser it finds (Chrome, Chrome
-   Beta and Canary, Chromium, Brave, Edge), allowing the extension from the stores and the id you gave;
+   Beta and Canary, Chromium, Brave, Edge), allowing the extension from the stores and the id you gave; and for
+   Firefox, when it was opened once on this machine, into the folder it reads them from,
+   `~/Library/Application Support/Mozilla/NativeMessagingHosts/` (Linux: `~/.mozilla/native-messaging-hosts/`;
+   Windows: a key of your registry), allowing the extension's id there. A browser installed later is registered by
+   running `devtab init` again, and `devtab doctor` says when Firefox is not;
 4. captures the environment for git hooks from your login shell and prints the `PATH` folders it took and the `git`
    it found ([details](environment.md));
 5. asks whether to trust a folder of projects, such as `~/work`, and its name (Enter skips;

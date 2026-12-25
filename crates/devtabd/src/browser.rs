@@ -21,6 +21,9 @@
 //! from a request, a path or an address — `--profile-directory=<folder>` (unless no profile was chosen) and the
 //! page's address with the opening's token. The folder is checked to exist and to hold the extension just before
 //! each start: a missing `--profile-directory` would make the browser create an empty profile.
+//!
+//! All of this is of the Chromium browsers. Firefox, whose profiles are not looked into and whose page says its own
+//! address, is in `crate::firefox`.
 
 use crate::config::BrowserSection;
 use crate::profiles::Thing;
@@ -356,6 +359,8 @@ pub enum Problem {
     BrowserNotFound(BrowserKind),
     /// No profile holds the extension.
     ExtensionNotFound,
+    /// Firefox was chosen, or is the only browser there, and no page of it has named its address yet.
+    FirefoxPageUnknown,
     /// Profile folders looked up by name only, none of them holds the extension, and several browsers could be
     /// started without a profile.
     ExtensionNotFoundByName,
@@ -391,6 +396,7 @@ impl Problem {
             Problem::BrowserNotFound(_) => "browser-not-found",
             Problem::ExtensionNotFound => "extension-not-found",
             Problem::ExtensionNotFoundByName => "extension-not-found-by-name",
+            Problem::FirefoxPageUnknown => "firefox-page-unknown",
             Problem::ProfileUnknown(_) => "profile-unknown",
             Problem::ProfileMissing(..) => "profile-missing",
             Problem::ExtensionNotInProfile(..) => "extension-not-in-profile",
@@ -413,8 +419,12 @@ impl Problem {
             Problem::NoExtensionId => "This companion does not know the extension's store id yet, so no browser \
                                        was started: run `devtab browser detect`."
                 .into(),
-            Problem::NoBrowser => "No supported browser (Chrome, Edge, Brave, Vivaldi, Chromium) was found, so \
-                                   none was started: run `devtab browser detect`."
+            Problem::NoBrowser => "No supported browser (Chrome, Edge, Brave, Vivaldi, Chromium, Firefox) was \
+                                   found, so none was started: run `devtab browser detect`."
+                .into(),
+            Problem::FirefoxPageUnknown => "No DevTab.Dev page has connected from Firefox yet, so the companion \
+                                            does not know its address there and Firefox was not started: open \
+                                            DevTab.Dev in Firefox yourself once."
                 .into(),
             Problem::BrowserNotFound(kind) => format!(
                 "{} was not found, so it was not started: run `devtab browser detect`, or name it with `devtab \
@@ -499,6 +509,8 @@ pub enum How {
     Remembered,
     /// None: the browser opens the profile it used last.
     LastUsed,
+    /// Firefox, whose page was the last of all browsers' to connect; Firefox chooses the profile.
+    LastConnected,
 }
 
 impl How {
@@ -510,6 +522,7 @@ impl How {
             How::Install => "install",
             How::Remembered => "remembered",
             How::LastUsed => "last-used",
+            How::LastConnected => "last-connected",
         }
     }
 }
@@ -523,8 +536,8 @@ pub struct Candidate {
     pub holding: Holding,
 }
 
-/// The browser and profile an opening starts. Without a folder (`How::LastUsed`) the browser is started without
-/// `--profile-directory`, and how its profile holds the extension is not known.
+/// The browser and profile an opening starts. Without a folder (`How::LastUsed`, and always in Firefox) the browser is
+/// started without `--profile-directory`, and how its profile holds the extension is not known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub kind: BrowserKind,
@@ -532,11 +545,22 @@ pub struct Choice {
     pub data: PathBuf,
     pub folder: Option<String>,
     pub id: String,
+    /// Firefox: the address of the extension's pages, as the page named it (`crate::firefox`).
+    pub address: Option<String>,
     pub holding: Option<Holding>,
     pub how: How,
 }
 
 impl Choice {
+    /// The extension as the relay names it for a page of this browser: its origin, or its id in Firefox.
+    pub fn origin(&self) -> String {
+        if self.address.is_some() {
+            self.id.clone()
+        } else {
+            extension_origin(&self.id)
+        }
+    }
+
     pub fn profile_dir(&self) -> Option<PathBuf> {
         self.folder.as_ref().map(|f| self.data.join(f))
     }
@@ -557,7 +581,18 @@ impl Choice {
     }
 
     pub fn command_line(&self, token: &str) -> Option<Vec<String>> {
-        command_line(self.folder.as_deref(), &self.id, token)
+        match &self.address {
+            Some(address) => crate::firefox::command_line(address, token),
+            None => command_line(self.folder.as_deref(), &self.id, token),
+        }
+    }
+
+    /// The arguments that open the page itself, or on `scratch`.
+    pub fn home_command_line(&self, scratch: Option<&str>) -> Option<Vec<String>> {
+        match &self.address {
+            Some(address) => crate::firefox::home_command_line(address, scratch),
+            None => home_command_line(self.folder.as_deref(), &self.id, scratch),
+        }
     }
 
     /// The journal's word for how the profile holds the extension.
@@ -609,6 +644,19 @@ pub struct Resolved {
     pub learned: Option<Remembered>,
     /// A data folder's profile folders were looked up by name only.
     pub by_name: bool,
+}
+
+impl Resolved {
+    /// A choice with nothing looked up for it.
+    fn of(choice: Result<Choice, Problem>) -> Self {
+        Self {
+            choice,
+            candidates: Vec::new(),
+            matched: Vec::new(),
+            learned: None,
+            by_name: false,
+        }
+    }
 }
 
 fn executable(l: &Lookup, kind: BrowserKind) -> Result<PathBuf, Problem> {
@@ -685,13 +733,7 @@ fn started_profile(l: &Lookup, kinds: &[BrowserKind]) -> Option<Picked> {
 /// Finds the browser and profile an opening starts (the order is in the module's description).
 #[allow(clippy::too_many_lines)] // the steps in their order read best together
 pub fn resolve(l: &Lookup) -> Resolved {
-    let mut out = Resolved {
-        choice: Err(Problem::ExtensionNotFound),
-        candidates: Vec::new(),
-        matched: Vec::new(),
-        learned: None,
-        by_name: false,
-    };
+    let mut out = Resolved::of(Err(Problem::ExtensionNotFound));
     if let (Some(kind), Some(folder)) = (l.setting.kind, &l.setting.profile) {
         let data = l.roots.data(kind);
         let dir = data.join(folder);
@@ -704,6 +746,7 @@ pub fn resolve(l: &Lookup) -> Resolved {
                 data,
                 folder: Some(folder.clone()),
                 id,
+                address: None,
                 holding: Some(holding),
                 how: How::Setting,
             })
@@ -715,7 +758,7 @@ pub fn resolve(l: &Lookup) -> Resolved {
     let kinds: Vec<BrowserKind> = l
         .setting
         .kind
-        .map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
+        .map_or(BrowserKind::CHROMIUM.to_vec(), |k| vec![k]);
     let mut with_data: Vec<BrowserKind> = Vec::new();
     for &kind in &kinds {
         let data = l.roots.data(kind);
@@ -818,6 +861,7 @@ pub fn resolve(l: &Lookup) -> Resolved {
             data: l.roots.data(p.kind),
             folder: p.folder,
             id: p.id,
+            address: None,
             holding: p.holding,
             how: p.how,
         })
@@ -1054,10 +1098,17 @@ impl Supervisor {
         extension_ids(setting, dev_build(), &store, &dev_ids(&self.layout, &store))
     }
 
-    /// Their origins (none when none is known: then any page the relay named may take an opening, as before).
+    /// Their origins, and beside them the extension's id in Firefox (none when none is known: then any page the relay
+    /// named may take an opening, as before).
     pub fn expected_origins(&self) -> Vec<String> {
-        self.expected_ids()
-            .map_or_default(|ids| ids.iter().map(|id| extension_origin(id)).collect())
+        let Ok(ids) = self.expected_ids() else {
+            return Vec::new();
+        };
+        let mut origins: Vec<String> = ids.iter().map(|id| extension_origin(id)).collect();
+        if self.firefox_takes() {
+            origins.push(devtab_companion_api::firefox::EXTENSION_ID.to_owned());
+        }
+        origins
     }
 
     /// A page connected through a relay that named `origin` and said `install` in `hello`.
@@ -1077,15 +1128,69 @@ impl Supervisor {
     /// The same for something only some of the pages' profiles hold (`crate::profiles`): only the install numbers of
     /// those are looked for, and the browser profile an earlier opening was claimed in says nothing. When no page of
     /// them is known here, as for any opening. The profile of `devtab browser set` stays the first of all.
+    ///
+    /// Firefox (`crate::firefox`) is chosen when the person set it; unless they set another browser, also when its page
+    /// was the last to connect, when only profiles of it hold the thing, and when no other browser can be started. As
+    /// long as none of its pages has connected, what the Chromium browsers give stands.
     pub fn choose_browser_for(&self, held: Option<(Thing, &str)>) -> Result<Resolved, Problem> {
+        let holding = held.and_then(|(t, id)| self.profiles.installs_holding(t, id));
+        let roots = self.browser_system().roots();
+        let firefox = self.firefox_choice(&roots, holding.as_deref());
+        if self.firefox.setting().is_some() {
+            return Ok(Resolved::of(
+                firefox.unwrap_or(Err(Problem::FirefoxPageUnknown)),
+            ));
+        }
+        let (found, holds) = match self.choose_chromium(&roots, holding.as_deref()) {
+            Ok((found, holds)) => (Ok(found), holds),
+            Err(problem) => (Err(problem), false),
+        };
+        let set = lock(&self.config).browser.kind;
+        if set.is_some() || !self.firefox_takes() {
+            return found;
+        }
+        let problem = match &found {
+            Ok(Resolved {
+                choice: Err(problem),
+                ..
+            })
+            | Err(problem) => Some(problem),
+            Ok(_) => None,
+        };
+        let choice = match firefox {
+            Some(choice)
+                if problem.is_some() || (holding.is_some() && !holds) || self.firefox.last() =>
+            {
+                choice
+            }
+            None if problem == Some(&Problem::NoBrowser)
+                && devtab_companion_api::firefox::data_folder(&roots.home).is_some() =>
+            {
+                Err(Problem::FirefoxPageUnknown)
+            }
+            _ => return found,
+        };
+        Ok(Resolved {
+            choice,
+            ..found.unwrap_or_else(|p| Resolved::of(Err(p)))
+        })
+    }
+
+    /// The Chromium browser and profile, and whether a page of `holding` (the install numbers of the profiles that
+    /// hold what is opened) is known here.
+    fn choose_chromium(
+        &self,
+        roots: &Roots,
+        holding: Option<&[String]>,
+    ) -> Result<(Resolved, bool), Problem> {
         let ids = self.expected_ids()?;
         let origins: Vec<String> = ids.iter().map(|id| extension_origin(id)).collect();
         let setting = lock(&self.config).browser.clone();
-        let roots = self.browser_system().roots();
         let mut installs = self.browser_memory.installs(&origins);
         let remembered = self.browser_memory.remembered(&origins);
         let mut started = self.browser_memory.started(&origins);
-        if let Some(holding) = held.and_then(|(t, id)| self.profiles.installs_holding(t, id)) {
+        let mut holds = false;
+        if let Some(holding) = holding {
             let theirs: Vec<String> = installs
                 .iter()
                 .filter(|i| holding.contains(i))
@@ -1094,10 +1199,11 @@ impl Supervisor {
             if !theirs.is_empty() {
                 installs = theirs;
                 started.clear();
+                holds = true;
             }
         }
         let found = resolve(&Lookup {
-            roots: &roots,
+            roots,
             setting: &setting,
             ids: &ids,
             installs: &installs,
@@ -1107,7 +1213,7 @@ impl Supervisor {
         if let Some(r) = &found.learned {
             self.browser_memory.remember(r.clone());
         }
-        Ok(found)
+        Ok((found, holds))
     }
 
     /// Tells the person: a line in the journal (`why`, never a path) and the system's notification.
@@ -1187,7 +1293,7 @@ impl Supervisor {
             Ok(c) => c,
             Err(p) => return self.not_started(&p, 0, None),
         };
-        let origin = extension_origin(&choice.id);
+        let origin = choice.origin();
         self.open_files.bind_origin(token, &origin);
         let started = |outcome: &str, attempts: u32, message: Option<String>| BrowserStart {
             outcome: outcome.into(),
@@ -1274,13 +1380,9 @@ impl Supervisor {
         let held = scratch.map(|id| (Thing::Scratch, id));
         let choice = self.choose_browser_for(held).and_then(|r| r.choice)?;
         choice.check()?;
-        let args =
-            home_command_line(choice.folder.as_deref(), &choice.id, scratch).ok_or_else(|| {
-                Problem::ExtensionNotInProfile(
-                    choice.kind,
-                    choice.folder.clone().unwrap_or_default(),
-                )
-            })?;
+        let args = choice.home_command_line(scratch).ok_or_else(|| {
+            Problem::ExtensionNotInProfile(choice.kind, choice.folder.clone().unwrap_or_default())
+        })?;
         let launched = self.browser_system().launch(&choice.exe, &args);
         self.journal.record_detail(
             "companion",
@@ -1314,7 +1416,11 @@ impl Supervisor {
         let matched = found.as_ref().map_or_default(|r| r.matched.clone());
         let candidates = found.as_ref().map_or_default(|r| r.candidates.clone());
         let id_list = ids.clone().unwrap_or_default();
-        let kinds: Vec<BrowserKind> = setting.kind.map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
+        let kinds: Vec<BrowserKind> = match setting.kind {
+            Some(kind) => vec![kind],
+            None if self.firefox.setting().is_some() => Vec::new(),
+            None => BrowserKind::CHROMIUM.to_vec(),
+        };
         let mut browsers = Vec::new();
         for kind in kinds {
             let data = roots.data(kind);
@@ -1350,13 +1456,17 @@ impl Supervisor {
                 profiles,
                 by_name: folders.by_name,
                 closed: exists && crate::sys::listing_refused(&data),
+                page_known: None,
             });
+        }
+        if setting.kind.is_none() {
+            browsers.extend(self.firefox_detected(&roots));
         }
         let choice = found.and_then(|r| r.choice);
         let note = choice
             .as_ref()
             .ok()
-            .filter(|c| c.folder.is_none())
+            .filter(|c| c.folder.is_none() && c.kind != BrowserKind::Firefox)
             .map(|c| {
                 let closed = browsers.iter().any(|b| b.kind == c.kind && b.closed);
                 let n = candidates.iter().filter(|x| x.kind == c.kind).count();
@@ -1377,10 +1487,18 @@ impl Supervisor {
 
     /// The `[browser]` and `[integration]` settings.
     pub fn browser_shown(&self, changed: bool, notes: Vec<String>) -> BrowserShown {
+        let firefox = self.firefox.setting();
         let config = lock(&self.config);
         BrowserShown {
-            kind: config.browser.kind,
-            path: config.browser.path.as_ref().map(|p| self.display(p)),
+            kind: firefox
+                .as_ref()
+                .map(|_| BrowserKind::Firefox)
+                .or(config.browser.kind),
+            path: firefox
+                .and_then(|s| s.path)
+                .as_ref()
+                .or(config.browser.path.as_ref())
+                .map(|p| self.display(p)),
             profile: config.browser.profile.clone(),
             extension: config.browser.extension,
             when_closed: config.integration.when_closed,
@@ -1406,12 +1524,33 @@ impl Supervisor {
             before.clone()
         };
         let mut notes = Vec::new();
-        if let Some(k) = kind {
-            if next.kind != Some(k) {
-                next.path = None;
-                next.profile = None;
+        // Firefox is set in a file of its own (`crate::firefox`), and at most one of the two names a browser.
+        let firefox_before = self.firefox.setting();
+        let mut firefox = firefox_before.clone().filter(|_| !reset);
+        match kind {
+            Some(BrowserKind::Firefox) => {
+                next = BrowserSection {
+                    extension: next.extension,
+                    ..BrowserSection::default()
+                };
+                firefox.get_or_insert_default();
+                if self.firefox.pages().is_empty() {
+                    notes.push(
+                        "No DevTab.Dev page has connected from Firefox yet; no browser is started until one has: \
+                         open DevTab.Dev in Firefox yourself once."
+                            .into(),
+                    );
+                }
             }
-            next.kind = Some(k);
+            Some(k) => {
+                firefox = None;
+                if next.kind != Some(k) {
+                    next.path = None;
+                    next.profile = None;
+                }
+                next.kind = Some(k);
+            }
+            None => {}
         }
         if let Some(e) = extension {
             if e == ExtensionChannel::Dev && !dev_build() {
@@ -1423,63 +1562,44 @@ impl Supervisor {
             next.extension = Some(e);
         }
         if let Some(p) = path {
-            let Some(k) = next.kind else {
+            let set = firefox.as_ref().map(|_| BrowserKind::Firefox);
+            let Some(k) = set.or(next.kind) else {
                 return Err(SetRefused(
                     "invalid-params",
                     "--path needs --browser".into(),
                 ));
             };
-            let p = PathBuf::from(p);
-            if !p.is_absolute() || !is_executable(&p) {
-                return Err(SetRefused(
-                    "not-found",
-                    format!(
-                        "{} is not an executable file; for {} it is the file {} inside the applications folder",
-                        self.display(&p),
-                        k.display_name(),
-                        crate::sys::browsers::executable_in_apps(k)
-                    ),
-                ));
+            let p = self.executable_to_set(k, p)?;
+            match &mut firefox {
+                Some(setting) => setting.path = Some(p),
+                None => next.path = Some(p),
             }
-            next.path = Some(p);
         }
         if let Some(f) = profile {
+            if firefox.is_some() {
+                return Err(SetRefused(
+                    "invalid-params",
+                    "--profile is for the Chromium browsers: Firefox opens the profile it chooses itself, and the \
+                     companion starts it without one"
+                        .into(),
+                ));
+            }
             let Some(k) = next.kind else {
                 return Err(SetRefused(
                     "invalid-params",
                     "--profile needs --browser".into(),
                 ));
             };
-            if !valid_profile_folder(f) {
-                return Err(SetRefused(
-                    "invalid-params",
-                    format!(
-                        "\"{}\" is not a profile folder's name (Default, Profile 1, …): `devtab browser detect` \
-                         lists them",
-                        f.escape_debug()
-                    ),
-                ));
-            }
-            let dir = self.browser_system().roots().data(k).join(f);
-            if !is_dir_nofollow(&dir) {
-                return Err(SetRefused(
-                    "not-found",
-                    format!(
-                        "{} has no profile folder \"{f}\": `devtab browser detect` lists them",
-                        k.display_name()
-                    ),
-                ));
-            }
-            let ids = self.expected_ids().unwrap_or_default();
-            if holds(&dir, &ids).is_none() {
-                notes.push(format!(
-                    "The DevTab.Dev extension is not in \"{f}\" now; no browser is started there until it is."
-                ));
-            }
+            notes.extend(self.profile_to_set(k, f)?);
             next.profile = Some(f.to_owned());
         }
-        let changed = next != before;
-        if changed {
+        let firefox_changed = firefox != firefox_before;
+        if firefox_changed {
+            self.firefox.set(firefox).map_err(|e| {
+                SetRefused("failed", format!("firefox.json cannot be written: {e}"))
+            })?;
+        }
+        if next != before {
             let mut config = lock(&self.config);
             let mut saved = config.clone();
             saved.browser = next;
@@ -1487,8 +1607,62 @@ impl Supervisor {
                 .save(&self.layout)
                 .map_err(|e| SetRefused("failed", format!("config.toml cannot be written: {e}")))?;
             *config = saved;
+            drop(config);
+            return Ok(self.browser_shown(true, notes));
         }
-        Ok(self.browser_shown(changed, notes))
+        Ok(self.browser_shown(firefox_changed, notes))
+    }
+
+    /// `--path` of `devtab browser set` for `kind`.
+    fn executable_to_set(&self, kind: BrowserKind, path: &str) -> Result<PathBuf, SetRefused> {
+        let path = PathBuf::from(path);
+        if path.is_absolute() && is_executable(&path) {
+            return Ok(path);
+        }
+        Err(SetRefused(
+            "not-found",
+            format!(
+                "{} is not an executable file; for {} it is the file {} inside the applications folder",
+                self.display(&path),
+                kind.display_name(),
+                crate::sys::browsers::executable_in_apps(kind)
+            ),
+        ))
+    }
+
+    /// Whether `--profile` of `devtab browser set` can be set for `kind`, and what to tell when the extension is not
+    /// there now.
+    fn profile_to_set(
+        &self,
+        kind: BrowserKind,
+        folder: &str,
+    ) -> Result<Option<String>, SetRefused> {
+        if !valid_profile_folder(folder) {
+            return Err(SetRefused(
+                "invalid-params",
+                format!(
+                    "\"{}\" is not a profile folder's name (Default, Profile 1, …): `devtab browser detect` \
+                     lists them",
+                    folder.escape_debug()
+                ),
+            ));
+        }
+        let dir = self.browser_system().roots().data(kind).join(folder);
+        if !is_dir_nofollow(&dir) {
+            return Err(SetRefused(
+                "not-found",
+                format!(
+                    "{} has no profile folder \"{folder}\": `devtab browser detect` lists them",
+                    kind.display_name()
+                ),
+            ));
+        }
+        let ids = self.expected_ids().unwrap_or_default();
+        Ok(holds(&dir, &ids).is_none().then(|| {
+            format!(
+                "The DevTab.Dev extension is not in \"{folder}\" now; no browser is started there until it is."
+            )
+        }))
     }
 
     /// `devtab integrate [--when-closed start|notify]`.
@@ -1521,10 +1695,12 @@ impl Supervisor {
             ));
         }
         let roots = self.browser_system().roots();
-        let kinds: Vec<BrowserKind> = lock(&self.config)
-            .browser
-            .kind
-            .map_or(BrowserKind::ALL.to_vec(), |k| vec![k]);
+        let set = lock(&self.config).browser.kind;
+        let kinds: Vec<BrowserKind> = match set {
+            Some(kind) => vec![kind],
+            None if self.firefox.setting().is_some() => Vec::new(),
+            None => BrowserKind::CHROMIUM.to_vec(),
+        };
         let closed: Vec<BrowserKind> = kinds
             .into_iter()
             .filter(|&k| {
@@ -1556,7 +1732,14 @@ impl Supervisor {
                     "browser",
                     format!("{} ({})", c.kind.display_name(), self.display(&c.exe)),
                 ));
-                if let Some(folder) = &c.folder {
+                if c.kind == BrowserKind::Firefox {
+                    checks.push(check(
+                        "ok",
+                        "browser profile",
+                        "the one Firefox chooses itself; a DevTab.Dev page has connected from Firefox, so its \
+                         address is known",
+                    ));
+                } else if let Some(folder) = &c.folder {
                     checks.push(check(
                         "ok",
                         "browser profile",
@@ -1584,9 +1767,10 @@ impl Supervisor {
                     | Problem::ExtensionNotInProfile(..)
                     | Problem::NoExtensionId
                     | Problem::DevInRelease => "extension in the profile",
-                    Problem::NoBrowser | Problem::BrowserNotFound(_) | Problem::NotStarted(_) => {
-                        "browser"
-                    }
+                    Problem::NoBrowser
+                    | Problem::FirefoxPageUnknown
+                    | Problem::BrowserNotFound(_)
+                    | Problem::NotStarted(_) => "browser",
                 };
                 checks.push(check("warn", name, p.sentence()));
             }

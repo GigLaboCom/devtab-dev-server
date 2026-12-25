@@ -19,6 +19,10 @@ terminal.
   once. The page neither names nor sees a path. When the menu bar program is not running, the page shows the command as
   before; that command, and the one of `project.requestAdd`, now name the profile when a terminal would choose another
   ([docs/guide/projects.md](docs/guide/projects.md)).
+- New: Firefox. `devtab init` registers the companion there when Firefox is on the machine, and projects, the terminal,
+  scratches and `devtab open` work as in the other browsers. The page has to connect once before `devtab open` can start
+  Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
+  Flatpak is not registered. Firefox was tried on macOS only so far ([docs/guide/browser.md](docs/guide/browser.md)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.
@@ -26,12 +30,14 @@ terminal.
   page has the focus.
 - New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
   previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
+- New file `firefox.json` in the state folder, which a previous version leaves alone too.
 - API (additive, announced in `welcome.methods`, `welcome.events` and `welcome.limits`): `profile` in `hello` and in
   `welcome`; `profiles.list`, `profile.choose`, `profile.setName` and `profile.addProject`; the event
   `profiles.changed`; the errors `profile-not-chosen` and `profile-chosen`; `limits.maxProfileNameChars`.
   `projects.changed`, `scratch.changed` and the count of `terminal.changed` go only to the pages they concern. A page that
   sends no `profile` in `hello` works as before. `project.chooseFolder`, the event `project.folderChosen` that says how its
   window ended, and `companion.state.folderWindow` with the event `companion.folderWindow`: whether there is a window.
+  `address` in `hello`, which only the extension in Firefox sends.
 - The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
   and windows are the same.
 

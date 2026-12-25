@@ -656,6 +656,10 @@ impl Supervisor {
             .ok()
             .and_then(|r| r.choice.ok())
             .map(|c| c.kind)
+            .or(self
+                .firefox
+                .setting()
+                .map(|_| devtab_companion_api::admin::BrowserKind::Firefox))
             .or(lock(&self.config).browser.kind)?;
         Some(crate::sys::browsers::bundle_id(kind).to_owned())
     }

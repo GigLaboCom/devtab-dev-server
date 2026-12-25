@@ -1064,6 +1064,7 @@ pub enum BrowserChoice {
     Brave,
     Vivaldi,
     Chromium,
+    Firefox,
 }
 
 /// The extension an opening starts, as `--extension` takes it: `dev` only in a development build.
@@ -1090,15 +1091,16 @@ fn parse_extension(value: &str) -> Result<devtab_companion_api::admin::Extension
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("change").args(["browser", "extension", "reset"]).multiple(true).required(true)))]
 pub struct BrowserSetArgs {
-    /// The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another
-    /// browser than the one set forgets the --path and --profile set for it
+    /// The browser an opening starts: chrome, edge, brave, vivaldi, chromium or firefox (Arc is not supported).
+    /// Another browser than the one set forgets the --path and --profile set for it
     #[arg(long, value_enum, value_name = "BROWSER")]
     pub browser: Option<BrowserChoice>,
     /// Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current
     /// folder); needs --browser
     #[arg(long, value_name = "EXECUTABLE", requires = "browser")]
     pub path: Option<PathBuf>,
-    /// The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs --browser
+    /// The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs --browser,
+    /// and not firefox, which opens the profile it chooses itself
     #[arg(long, value_name = "FOLDER", requires = "browser")]
     pub profile: Option<String>,
     /// Which extension's page opens: `store`, or `dev` for the unpacked development extension (only in a development

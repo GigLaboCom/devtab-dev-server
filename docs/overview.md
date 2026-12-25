@@ -33,9 +33,9 @@ Five programs, all installed for one user:
   the file and one after it; it watches every added project's files itself and keeps each change it sees, the
   uncommitted files when a project is added, what changed while the companion was not running — the server's local
   history is shown only for what it kept before (`crates/devtab-watch`, `snapshots/`).
-- **`devtab-host`, the relay.** Chrome starts it for the extension (Native Messaging). It checks the extension's
-  origin and forwards frames to the supervisor; it has no policy of its own. If the supervisor is not running, it
-  asks launchd to start it — it never starts it itself.
+- **`devtab-host`, the relay.** The browser starts it for the extension (Native Messaging). It checks the extension's
+  origin, or its id in Firefox, and forwards frames to the supervisor; it has no policy of its own. If the supervisor is
+  not running, it asks launchd to start it — it never starts it itself.
 - **`devtab`, the command line.** One-time setup (`devtab init`), adding projects read-only or writable
   (`devtab add [--write]`, `devtab read-only`, `devtab remove`), which browser profile shows what (`devtab profile
   list|rename|use|clear`, `--profile`), trusted folders (`devtab trust`, `devtab untrust`),
@@ -105,13 +105,14 @@ git's, when the page pushes or checks for new commits ([docs/guide/push.md](guid
 - In a writable project it can restore an earlier version of a file — through the same write policy, after a copy
   "Before restore" of what is there, so a restore can be undone. A version reached through a symlink is never shown
   or restored. It can **ask** to delete a project's history; only you decide that (`devtab history purge`).
-- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`, or Open With
-  → DevTab.Dev in Finder once `devtab integrate on open-with` put it there), never by a path of its own: secrets stay read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and
-  copied before each write (`devtab files policy --executes read` makes them read-only), and the companion writes the
-  file itself — no git, no hooks, no other file of the folder. `devtab files forget` takes it back. When no page is
-  open, the companion starts your browser in the profile that holds the extension, on its page (`devtab browser
-  detect` shows which; `devtab integrate --when-closed notify` only tells you instead); the page cannot choose the
-  browser, the profile or anything in its command line.
+- It can read and save one file outside your projects that you opened yourself (`devtab open <file>`, or Open With →
+  DevTab.Dev in Finder once `devtab integrate on open-with` put it there), never by a path of its own: secrets stay
+  read-only, files that run by themselves (`~/.zshrc`, launch agents) are marked and copied before each write (`devtab
+  files policy --executes read` makes them read-only), and the companion writes the file itself — no git, no hooks, no
+  other file of the folder. `devtab files forget` takes it back. When no page is open, the companion starts your browser
+  in the profile that holds the extension, on its page (`devtab browser detect` shows which; `devtab integrate
+  --when-closed notify` only tells you instead); the page cannot choose the browser, the profile or anything in its
+  command line but, in Firefox, the number its own address there has.
 - A link `devtab://file/…` — which any web page, message or program can make — is only a request: once you turned
   links on (`devtab integrate on url`), it shows a file of an added project, or a file you already opened, on the page;
   a secret answers as if there were no such file, a file that runs by itself is refused, and any other file is
@@ -160,9 +161,10 @@ companion.
 
 ## Install (development)
 
-Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium
-browser; **Windows** (x86_64) as a preview, with `packaging/install-dev.ps1`. What depends on the system is kept
-behind one boundary in the code (see [docs/development.md](development.md)). What differs on Linux, and what is not supported there:
+Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium browser,
+or Firefox (tried on macOS only so far); **Windows** (x86_64) as a preview, with
+`packaging/install-dev.ps1`. What depends on the system is kept behind one boundary in the code (see
+[docs/development.md](development.md)). What differs on Linux, and what is not supported there:
 [docs/linux.md](linux.md).
 
 ```sh

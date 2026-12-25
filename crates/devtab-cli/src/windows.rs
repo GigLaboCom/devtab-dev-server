@@ -209,6 +209,14 @@ pub fn registry_key(name: &str) -> Option<String> {
         .map(|(_, key)| format!(r"HKCU\{key}\{NATIVE_HOST_NAME}"))
 }
 
+/// The key of the person's registry that names Firefox's manifest to it.
+pub fn firefox_registry_key() -> String {
+    format!(
+        r"HKCU\{}\{NATIVE_HOST_NAME}",
+        devtab_companion_api::platform::FIREFOX_HOSTS_IN_REGISTRY
+    )
+}
+
 /// `devtab install-host` on Windows: writes the manifest for the relay `relay`, allowing `origins`, and names it in
 /// the registry key of each browser found (or each browser named by `--browser-dir`, by its data folder).
 pub fn register_host(
@@ -229,46 +237,78 @@ pub fn register_host(
             .map(|(name, _)| name.clone())
             .collect()
     };
-    if targets.is_empty() {
+    let firefox =
+        dirs.is_empty() && devtab_companion_api::firefox::data_folder(&layout.home).is_some();
+    if targets.is_empty() && !firefox {
         if !required {
             println!(
-                "   no browser found: install Chrome, Edge, Brave or Chromium, open it once, then run `devtab init` again"
+                "   no browser found: install Chrome, Edge, Brave, Chromium or Firefox, open it once, then run \
+                 `devtab init` again"
             );
             return Ok(());
         }
         return Err(fail(
             EXIT_FAILED,
-            "no browser found: install Chrome, Edge, Brave or Chromium for this person first",
+            "no browser found: install Chrome, Edge, Brave, Chromium or Firefox for this person first",
         ));
     }
-    let text = manifest(relay, origins);
-    let path = manifest_file(layout);
     let mut keys: Vec<String> = targets.iter().filter_map(|t| registry_key(t)).collect();
     keys.dedup();
-    if dry_run {
-        println!(
-            "   would write {}:\n{}",
-            layout.display(&path),
-            indent(&text)
-        );
-        for key in &keys {
-            println!(
-                "   would run: reg add \"{key}\" /ve /t REG_SZ /d \"{}\" /f",
-                path.display()
-            );
+    // Each manifest with the keys that name it: the Chromium browsers', and Firefox's of its own form.
+    let mut files: Vec<(PathBuf, String, Vec<String>)> = Vec::new();
+    if !keys.is_empty() {
+        files.push((manifest_file(layout), manifest(relay, origins), keys));
+    }
+    if firefox {
+        files.push((
+            devtab_companion_api::firefox::manifest_file(layout),
+            crate::install::firefox_manifest(relay),
+            vec![firefox_registry_key()],
+        ));
+    }
+    let mut host: HostConfig = read_host_config(layout);
+    for (path, text, keys) in &files {
+        if dry_run {
+            println!("   would write {}:\n{}", layout.display(path), indent(text));
+            for key in keys {
+                println!(
+                    "   would run: reg add \"{key}\" /ve /t REG_SZ /d \"{}\" /f",
+                    path.display()
+                );
+            }
+            continue;
         }
+        write_file(path, text, 0o644).map_err(|e| {
+            fail(
+                EXIT_FAILED,
+                format!("cannot write {}: {e}", layout.display(path)),
+            )
+        })?;
+        println!("   wrote {}", layout.display(path));
+        name_in_registry(&mut host, keys, path)?;
+        if !host.manifests.contains(path) {
+            host.manifests.push(path.clone());
+        }
+    }
+    if dry_run {
         return Ok(());
     }
-    write_file(&path, &text, 0o644).map_err(|e| {
-        fail(
-            EXIT_FAILED,
-            format!("cannot write {}: {e}", layout.display(&path)),
-        )
-    })?;
-    println!("   wrote {}", layout.display(&path));
+    host.allowed_origins = origins.to_vec();
+    save_host_config(layout, &host)?;
+    println!("   allowed: {}", origins.join(", "));
+    if firefox {
+        println!(
+            "   allowed in Firefox: {}",
+            devtab_companion_api::firefox::EXTENSION_ID
+        );
+    }
+    Ok(())
+}
+
+/// Names the manifest at `path` in each key, and notes them in `host`.
+fn name_in_registry(host: &mut HostConfig, keys: &[String], path: &Path) -> Done {
     let value = path.to_string_lossy().into_owned();
-    let mut host: HostConfig = read_host_config(layout);
-    for key in &keys {
+    for key in keys {
         // The keys on the way that are not there yet (a browser that names no host yet has no
         // `NativeMessagingHosts`): `reg add` makes them, so the removal takes them away again when left empty.
         let missing: Vec<String> = parents(key)
@@ -288,12 +328,6 @@ pub fn register_host(
             host.registry_keys.push(key.clone());
         }
     }
-    host.allowed_origins = origins.to_vec();
-    if !host.manifests.contains(&path) {
-        host.manifests.push(path);
-    }
-    save_host_config(layout, &host)?;
-    println!("   allowed: {}", origins.join(", "));
     Ok(())
 }
 
@@ -414,10 +448,18 @@ mod tests {
             );
         }
         assert_eq!(registry_key("Netscape"), None);
+        assert_eq!(
+            firefox_registry_key(),
+            r"HKCU\Software\Mozilla\NativeMessagingHosts\dev.devtab.companion"
+        );
         let layout = Layout::for_home(Path::new(r"C:\h\a"));
         assert!(
             manifest_file(&layout)
                 .ends_with(r"DevTab.Dev\NativeMessagingHosts\dev.devtab.companion.json")
+        );
+        assert_ne!(
+            devtab_companion_api::firefox::manifest_file(&layout),
+            manifest_file(&layout)
         );
     }
 

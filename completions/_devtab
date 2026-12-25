@@ -726,9 +726,9 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (set)
 _arguments "${_arguments_options[@]}" : \
-'--browser=[The browser an opening starts\: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another browser than the one set forgets the --path and --profile set for it]:BROWSER:(chrome edge brave vivaldi chromium)' \
+'--browser=[The browser an opening starts\: chrome, edge, brave, vivaldi, chromium or firefox (Arc is not supported). Another browser than the one set forgets the --path and --profile set for it]:BROWSER:(chrome edge brave vivaldi chromium firefox)' \
 '--path=[Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current folder); needs --browser]:EXECUTABLE:_files' \
-'--profile=[The profile folder to start, as \`devtab browser detect\` lists it ("Default", "Profile 1"); needs --browser]:FOLDER:_default' \
+'--profile=[The profile folder to start, as \`devtab browser detect\` lists it ("Default", "Profile 1"); needs --browser, and not firefox, which opens the profile it chooses itself]:FOLDER:_default' \
 '--extension=[Which extension'\''s page opens\: \`store\`, or \`dev\` for the unpacked development extension (only in a development build of the companion)]:store|dev:_default' \
 '(--browser --path --profile --extension)--reset[Forget everything set with this command\: the companion finds the browser and the profile again]' \
 '-h[Print help (see more with '\''--help'\'')]' \

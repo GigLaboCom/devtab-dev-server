@@ -28,6 +28,11 @@ pub enum ClientFrame {
     /// `choose`), and the name the person gave it. Optional: a page without it is an older one, which gets every
     /// project and scratch when its install number is new. A name that breaks a rule is not kept and the connection
     /// goes on.
+    ///
+    /// `address`: the address of the extension's pages in Firefox, `moz-extension://<uuid>/`, another in every browser
+    /// profile. The companion keeps the last ones pages of the extension's id in Firefox named, and starts Firefox on it
+    /// when an opening finds no page connected. One of another shape, or from another browser, is not kept and the
+    /// connection goes on. Optional: other browsers' pages do not send it.
     Hello {
         extension: String,
         api: Vec<u32>,
@@ -38,6 +43,11 @@ pub enum ClientFrame {
         languages: Option<Vec<crate::scratch::ScratchLanguage>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<crate::profile::HelloProfile>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(regex(
+            pattern = r"^moz-extension://[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/$"
+        ))]
+        address: Option<String>,
     },
     /// A method call; `id` is chosen by the extension and echoed in the answer.
     Call {
@@ -50,8 +60,9 @@ pub enum ClientFrame {
     Cancel { id: u64 },
 }
 
-/// The relay's own first frame on `browser.sock`, before any frame of the extension: the extension's origin, which
-/// the relay checked against `host.toml`. Not part of the extension's API: the extension never sends it, and the
+/// The relay's own first frame on `browser.sock`, before any frame of the extension: the extension's origin
+/// (in Firefox its id), which the relay checked against `host.toml`. Not part of the extension's API: the extension
+/// never sends it, and the
 /// supervisor takes it only as the very first frame of a connection (the socket takes only the relay).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]

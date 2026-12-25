@@ -27,10 +27,10 @@ use windows as imp;
 
 pub use imp::{
     AGENT_DIR_IN_HOME, AGENT_KIND, BROWSER_PROFILES_IN_HOME, BROWSERS, DATA_CLOSED_BY,
-    FILE_MANAGER, MENU_BAR_IN_BIN, MENU_BAR_PLACE, NATIVE_HOSTS_DIR, OPEN_WITH_MENU,
-    SANDBOXED_BROWSERS, SERVICE_MANAGER, SERVICE_MANAGER_NAME, SERVICE_TOOL, STATE_IN_HOME,
-    SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME, agent_file_name, browser_bundle_id, reload_commands,
-    service_commands,
+    FILE_MANAGER, FIREFOX_DATA_IN_HOME, FIREFOX_HOSTS_IN_HOME, MENU_BAR_IN_BIN, MENU_BAR_PLACE,
+    NATIVE_HOSTS_DIR, OPEN_WITH_MENU, SANDBOXED_BROWSERS, SERVICE_MANAGER, SERVICE_MANAGER_NAME,
+    SERVICE_TOOL, STATE_IN_HOME, SYSTEM_GUARDED, SYSTEM_GUARDED_IN_HOME, agent_file_name,
+    browser_bundle_id, reload_commands, service_commands,
 };
 
 #[cfg(unix)]
@@ -48,7 +48,10 @@ pub use unix::{
 };
 
 #[cfg(target_os = "windows")]
-pub use imp::{EXE_SUFFIX, NATIVE_HOSTS_IN_REGISTRY, TASK_FOLDER, reserved_name, task_name};
+pub use imp::{
+    EXE_SUFFIX, FIREFOX_HOSTS_IN_REGISTRY, NATIVE_HOSTS_IN_REGISTRY, TASK_FOLDER, reserved_name,
+    task_name,
+};
 
 /// The build of the program `path`, read from its first bytes: on macOS the UUID its linker derived from its content
 /// (`LC_UUID`), so two programs of the same build give the same text and two builds two texts — the version is the

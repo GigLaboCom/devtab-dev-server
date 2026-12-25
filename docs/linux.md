@@ -8,10 +8,12 @@ icon is in the desktop's tray. Everything that depends on the system is behind t
 same on both systems.
 
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
-Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi — on a desktop with `systemd --user` (Ubuntu,
-Debian, Fedora and the others that use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap
-(their sandbox does not start a Native Messaging host outside it; Ubuntu's own Chromium is a Snap), and systems
-without `systemd --user` (the companion still runs started by hand, without autostart).
+Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (Mozilla's deb or rpm package, or
+Debian's; not tried on a machine yet) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
+use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap (their sandbox does not start a
+Native Messaging host outside it; Ubuntu's own Chromium is a Snap, and so is its Firefox, which asks the desktop's
+portal to start one: not tried, so not registered), and systems without `systemd --user` (the companion still runs
+started by hand, without autostart).
 
 ## Install a release
 
@@ -45,6 +47,7 @@ What it writes, all derived from `$HOME`:
 | `~/.config/systemd/user/dev.devtab.menubar.service` | the tray icon's unit (`devtab menubar on`, step 2 of `devtab init`; `devtab menubar off` removes it): `devtab-menubar` starts with the desktop's graphical session (`graphical-session.target`, which GNOME and KDE Plasma start), stops with it, and starts again if it fails, not after its Quit; its stderr goes to `logs/devtab-menubar.stderr.log` |
 | `~/.local/share/devtab/menubar.toml` | the tray program's own settings, its shortcuts (written by its Settings window) |
 | `~/.config/<browser>/NativeMessagingHosts/dev.devtab.companion.json` | the browser host manifest (`devtab install-host`), for each browser whose folder is there: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser`, `microsoft-edge`, `vivaldi` |
+| `~/.mozilla/native-messaging-hosts/dev.devtab.companion.json` | the same for Firefox, whose profiles are in `~/.mozilla/firefox` or, in a newer one, `~/.config/mozilla/firefox`; it reads the manifests here in both cases |
 | `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database`. `devtab init` copies an item again when it is another build's |
 
 Undo: `devtab uninstall`, or `packaging/uninstall-dev.sh` from the repository (`--purge` removes the state too). By
@@ -69,7 +72,7 @@ and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
 | Local volume | `MNT_LOCAL` | the file system's type: NFS, SMB/CIFS, AFS, Ceph, 9P and every FUSE file system count as not local |
 | Case-sensitive names | `pathconf(_PC_CASE_SENSITIVE)` | the file system's type (FAT, exFAT, NTFS, HFS+ are not) and ext4/F2FS's casefold flag |
 | Open With, links | an application bundle each, Launch Services | a desktop entry each in `~/.local/share/applications`, the desktop database |
-| Browser executables | `/Applications`, `~/Applications` | `/usr/bin`, `/usr/local/bin` (`google-chrome-stable`, `chromium`, `brave-browser`, `microsoft-edge-stable`, `vivaldi-stable`) |
+| Browser executables | `/Applications`, `~/Applications` | `/usr/bin`, `/usr/local/bin` (`google-chrome-stable`, `chromium`, `brave-browser`, `microsoft-edge-stable`, `vivaldi-stable`, `firefox`) |
 | Notifications | through the menu bar program | through the tray program too: the desktop's notifications (freedesktop `org.freedesktop.Notifications`, through GPUI), as "DevTab.Dev"; GNOME 46 lists the sender as "Unknown", because it names a sender only from an installed desktop entry |
 | Trash | none yet (probe Д8) | none yet: `file.delete` answers `trash-unavailable`, as on macOS |
 | Menu bar program | GPUI (`devtab-menubar`): the menu, Open File and New Scratch… (its window to choose the language) with their system-wide shortcuts, the Settings window | the same program and menu, its icon in the desktop's tray: a StatusNotifierItem over D-Bus (`tray-icon`'s `ksni`, no GTK), shown by KDE Plasma and by GNOME with the AppIndicator extension (Ubuntu's `ubuntu-appindicators`). Plain GNOME shows no icon: the program still runs, its shortcuts work, and `devtab menubar status` says the icon does not show. The window to choose a file is the desktop's, through xdg-desktop-portal; the about window is the program's own; the logs folder opens in the file manager. The tray's menu shows no shortcut beside its items. The window of New Scratch… is the same GPUI window (its model, `picker.rs`, has no system in it) but a normal one, on the main display: X11's pop-up is a window the window manager never gives the keyboard to, and Wayland lets a client ask neither for a window above the others nor where the pointer is; the window manager places and focuses it (`app/system/`). A key grab tells a window it lost the keyboard while the key is held (the program's own shortcut pressed again to close the window among them), so the window asks the X server (`x11rb`) whether it really did before it closes |
