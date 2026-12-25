@@ -2833,7 +2833,12 @@ fn status(layout: &Layout, a: &StatusArgs) -> Done {
         }
     }
     println!("projects   {}", s.projects);
-    println!("browsers   {} connection(s)", s.browser_connections);
+    println!(
+        "browsers   {} connection(s){}",
+        s.browser_connections,
+        s.firefox_connections
+            .map_or_default(|n| format!(", {n} from Firefox"))
+    );
     match &s.paused {
         Some(p) => println!(
             "writing    paused {}: `devtab resume` turns it on",
@@ -2940,7 +2945,10 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
         out.push(check(
             "warn",
             "browser host",
-            if devtab_companion_api::store::ids().is_empty() {
+            // Firefox's id is known to every build.
+            if devtab_companion_api::store::ids().is_empty()
+                && devtab_companion_api::firefox::data_folder(&layout.home).is_none()
+            {
                 "not registered: run `devtab install-host --dev --extension-id <id>`".into()
             } else {
                 "not registered: run `devtab install-host`".into()
@@ -2952,6 +2960,9 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         {
+            Some(m) if crate::install::is_firefox_manifest(layout, path) => {
+                out.push(firefox_manifest_check(&m, &shown(path)));
+            }
             Some(m) => {
                 let origins = m["allowed_origins"].as_array().map_or(0, Vec::len);
                 out.push(check(
@@ -2970,7 +2981,44 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     out.extend(crate::log::doctor_checks(layout, verbose));
     out.extend(menu_bar_checks(layout));
     out.extend(allowed_id_checks(&host));
+    out.extend(firefox_not_registered(layout, &host));
     out
+}
+
+/// `devtab doctor`'s line of the manifest for Firefox: whether it lets the extension in there.
+fn firefox_manifest_check(manifest: &Value, shown: &str) -> Check {
+    let ids: Vec<&str> = manifest["allowed_extensions"]
+        .as_array()
+        .map_or_default(|ids| ids.iter().filter_map(Value::as_str).collect());
+    let ours = ids.contains(&devtab_companion_api::firefox::EXTENSION_ID);
+    Check {
+        level: if ours { "ok" } else { "warn" }.into(),
+        name: "browser host manifest".into(),
+        detail: if ours {
+            format!(
+                "{shown} for Firefox ({} allowed extension id(s))",
+                ids.len()
+            )
+        } else {
+            format!("{shown} for Firefox does not let the extension connect: run `devtab init`")
+        },
+    }
+}
+
+/// `devtab doctor`'s line when Firefox came after the browsers were registered, or the companion that registered them
+/// did not know it. Nothing when no browser is registered: that has a line of its own.
+fn firefox_not_registered(layout: &Layout, host: &HostConfig) -> Option<Check> {
+    let missing = !host.manifests.is_empty()
+        && !host
+            .manifests
+            .iter()
+            .any(|path| crate::install::is_firefox_manifest(layout, path))
+        && devtab_companion_api::firefox::data_folder(&layout.home).is_some();
+    missing.then(|| Check {
+        level: "warn".into(),
+        name: "browser host".into(),
+        detail: "not registered in Firefox: run `devtab init`".into(),
+    })
 }
 
 /// `devtab doctor`'s lines of the extension ids the browser host allows.
@@ -3054,7 +3102,7 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
             }
             if d.browsers.is_empty() {
                 println!(
-                    "No supported browser's data folder was found (Chrome, Edge, Brave, Vivaldi, Chromium)."
+                    "No supported browser's data folder was found (Chrome, Edge, Brave, Vivaldi, Chromium, Firefox)."
                 );
             }
             for b in &d.browsers {
@@ -3064,6 +3112,20 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                     "  executable: {}",
                     b.executable.as_deref().unwrap_or("not found")
                 );
+                if let Some(known) = b.page_known {
+                    println!(
+                        "  {}",
+                        if known {
+                            "a DevTab.Dev page has connected from it: the companion knows the page's address"
+                        } else {
+                            "no DevTab.Dev page has connected from it yet: open DevTab.Dev in Firefox once"
+                        }
+                    );
+                    println!(
+                        "  its profiles are not looked into: Firefox chooses the one it opens"
+                    );
+                    continue;
+                }
                 if b.closed {
                     println!(
                         "  {} does not let the companion look into this folder: profiles are found by their \
@@ -3100,6 +3162,22 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
             }
             println!();
             match (&d.chosen, &d.problem) {
+                (Some(c), _) if c.kind == BrowserKind::Firefox => {
+                    println!(
+                        "`devtab open` starts Firefox ({}); Firefox chooses the profile.",
+                        if c.how == "setting" {
+                            "you set it"
+                        } else {
+                            "its DevTab.Dev page was the last one to connect"
+                        }
+                    );
+                    if c.how != "setting" {
+                        println!(
+                            "To choose another browser: devtab browser set --browser <browser>"
+                        );
+                    }
+                    Ok(())
+                }
                 (Some(c), _) if c.folder.is_none() => {
                     println!(
                         "`devtab open` starts {} without a profile: it opens the profile it used last.",
@@ -3142,6 +3220,7 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                 BrowserChoice::Brave => BrowserKind::Brave,
                 BrowserChoice::Vivaldi => BrowserKind::Vivaldi,
                 BrowserChoice::Chromium => BrowserKind::Chromium,
+                BrowserChoice::Firefox => BrowserKind::Firefox,
             });
             let path = match &s.path {
                 Some(p) => Some(absolute(p)?.to_string_lossy().into_owned()),
@@ -3187,6 +3266,9 @@ fn browser(layout: &Layout, a: &BrowserArgs) -> Done {
                     "Opened the DevTab.Dev page in {}, profile \"{profile}\".",
                     kind.display_name()
                 ),
+                (Some(BrowserKind::Firefox), None) => {
+                    println!("Opened the DevTab.Dev page in Firefox.");
+                }
                 _ => println!("Opened the DevTab.Dev page."),
             }
             Ok(())
@@ -4026,7 +4108,9 @@ fn register_host(
             .map(|d| (d.display().to_string(), d.clone()))
             .collect()
     };
-    if targets.is_empty() {
+    let firefox =
+        dirs.is_empty() && devtab_companion_api::firefox::data_folder(&layout.home).is_some();
+    if targets.is_empty() && !firefox {
         if !required {
             println!("   {}", crate::install::no_browser_hint(layout));
             return Ok(());
@@ -4040,9 +4124,19 @@ fn register_host(
         ));
     }
     let text = manifest(&relay, origins);
+    let mut files: Vec<(&str, PathBuf, String)> = targets
+        .iter()
+        .map(|(name, dir)| (name.as_str(), manifest_path(dir), text.clone()))
+        .collect();
+    if firefox {
+        files.push((
+            "Firefox",
+            devtab_companion_api::firefox::manifest_file(layout),
+            crate::install::firefox_manifest(&relay),
+        ));
+    }
     let mut written = Vec::new();
-    for (name, dir) in &targets {
-        let path = manifest_path(dir);
+    for (name, path, text) in files {
         if dry_run {
             println!(
                 "   would write {} ({name}):\n{}",
@@ -4070,6 +4164,17 @@ fn register_host(
         }
         save_host_config(layout, &host)?;
         println!("   allowed: {}", origins.join(", "));
+        if firefox {
+            println!(
+                "   allowed in Firefox: {}",
+                devtab_companion_api::firefox::EXTENSION_ID
+            );
+        }
+    }
+    if dirs.is_empty()
+        && let Some(hint) = crate::install::sandboxed_firefox_hint(layout)
+    {
+        println!("   {hint}");
     }
     Ok(())
 }
@@ -4104,6 +4209,9 @@ pub(crate) fn remove_host(layout: &Layout, dry_run: bool) -> usize {
         } else if std::fs::remove_file(path).is_ok() {
             println!("removed {}", layout.display(path));
             removed += 1;
+            if crate::install::is_firefox_manifest(layout, path) {
+                crate::install::remove_empty_firefox_folders(path);
+            }
         }
     }
     if !dry_run {

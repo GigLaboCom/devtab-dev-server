@@ -1,7 +1,8 @@
 //! The relay as Chrome starts it, with no supervisor running: it asks launchd to start the agent (S15: it never
 //! starts `devtabd` itself), at most once in 10 seconds (of a test clock: `DEVTAB_TEST_CLOCK`), waits, and tells the
 //! page `not-running` before it exits.
-//! A wrong origin is refused before anything else. `launchctl` is a stand-in that records its arguments (debug
+//! A wrong origin (in Firefox a wrong id) is refused before anything else. `launchctl` is a stand-in that records its
+//! arguments (debug
 //! builds only take `DEVTAB_LAUNCHCTL`).
 
 // Unix only for now: the stand-in service manager is a shell script.
@@ -46,8 +47,12 @@ fn scratch(label: &str) -> PathBuf {
 }
 
 fn relay(dir: &Path, origin: &str) -> (i32, ServerFrame) {
+    relay_called(dir, &[origin])
+}
+
+fn relay_called(dir: &Path, args: &[&str]) -> (i32, ServerFrame) {
     let out = Command::new(env!("CARGO_BIN_EXE_devtab-host"))
-        .arg(origin)
+        .args(args)
         .env("HOME", dir.join("home"))
         .env("DEVTAB_LAUNCHCTL", dir.join("launchctl"))
         .env(test_clock::VAR, dir.join("clock"))
@@ -121,5 +126,56 @@ fn a_wrong_origin_is_refused_before_anything_else() {
         !dir.join("calls").exists(),
         "launchd was asked for a refused origin"
     );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Firefox names the manifest it read and the extension's id. Only that id gets in, and only by a manifest `devtab
+/// install-host` wrote; the refusal comes before anything else, as for a wrong origin.
+#[test]
+fn firefox_gets_in_with_the_extension_s_id_and_a_registered_manifest_only() {
+    let dir = scratch("firefox");
+    let layout = devtab_companion_api::layout::Layout::for_home(&dir.join("home"));
+    let manifest = devtab_companion_api::firefox::manifest_file(&layout);
+    std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    std::fs::write(&manifest, "{}").unwrap();
+    let id = devtab_companion_api::firefox::EXTENSION_ID;
+    let path = manifest.to_str().unwrap();
+    // Firefox not registered yet: the host allows only the Chromium id.
+    let (code, frame) = relay_called(&dir, &[path, id]);
+    assert_eq!(code, 3);
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::PeerNotAllowed)
+    );
+    std::fs::write(
+        layout.host_config(),
+        format!("allowed_origins = [\"{ORIGIN}\"]\nmanifests = [\"{path}\"]\n"),
+    )
+    .unwrap();
+    let other = dir.join("dev.devtab.companion.json");
+    std::fs::write(&other, "{}").unwrap();
+    for refused in [
+        vec![path, "other@example.com"],
+        vec![path],
+        vec![id],
+        vec![path, id, "more"],
+        vec![other.to_str().unwrap(), id],
+    ] {
+        let (code, frame) = relay_called(&dir, &refused);
+        assert_eq!(code, 3, "{refused:?}");
+        assert!(
+            matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::PeerNotAllowed)
+        );
+    }
+    assert!(
+        !dir.join("calls").exists(),
+        "launchd was asked for a refused caller"
+    );
+    // Let in: it goes on to the supervisor, which does not run here.
+    let (code, frame) = relay_called(&dir, &[path, id]);
+    assert_eq!(code, 1);
+    assert!(
+        matches!(&frame, ServerFrame::Error { error, .. } if error.code == ErrorCode::NotRunning)
+    );
+    assert!(dir.join("calls").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

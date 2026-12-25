@@ -241,13 +241,14 @@ complete -c devtab -n "__fish_devtab_using_subcommand browser; and not __fish_se
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and not __fish_seen_subcommand_from detect set show open help" -f -a "open" -d 'Open the DevTab.Dev page in the browser and profile `devtab open` would start'
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and not __fish_seen_subcommand_from detect set show open help" -f -a "help" -d 'Print this message or the help of the given subcommand(s)'
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from detect" -s h -l help -d 'Print help (see more with \'--help\')'
-complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l browser -d 'The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another browser than the one set forgets the --path and --profile set for it' -r -f -a "chrome\t''
+complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l browser -d 'The browser an opening starts: chrome, edge, brave, vivaldi, chromium or firefox (Arc is not supported). Another browser than the one set forgets the --path and --profile set for it' -r -f -a "chrome\t''
 edge\t''
 brave\t''
 vivaldi\t''
-chromium\t''"
+chromium\t''
+firefox\t''"
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l path -d 'Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current folder); needs --browser' -r -F
-complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l profile -d 'The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs --browser' -r
+complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l profile -d 'The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs --browser, and not firefox, which opens the profile it chooses itself' -r
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l extension -d 'Which extension\'s page opens: `store`, or `dev` for the unpacked development extension (only in a development build of the companion)' -r
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -l reset -d 'Forget everything set with this command: the companion finds the browser and the profile again'
 complete -c devtab -n "__fish_devtab_using_subcommand browser; and __fish_seen_subcommand_from set" -s h -l help -d 'Print help (see more with \'--help\')'

@@ -41,6 +41,14 @@ pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[
 ];
 /// The folder inside a browser's configuration folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
+/// Firefox's folders of profiles, relative to the home folder: Firefox counts as installed for this person when one
+/// exists. The second is where a newer Firefox keeps the profiles when it had none in the first. Not one of
+/// [`BROWSERS`]: Firefox reads the manifests elsewhere and in a form of its own.
+pub const FIREFOX_DATA_IN_HOME: &[&str] = &[".mozilla/firefox", ".config/mozilla/firefox"];
+/// The folder Firefox reads a person's host manifests from, relative to the home folder: the same wherever the
+/// profiles are. A Firefox from a Snap or a Flatpak asks the desktop's portal to start a host instead, which was not
+/// tried: it is not registered ([`SANDBOXED_BROWSERS`]).
+pub const FIREFOX_HOSTS_IN_HOME: &str = ".mozilla/native-messaging-hosts";
 /// The menu bar program, relative to the folder of the companion's binaries: on Linux its icon is in the desktop's
 /// tray (a `StatusNotifierItem`), and the program is started by its own `systemd --user` unit.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar";
@@ -115,5 +123,6 @@ pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
         BrowserKind::Brave => "brave-browser.desktop",
         BrowserKind::Vivaldi => "vivaldi-stable.desktop",
         BrowserKind::Chromium => "chromium.desktop",
+        BrowserKind::Firefox => "firefox.desktop",
     }
 }

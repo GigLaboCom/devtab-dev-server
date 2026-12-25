@@ -15,7 +15,7 @@ own shell, and with it everything the person can do (below, "The terminal").
 
 | Who | How | What is checked |
 |---|---|---|
-| The extension's page | Chrome starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | Chrome allows only the extension ids in the host manifest; the relay checks the origin again; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
+| The extension's page | the browser starts `devtab-host` for `connectNative`; the relay connects to `run/browser.sock` | the browser allows only the extension ids in the host manifest; the relay checks the extension again — in Chromium its origin, one of `host.toml`'s; in Firefox, which passes the path of the manifest it read and the add-on's id, that the id is the extension's and the manifest one `devtab install-host` wrote; the supervisor accepts on `browser.sock` only its own relay (the `devtab-host` next to `devtabd`), only from the same user, never from a sandboxed process |
 | The extension's page, for the terminal | the same connection | the relay must be one the system said is not sandboxed (a relay of unknown sandboxing gets no terminal method but `terminal.state`); what a call may do is the terminal's position (below, "The terminal") |
 | `devtab` in a terminal | `run/admin.sock` | same user; not sandboxed |
 | The menu bar program `devtab-menubar` | `run/admin.sock`, as `devtab` | the same checks; it sends only requests `devtab` has (`menu-bar` — counts and words, never a path or a project's name —, `browser-open`, `pause`, `resume`, `stop`, `add`, `terminal-set`, `terminal-end`, `terminal-reveal`, `update-check`, `update`, `update-set`), and keeps one connection on which the supervisor asks for the system's window to choose a folder (`folder-window`; below, "The window to choose a folder"). It answers no confirmation, so it can do nothing `devtab` cannot ([guide](guide/menu-bar.md)) |
@@ -716,7 +716,7 @@ When an opening finds no connected page of the extension the settings name (`[br
 in a development build the development ids `devtab install-host --dev` allowed; when no id is known, any page the
 relay named, as before), the supervisor starts the browser on the extension's page, unless `[integration] when_closed
 = "notify"` (then it only tells the person). Neither the browser nor the profile can be chosen by a page: they are the
-companion's settings (`devtab browser set`) or what it finds itself.
+companion's settings (`devtab browser set`) or what it finds itself. Firefox differs in the points of "Firefox" below.
 
 - **The command line** is the browser's own executable — the one set, or the one at its usual place in `/Applications`
   or `~/Applications` — and exactly two arguments: `--profile-directory=<folder>` and
@@ -747,6 +747,16 @@ companion's settings (`devtab browser set`) or what it finds itself.
 - **"Open DevTab.Dev"** (`devtab browser open`, the menu bar) starts the same browser and profile with the same two
   arguments, the second the page's own address without an opening (`chrome-extension://<id>/src/app/index.html`);
   nothing of a request reaches the command line, and a failure is answered, not notified.
+
+- **Firefox.** The extension's pages have another address in every Firefox profile, so the page names its own in
+  `hello.address`, and this one value of a page does reach a command line. It is taken only on a connection whose relay
+  checked the extension's id in Firefox, only as exactly `moz-extension://<uuid>/` (32 lowercase hexadecimal digits in
+  five groups), kept in `firefox.json`, checked again when that file is read and when the command line is made, and the
+  companion adds the page and the route itself: the result is one argument, which can be no option of Firefox's, no file
+  and no web address. A compromised page could name another number, and an opening would then start Firefox on a page
+  that does not exist, or on another add-on's: its token is bound to the extension's id and is of no use there. No
+  profile is named (Firefox chooses it), Firefox's folder is only looked for, never listed or read, and nothing is
+  claimed of its profiles. Firefox is started only after a page of it connected once.
 
 **What the companion reads of the browsers' data folders** (secret places for open files; read here only for this).
 **On macOS nothing is listed or read** (D68): since macOS 27 a protected browser's data folder (Chrome, Edge, Brave
@@ -1092,7 +1102,9 @@ contents; never sent anywhere),
 `open-files.json` (the open files:
 canonical path, volume and inode, mode, when opened), `scratches/` (the page's scratches: their texts, names and
 languages, and deleted ones for 30 days; in the folder the person chose instead, when there is one), `browser.json` (install numbers pages named, and the browser
-profile folder each was found in; the profile a page opened in after the companion started the browser there), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
+profile folder each was found in; the profile a page opened in after the companion started the browser there),
+`firefox.json` (the addresses of the extension's pages in Firefox, at most 16, with the install number of each; whether
+Firefox is the browser the person set, and its executable), `server-home/` (the server's local history, which may hold earlier versions of files, secrets
 included, and its index of each added project's names, deleted with the project), `snapshots/` (the companion's copies — its own watching's points, before and after each write, baseline, while
 away, top-up — never secrets, `known.json`: when the companion last watched a project, the gaps, the paths it saw as
 regular files or as symlinks, `tree.json`: each file's path, size, time and content hash as the companion last saw
@@ -1167,9 +1179,10 @@ registrations with Launch Services.
 - A compromised page can read, change and delete every scratch on disk (they are the page's own); a deletion is
   kept in `scratches/.deleted/` for 30 days, but a page that makes and deletes 200 more scratches pushes it out
   sooner (at the write rate, in under a minute). Scratches are not copied before a write.
-- The browser the supervisor starts is its child process: on macOS a permission the browser asks for afterwards may
-  be attributed to the supervisor (not checked). Anyone who can run `devtab open` — the person's own programs outside
-  a recognised sandbox — can make the browser start on the extension's page; nothing else is in the command line.
+- The browser the supervisor starts is its child process: on macOS a permission the browser asks for afterwards may be
+  attributed to the supervisor (not checked). Anyone who can run `devtab open` — the person's own programs outside a
+  recognised sandbox — can make the browser start on the extension's page; nothing else is in the command line (in
+  Firefox the page's address is the one the page named, in its exact form: "Starting the browser").
 - Any program of the person outside a recognised sandbox can start the helper (`open -a "DevTab.Dev Open" <file>`,
   or `devtab-open --file -- <file>`) and so open a file it can already read on the page, editable unless the place
   forbids it — what `devtab open` already allows. A sandboxed agent that can make Launch Services start the helper

@@ -5,7 +5,8 @@ the companion starts your browser in the profile that holds the extension, on th
 shows the file. This page says how it finds the browser and the profile, how to choose them yourself, and what
 happens when the browser is closed or cannot be started.
 
-Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi and Chromium. Arc is not.
+Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium and Firefox. Arc is not. What follows about profiles
+is of the browsers built on Chromium; Firefox has [a section of its own](#firefox).
 
 ## Which extension
 
@@ -82,12 +83,12 @@ devtab browser set --browser chromium --path ~/tools/Chromium.app/Contents/MacOS
 devtab browser set --reset                                    # forget it all: find everything again
 ```
 
-- `--browser` — `chrome`, `edge`, `brave`, `vivaldi` or `chromium`. Choosing another browser than the one set forgets
-  the `--path` and `--profile` set for the old one.
+- `--browser` — `chrome`, `edge`, `brave`, `vivaldi`, `chromium` or `firefox`. Choosing another browser than the one set
+  forgets the `--path` and `--profile` set for the old one.
 - `--path` — the browser's executable, when it is not in `/Applications` or `~/Applications`; needs `--browser`.
-- `--profile` — the profile folder as `devtab browser detect` lists it; needs `--browser`. The folder must exist:
-  the companion never makes the browser create a profile. If the extension is not in it now, the setting is kept
-  and you are told: "The DevTab.Dev extension is not in "Profile 1" now; no browser is started there until it is."
+- `--profile` — the profile folder as `devtab browser detect` lists it; needs `--browser`, and not `firefox`. The folder
+  must exist: the companion never makes the browser create a profile. If the extension is not in it now, the setting is
+  kept and you are told: "The DevTab.Dev extension is not in "Profile 1" now; no browser is started there until it is."
 - `--extension` — `store`, or `dev` for the unpacked development extension (a development build only).
 
 ```text
@@ -101,10 +102,10 @@ no page open start the browser on the page (`devtab integrate`)
 To undo: devtab browser set --reset
 ```
 
-What you set is `[browser]` in `~/Library/Application Support/DevTab.Dev/config.toml`; what you leave out the
-companion finds by itself. `devtab browser show` prints the same lines without changing anything ("found by the
-companion" where nothing is set). `devtab browser open` — the menu bar's "Open DevTab.Dev" — starts that browser and
-profile on the extension's page itself, with no file to show ([the menu bar](menu-bar.md)).
+What you set is `[browser]` in `~/Library/Application Support/DevTab.Dev/config.toml`, for Firefox `firefox.json` beside
+it; what you leave out the companion finds by itself. `devtab browser show` prints the same lines without changing
+anything ("found by the companion" where nothing is set). `devtab browser open` — the menu bar's "Open DevTab.Dev" —
+starts that browser and profile on the extension's page itself, with no file to show ([the menu bar](menu-bar.md)).
 
 ## The extension in two profiles
 
@@ -140,13 +141,58 @@ The same number tells the companion which projects and scratches a page shows ([
 of a project or a scratch that only some of your browser profiles have starts one of those, where the companion can tell
 them apart.
 
+## Firefox
+
+The companion starts Firefox with one argument, the extension page's address, and Firefox opens the profile it chooses
+itself: the companion does not look into Firefox's folder, does not say which of its profiles have the extension, and
+has no way to name one (`--profile` is refused for Firefox).
+
+The page has another address in every Firefox profile, `moz-extension://` and a random number, so the companion cannot
+work it out. The page tells it when it connects, and the companion keeps the last ones in `firefox.json`. So connect
+DevTab.Dev in Firefox once; before that the companion has nothing to open there and says:
+
+```text
+No DevTab.Dev page has connected from Firefox yet, so the companion does not know its address there and Firefox was not
+started: open DevTab.Dev in Firefox yourself once.
+```
+
+While Firefox runs with the companion connected, nothing needs starting: the extension gets the file and shows it, in an
+open DevTab.Dev page or in a new tab. When Firefox starts in another profile than the page's address belongs to, a tab
+with an address that does not open is left there, and the file goes to the extension of the profile that did start, if
+it has the companion connected.
+
+With Firefox beside another browser, and no browser set, the companion starts the one whose page was the last to
+connect; a file of a project or a scratch that only some of your browser profiles have, a browser of those. To have it
+always start Firefox:
+
+```sh
+devtab browser set --browser firefox
+devtab browser set --browser firefox --path ~/tools/Firefox.app/Contents/MacOS/firefox   # another Firefox
+```
+
+`devtab browser detect` then prints:
+
+```text
+Firefox — ~/Library/Application Support/Firefox
+  executable: /Applications/Firefox.app/Contents/MacOS/firefox
+  a DevTab.Dev page has connected from it: the companion knows the page's address
+  its profiles are not looked into: Firefox chooses the one it opens
+
+`devtab open` starts Firefox (you set it); Firefox chooses the profile.
+```
+
+Developer Edition, Nightly and other builds have executables of other names: set yours with `--path`. On Linux the
+command is `firefox` from a deb or rpm package; Firefox from a Snap or a Flatpak is
+[not registered](install.md#2-set-up-once-devtab-init).
+
 ## When the browser is closed
 
 With the default, `--when-closed start`:
 
 1. The companion starts the browser — its own executable, with exactly two arguments: `--profile-directory=<the
    profile folder>` and the extension page's address with a one-time number of this opening (only the address when
-   it found no profile to choose). Nothing from a page or from the file's path goes into that command line. Just
+   it found no profile to choose, and in Firefox). Nothing from the file's path goes into that command line, and
+   nothing from a page but Firefox's address, taken only in its exact form. Just
    before, it checks that the profile folder exists and holds the extension: a browser given a profile folder that
    does not exist creates an empty one. A browser that is not running is started the way the Dock or Finder starts
    it, through Launch Services (`open -a "Google Chrome.app" --args …`): then macOS takes the browser for an
@@ -182,8 +228,9 @@ shown); the journal (`devtab journal`) has a line, and `devtab doctor` says what
 
 | What you see | What to do |
 |---|---|
-| "No supported browser (Chrome, Edge, Brave, Vivaldi, Chromium) was found, so none was started: …" | install one, or set yours with `devtab browser set --browser … --path …` |
+| "No supported browser (Chrome, Edge, Brave, Vivaldi, Chromium, Firefox) was found, so none was started: …" | install one, or set yours with `devtab browser set --browser … --path …` |
 | "Google Chrome was not found, so it was not started: run `devtab browser detect`, or name it with `devtab browser set --browser chrome --path <executable>`." | the browser set has no data folder, or its executable is not where it should be |
+| "No DevTab.Dev page has connected from Firefox yet, …" | open DevTab.Dev in Firefox and connect the companion there once: see "Firefox" |
 | "The DevTab.Dev extension was not found in any browser profile, so no browser was started: …" (Linux, Windows) | install the extension; `devtab browser detect` lists the profiles it looked in |
 | "The DevTab.Dev extension is in no profile folder named Default or Profile 1 to Profile 100 of the browsers found, and the companion cannot tell which browser to start, so none was started: …" | two browsers are installed and neither has the extension in a folder of those names: set the browser and the profile with `devtab browser set --browser … --profile …` |
 | "macOS does not let the companion look into Google Chrome's data folder, and no profile folder named Default or Profile 1 to Profile 100 holds the DevTab.Dev extension, so Google Chrome is started without a profile and opens the one it used last: …" (`devtab doctor`, `devtab browser detect`) | if the page does not open, set the profile: its name is the end of Profile Path on `chrome://version` |
@@ -197,7 +244,7 @@ shown); the journal (`devtab journal`) has a line, and `devtab doctor` says what
 | a usage error (exit code 2) | `--path` or `--profile` without `--browser`, or `--reset` together with another option |
 
 The journal names the browser, the attempt and how the profile was found (`setting`, `started`, `only`, `install`,
-`remembered`, `last-used`) — never a path, a profile folder or a profile's name.
+`remembered`, `last-used`, `last-connected`) — never a path, a profile folder or a profile's name.
 
 More: [docs/security.md](../security.md#starting-the-browser); every option: `devtab help browser`,
 `devtab help integrate`.

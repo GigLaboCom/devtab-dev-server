@@ -8,25 +8,26 @@ devtab\-browser\-set \- Choose the browser, its executable, the profile and the 
 .SH DESCRIPTION
 Sets what the companion starts when no DevTab.Dev page is open. What you do not set it finds by itself (`devtab browser detect` says how).
 .PP
-  \-\-browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
-                forgets its \-\-path and \-\-profile
+  \-\-browser     chrome, edge, brave, vivaldi, chromium or firefox; another browser than the
+                one set forgets its \-\-path and \-\-profile
   \-\-path        its executable, when it is not in /Applications or ~/Applications
   \-\-profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1),
                 or as Profile Path on chrome://version ends; it must exist: the companion
-                never makes the browser create a profile
+                never makes the browser create a profile; not for firefox, which opens the
+                profile it chooses itself
   \-\-extension   store, or dev for the unpacked development extension (a development build
                 only; its ids are the ones `devtab install\-host \-\-dev` allowed)
   \-\-reset       forget all of it
 .PP
-Nothing from the page or from a file\*(Aqs path ever reaches the browser\*(Aqs command line: only this executable, the profile folder and the extension page\*(Aqs address.
+Nothing from a file\*(Aqs path ever reaches the browser\*(Aqs command line: only this executable, the profile folder and the extension page\*(Aqs address. In Firefox the page tells that address, and only one of its exact form is taken (moz\-extension://, a UUID and /).
 .PP
-What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml.
+What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml; for Firefox, firefox.json in the same folder.
 .PP
 To undo: `devtab browser set \-\-reset`, or set another value.
 .SH OPTIONS
 .TP
 \fB\-\-browser\fR \fI<BROWSER>\fR
-The browser an opening starts: chrome, edge, brave, vivaldi or chromium (Arc is not supported). Another browser than the one set forgets the \-\-path and \-\-profile set for it
+The browser an opening starts: chrome, edge, brave, vivaldi, chromium or firefox (Arc is not supported). Another browser than the one set forgets the \-\-path and \-\-profile set for it
 .br
 
 .br
@@ -42,13 +43,15 @@ brave
 vivaldi
 .IP \(bu 2
 chromium
+.IP \(bu 2
+firefox
 .RE
 .TP
 \fB\-\-path\fR \fI<EXECUTABLE>\fR
 Its executable, when it is not in /Applications or ~/Applications (absolute, or relative to the current folder); needs \-\-browser
 .TP
 \fB\-\-profile\fR \fI<FOLDER>\fR
-The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs \-\-browser
+The profile folder to start, as `devtab browser detect` lists it ("Default", "Profile 1"); needs \-\-browser, and not firefox, which opens the profile it chooses itself
 .TP
 \fB\-\-extension\fR \fI<store|dev>\fR
 Which extension\*(Aqs page opens: `store`, or `dev` for the unpacked development extension (only in a development build of the companion)

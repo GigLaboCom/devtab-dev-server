@@ -1840,6 +1840,11 @@ fn status(sup: &Supervisor) -> Status {
         build: PROGRAM_BUILD.get().cloned().flatten(),
         projects: lock(&sup.config).projects.len(),
         browser_connections: sup.browser_slots.in_use(),
+        firefox_connections: Some(
+            sup.hub
+                .count_of(devtab_companion_api::firefox::EXTENSION_ID),
+        )
+        .filter(|n| *n > 0),
         problems,
         paused: sup.pause_state().map(paused_line),
         server_git: sup.server_git().map(|g| g.way),

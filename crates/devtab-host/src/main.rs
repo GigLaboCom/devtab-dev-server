@@ -1,4 +1,4 @@
-//! `devtab-host`: the Native Messaging relay. Chrome starts it; it is not meant to be run by hand.
+//! `devtab-host`: the Native Messaging relay. The browser starts it; it is not meant to be run by hand.
 
 use devtab_companion_api::errors::ErrorCode;
 use devtab_companion_api::frames::write_frame;
@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set when Chrome closed the port: the socket's end that follows is not the supervisor's doing.
+/// Set when the browser closed the port: the socket's end that follows is not the supervisor's doing.
 static BROWSER_CLOSED: AtomicBool = AtomicBool::new(false);
 
 fn tell(code: ErrorCode, message: &str) {
@@ -23,8 +23,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "devtab-host — the DevTab.Dev companion's Native Messaging relay.\n\nChrome starts it for the extension; \
-             it is not run by hand. It forwards the extension's frames to the companion (devtabd).\nRegister it with \
+            "devtab-host — the DevTab.Dev companion's Native Messaging relay.\n\nThe browser starts it for the \
+             extension; it is not run by hand. It forwards the extension's frames to the companion (devtabd).\nRegister it with \
              `devtab install-host`; see `devtab help install-host`."
         );
         return ExitCode::SUCCESS;
@@ -37,7 +37,7 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     };
     let caller = origin::from_args(&args);
-    if !origin::is_allowed(caller, &origin::allowed(&layout)) {
+    if !origin::is_allowed(caller, &origin::registered(&layout)) {
         tell(
             ErrorCode::PeerNotAllowed,
             "this extension is not allowed to use the companion",
@@ -58,10 +58,11 @@ fn main() -> ExitCode {
         tell(ErrorCode::NotRunning, "the companion's socket failed");
         return ExitCode::from(1);
     };
-    // The origin it checked, before any frame of the extension: the supervisor binds what it offers to one
-    // extension (an opening's token) to it.
-    if caller.is_some_and(|o| devtab_host::frames::send_origin(&mut to_socket, o, in_max).is_err())
-    {
+    // The origin it checked (in Firefox the id), before any frame of the extension: the supervisor binds what it
+    // offers to one extension (an opening's token) to it.
+    if caller.is_some_and(|c| {
+        devtab_host::frames::send_origin(&mut to_socket, c.name(), in_max).is_err()
+    }) {
         tell(ErrorCode::NotRunning, "the companion's socket failed");
         return ExitCode::from(1);
     }
@@ -69,15 +70,15 @@ fn main() -> ExitCode {
         .name("to-supervisor".into())
         .spawn(move || {
             match pump_to_supervisor(&mut std::io::stdin().lock(), &mut to_socket, in_max) {
-                // Chrome closed the port: the relay's work is done.
+                // The browser closed the port: the relay's work is done.
                 Fed::BrowserClosed => {
                     BROWSER_CLOSED.store(true, Ordering::SeqCst);
                     let _ = to_socket.shutdown(std::net::Shutdown::Both);
                     std::process::exit(0);
                 }
                 // The supervisor closed its end, perhaps right after its last frame (a request above its limit is
-                // refused that way while the relay still writes it): that frame must still reach Chrome, so the
-                // relay ends when the copy towards Chrome does, not here.
+                // refused that way while the relay still writes it): that frame must still reach the browser, so the
+                // relay ends when the copy towards it does, not here.
                 Fed::SupervisorGone => {
                     let _ = to_socket.shutdown(std::net::Shutdown::Write);
                 }

@@ -19,6 +19,8 @@ Which profile `devtab open` starts:
 .PP
 On Linux and Windows the data folder is listed instead, each profile\*(Aqs visible name is read from the browser\*(Aqs Local State file only to tell the profiles apart here (only the name, not kept), and with several profiles the one whose extension settings hold the install number the page told the companion is taken (noted in browser.json); with several and none found, it asks you to choose.
 .PP
+Firefox is listed with its executable, and with whether a DevTab.Dev page has connected from it: the companion does not look into its folder, and does not say which of its profiles have the extension.
+.PP
 What changes on this machine: nothing on macOS; on Linux and Windows browser.json in the companion\*(Aqs state folder notes a profile found by the install number (an install number and a profile folder\*(Aqs name). The browser is not started.
 .PP
 To undo: delete ~/Library/Application Support/DevTab.Dev/browser.json (the companion forgets the profiles it noted, and looks again next time).

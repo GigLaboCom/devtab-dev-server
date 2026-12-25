@@ -21,8 +21,8 @@ push-allow` in the project's folder (the companion's window, in a later version)
 only fast-forwards to what was fetched.
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside
-itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome
-starts for the extension; and `devtab`, this command line. Two helpers sit beside them:
+itself, in its restricted mode, and decides what the browser may do; `devtab-host`, the relay the
+browser starts for the extension; and `devtab`, this command line. Two helpers sit beside them:
 `devtab-open` for Finder's Open With and links devtab:// (`devtab integrate`), and the menu bar
 program `devtab-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application
 Support/DevTab.Dev/.

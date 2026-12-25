@@ -620,6 +620,7 @@ pub mod folders {
         ".config/microsoft-edge",
         ".config/vivaldi",
         ".mozilla",
+        ".config/mozilla",
         // Flatpak's and Snap's applications keep their data (browsers' profiles among it) here.
         ".var/app",
         "snap",
@@ -675,6 +676,7 @@ pub mod browsers {
             BrowserKind::Brave => ".config/BraveSoftware/Brave-Browser",
             BrowserKind::Vivaldi => ".config/vivaldi",
             BrowserKind::Chromium => ".config/chromium",
+            BrowserKind::Firefox => devtab_companion_api::platform::FIREFOX_DATA_IN_HOME[0],
         }
     }
 
@@ -688,6 +690,7 @@ pub mod browsers {
             BrowserKind::Brave => "brave-browser",
             BrowserKind::Vivaldi => "vivaldi-stable",
             BrowserKind::Chromium => "chromium",
+            BrowserKind::Firefox => "firefox",
         }
     }
 
@@ -1209,8 +1212,18 @@ mod tests {
             home.join(browsers::data_in_home(BrowserKind::Chrome)),
             Path::new("/h/someone/.config/google-chrome")
         );
-        for kind in BrowserKind::ALL {
-            assert!(browsers::data_in_home(kind).starts_with(".config/"));
+        assert_eq!(
+            browsers::data_in_home(BrowserKind::Firefox),
+            ".mozilla/firefox"
+        );
+        for kind in BrowserKind::CHROMIUM
+            .into_iter()
+            .chain([BrowserKind::Firefox])
+        {
+            assert!(
+                kind == BrowserKind::Firefox
+                    || browsers::data_in_home(kind).starts_with(".config/")
+            );
             assert!(
                 !browsers::executable_in_apps(kind).contains('/'),
                 "{kind:?}"

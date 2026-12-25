@@ -21,6 +21,7 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
         languages,
         extension,
         profile,
+        address,
     } = frame
     else {
         conn.send(&ServerFrame::Error {
@@ -62,9 +63,13 @@ pub fn handle(sup: &Arc<Supervisor>, conn: &Arc<Conn>, frame: ClientFrame) -> Fl
     }));
     conn.greeted.store(true, Ordering::SeqCst);
     sup.hub.register(conn);
-    // The install number tells which browser profile holds this page's extension (`crate::browser`).
-    if let (Some(install), Some(origin)) = (install, conn.origin()) {
-        sup.saw_install(&origin, &install);
+    // The install number tells which browser profile holds this page's extension (`crate::browser`); Firefox's page
+    // names its address too (`crate::firefox`).
+    if let Some(origin) = conn.origin() {
+        sup.saw_page(&origin, install.as_deref(), address.as_deref());
+        if let Some(install) = install {
+            sup.saw_install(&origin, &install);
+        }
     }
     // The page is the source of truth of its languages (D34): the last list a page of a named origin sent is kept.
     // A list that breaks a rule is not kept, and the connection goes on, as for an old page that sends none.

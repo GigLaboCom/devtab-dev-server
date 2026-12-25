@@ -26,7 +26,7 @@ The first push of a project to a remote needs your permission: `devtab push-allo
 companion's window, in a later version). The page's Pull only fast-forwards to what was fetched.
 
 It is three programs: `devtabd`, the supervisor, which runs the pinned OpenIDEA server inside itself, in its \
-restricted mode, and decides what the browser may do; `devtab-host`, the relay Chrome starts for the extension; and `devtab`, this \
+restricted mode, and decides what the browser may do; `devtab-host`, the relay the browser starts for the extension; and `devtab`, this \
 command line. Two helpers sit beside them: `devtab-open` for Finder's Open With and links devtab:// \
 (`devtab integrate`), and the menu bar program `devtab-menubar` (`devtab menubar`). Everything they keep is in ~/Library/Application Support/DevTab.Dev/.
 
@@ -1218,7 +1218,7 @@ pub const DOCTOR_LONG: &str = "\
 Checks, and prints one line per check (ok, warn or fail):
   - the launchd agent's file and whether launchd has it loaded;
   - the Native Messaging host manifests in each browser and the extension ids they allow (a development id is a \
-warning);
+warning), and Firefox when it is there and not registered;
   - the relay and the supervisor binaries;
   - from the running supervisor: the permissions of its folders and sockets (0700 and 0600), the server's state, \
 version and commit, the line ends of new files (`devtab server line-separator`), that the server trusts nothing, \
@@ -1468,8 +1468,9 @@ pub const INSTALL_HOST_ABOUT: &str =
 
 pub const INSTALL_HOST_LONG: &str = "\
 Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome \
-Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that the extension can reach the relay devtab-host. The \
-manifest names the relay's path and the extension ids allowed to connect; nothing else can connect.
+Beta, Chrome Canary, Chromium, Brave, Microsoft Edge, Firefox), so that the extension can reach the relay devtab-host. \
+The manifest names the relay's path and the extension ids allowed to connect; nothing else can connect. Firefox reads \
+its manifests from a folder of its own, and the extension has one id there, for every build.
 
 Without an id it allows the extension from the browsers' stores, by the ids this version knows there (a version that \
 knows none asks for one). A development id allowed before stays allowed.
@@ -1480,6 +1481,7 @@ before. The id is checked: 32 letters a to p.
 
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
+  ~/Library/Application Support/Mozilla/NativeMessagingHosts/dev.devtab.companion.json   for Firefox
   ~/Library/Application Support/DevTab.Dev/host.toml                 the allowed origins and the manifests written
 
 What the browser can do now: the extension with that id can connect to the companion and read the projects you \
@@ -2395,7 +2397,7 @@ would start and let you choose.
   devtab browser show     print what you set
   devtab browser open     open the DevTab.Dev page itself there (the menu bar's \"Open DevTab.Dev\")
 
-Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium (not Arc). The companion starts only the \
+Supported: Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium, Firefox (not Arc). The companion starts only the \
 browser's own executable — the one in /Applications or ~/Applications, or the one you set — with two arguments: \
 --profile-directory=<the profile folder> and the extension page's address with a one-time number of the opening (only \
 the address when no profile could be chosen: the browser then opens the profile it used last). It checks first that \
@@ -2403,8 +2405,14 @@ the profile folder exists and holds the extension: a browser given a profile fol
 empty one. A browser that is not running is started through Launch Services (`open -a`), so that it answers for \
 itself to macOS's privacy questions (camera, microphone, Downloads), not the companion.
 
-What changes on this machine: `browser set` writes [browser] in config.toml; browser.json notes the profile the page \
-opened in after the companion started the browser there (it is started first next time).
+Firefox gets one argument, the extension page's address, and chooses the profile itself. That address is another in \
+every Firefox profile, so the page tells it to the companion when it connects: until a DevTab.Dev page has connected \
+from Firefox once, the companion cannot open one there. With Firefox beside another browser, and none set, the one \
+whose page was the last to connect is started.
+
+What changes on this machine: `browser set` writes [browser] in config.toml, or firefox.json for Firefox; browser.json \
+notes the profile the page opened in after the companion started the browser there (it is started first next time); \
+firefox.json notes the addresses pages of Firefox told.
 
 To undo: `devtab browser set --reset`.";
 
@@ -2442,6 +2450,9 @@ State file only to tell the profiles apart here (only the name, not kept), and w
 extension settings hold the install number the page told the companion is taken (noted in browser.json); with \
 several and none found, it asks you to choose.
 
+Firefox is listed with its executable, and with whether a DevTab.Dev page has connected from it: the companion does \
+not look into its folder, and does not say which of its profiles have the extension.
+
 What changes on this machine: nothing on macOS; on Linux and Windows browser.json in the companion's state folder \
 notes a profile found by the install number (an install number and a profile folder's name). The browser is not \
 started.
@@ -2463,20 +2474,23 @@ pub const BROWSER_SET_LONG: &str = "\
 Sets what the companion starts when no DevTab.Dev page is open. What you do not set it finds by itself \
 (`devtab browser detect` says how).
 
-  --browser     chrome, edge, brave, vivaldi or chromium; another browser than the one set
-                forgets its --path and --profile
+  --browser     chrome, edge, brave, vivaldi, chromium or firefox; another browser than the
+                one set forgets its --path and --profile
   --path        its executable, when it is not in /Applications or ~/Applications
   --profile     the profile folder as `devtab browser detect` lists it (Default, Profile 1),
                 or as Profile Path on chrome://version ends; it must exist: the companion
-                never makes the browser create a profile
+                never makes the browser create a profile; not for firefox, which opens the
+                profile it chooses itself
   --extension   store, or dev for the unpacked development extension (a development build
                 only; its ids are the ones `devtab install-host --dev` allowed)
   --reset       forget all of it
 
-Nothing from the page or from a file's path ever reaches the browser's command line: only this executable, the \
-profile folder and the extension page's address.
+Nothing from a file's path ever reaches the browser's command line: only this executable, the profile folder and the \
+extension page's address. In Firefox the page tells that address, and only one of its exact form is taken \
+(moz-extension://, a UUID and /).
 
-What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml.
+What changes on this machine: [browser] in ~/Library/Application Support/DevTab.Dev/config.toml; for Firefox, \
+firefox.json in the same folder.
 
 To undo: `devtab browser set --reset`, or set another value.";
 
@@ -2516,7 +2530,7 @@ pub const BROWSER_OPEN_ABOUT: &str =
 pub const BROWSER_OPEN_LONG: &str = "\
 Starts the browser and profile `devtab browser detect` names — the same executable and the same \
 --profile-directory=<the profile folder> as `devtab open` — on the extension's page itself, \
-chrome-extension://<id>/src/app/index.html, with no file to show. A browser already running opens it in a new tab. \
+chrome-extension://<id>/src/app/index.html (in Firefox its own address), with no file to show. A browser already running opens it in a new tab. \
 The menu bar's \"Open DevTab.Dev\" does exactly this.
 
 Changes nothing on disk; it starts the browser (a line `browser.start` in the journal, without paths or profiles).

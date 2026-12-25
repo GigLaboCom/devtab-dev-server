@@ -213,7 +213,9 @@ fn default_delete() -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserSection {
-    /// The browser; unset: any supported browser whose profile holds the extension.
+    /// The browser, a Chromium one; unset: any supported browser whose profile holds the extension, or the one the
+    /// person set in `firefox.json` (`crate::firefox`): an earlier companion would refuse this whole file for a
+    /// browser it does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<BrowserKind>,
     /// Its executable (absolute); unset: the one in the applications folders. Needs `kind`.
@@ -555,6 +557,12 @@ impl Config {
         if b.kind.is_none() && (b.path.is_some() || b.profile.is_some()) {
             return Err(ConfigError(
                 "config.toml: [browser] path and profile need kind".into(),
+            ));
+        }
+        if b.kind == Some(BrowserKind::Firefox) {
+            return Err(ConfigError(
+                "config.toml: [browser] kind is never \"firefox\": run `devtab browser set --browser firefox`"
+                    .into(),
             ));
         }
         if b.path.as_ref().is_some_and(|p| !p.is_absolute()) {
@@ -963,6 +971,7 @@ mod tests {
             "version = 1\n[browser]\nkind = \"chrome\"\npath = \"relative/chrome\"\n",
             "version = 1\n[browser]\nkind = \"chrome\"\nprofile = \"../Default\"\n",
             "version = 1\n[browser]\nkind = \"arc\"\n",
+            "version = 1\n[browser]\nkind = \"firefox\"\n",
             "version = 1\n[integration]\nwhen_closed = \"later\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");

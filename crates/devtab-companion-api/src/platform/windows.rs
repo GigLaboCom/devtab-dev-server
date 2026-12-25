@@ -168,6 +168,14 @@ pub const NATIVE_HOSTS_IN_REGISTRY: &[(&str, &str)] = &[
 /// The folder that holds the host manifest on this system: the state folder's own (the registry names the file, so
 /// it is not inside a browser's profile).
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
+/// Firefox's folders of profiles, relative to the home folder: Firefox counts as installed for this person when one
+/// exists. Not one of [`BROWSERS`]: Firefox's manifest has a form of its own.
+pub const FIREFOX_DATA_IN_HOME: &[&str] = &[r"AppData\Roaming\Mozilla\Firefox"];
+/// The folder of the manifest for Firefox, relative to the state folder: beside the other browsers' manifest, whose
+/// file has the same name.
+pub const FIREFOX_HOSTS_IN_HOME: &str = r"NativeMessagingHosts\firefox";
+/// The key of the person's registry whose subkeys name the host manifests to Firefox.
+pub const FIREFOX_HOSTS_IN_REGISTRY: &str = r"Software\Mozilla\NativeMessagingHosts";
 /// The menu bar program relative to the folder of the companion's binaries: on Windows its icon is in the
 /// notification area, and the program is started by its own task of the Task Scheduler.
 pub const MENU_BAR_IN_BIN: &str = "devtab-menubar.exe";
@@ -189,6 +197,7 @@ pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
         BrowserKind::Edge => "msedge.exe",
         BrowserKind::Brave => "brave.exe",
         BrowserKind::Vivaldi => "vivaldi.exe",
+        BrowserKind::Firefox => "firefox.exe",
     }
 }
 

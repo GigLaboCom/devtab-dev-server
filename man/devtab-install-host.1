@@ -6,7 +6,7 @@ devtab\-install\-host \- Register the companion with the browsers (Native Messag
 .SH SYNOPSIS
 \fBdevtab install\-host\fR [\fB\-\-dev\fR] [\fB\-\-extension\-id\fR] [\fB\-\-browser\-dir\fR] [\fB\-\-remove\fR] [\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH DESCRIPTION
-Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge), so that the extension can reach the relay devtab\-host. The manifest names the relay\*(Aqs path and the extension ids allowed to connect; nothing else can connect.
+Writes the Native Messaging host manifest dev.devtab.companion.json into each browser found (Google Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge, Firefox), so that the extension can reach the relay devtab\-host. The manifest names the relay\*(Aqs path and the extension ids allowed to connect; nothing else can connect. Firefox reads its manifests from a folder of its own, and the extension has one id there, for every build.
 .PP
 Without an id it allows the extension from the browsers\*(Aq stores, by the ids this version knows there (a version that knows none asks for one). A development id allowed before stays allowed.
 .PP
@@ -14,6 +14,7 @@ An unpacked (development) extension has no fixed id unless its manifest has a ke
 .PP
 What changes on this machine:
   <browser profile>/NativeMessagingHosts/dev.devtab.companion.json   one per browser found
+  ~/Library/Application Support/Mozilla/NativeMessagingHosts/dev.devtab.companion.json   for Firefox
   ~/Library/Application Support/DevTab.Dev/host.toml                 the allowed origins and the manifests written
 .PP
 What the browser can do now: the extension with that id can connect to the companion and read the projects you added. Running it again replaces the manifests.

@@ -594,6 +594,7 @@ pub mod browsers {
             BrowserKind::Brave => "Library/Application Support/BraveSoftware/Brave-Browser",
             BrowserKind::Vivaldi => "Library/Application Support/Vivaldi",
             BrowserKind::Chromium => "Library/Application Support/Chromium",
+            BrowserKind::Firefox => devtab_companion_api::platform::FIREFOX_DATA_IN_HOME[0],
         }
     }
 
@@ -605,6 +606,7 @@ pub mod browsers {
             BrowserKind::Brave => "Brave Browser.app/Contents/MacOS/Brave Browser",
             BrowserKind::Vivaldi => "Vivaldi.app/Contents/MacOS/Vivaldi",
             BrowserKind::Chromium => "Chromium.app/Contents/MacOS/Chromium",
+            BrowserKind::Firefox => "Firefox.app/Contents/MacOS/firefox",
         }
     }
 
@@ -1203,7 +1205,10 @@ mod tests {
             home.join(browsers::data_in_home(BrowserKind::Chrome)),
             Path::new("/h/someone/Library/Application Support/Google/Chrome")
         );
-        for kind in BrowserKind::ALL {
+        for kind in BrowserKind::CHROMIUM
+            .into_iter()
+            .chain([BrowserKind::Firefox])
+        {
             assert!(browsers::data_in_home(kind).starts_with("Library/Application Support/"));
             assert!(
                 browsers::executable_in_apps(kind).contains(".app/Contents/MacOS/"),

@@ -21,6 +21,9 @@ browser's Local State file only to tell the profiles apart here (only the name, 
 several profiles the one whose extension settings hold the install number the page told the
 companion is taken (noted in browser.json); with several and none found, it asks you to choose.
 
+Firefox is listed with its executable, and with whether a DevTab.Dev page has connected from it: the
+companion does not look into its folder, and does not say which of its profiles have the extension.
+
 What changes on this machine: nothing on macOS; on Linux and Windows browser.json in the companion's
 state folder notes a profile found by the install number (an install number and a profile folder's
 name). The browser is not started.

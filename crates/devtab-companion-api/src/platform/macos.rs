@@ -22,6 +22,11 @@ pub const BROWSERS: &[(&str, &str)] = &[
 pub const SANDBOXED_BROWSERS: &[(&str, &str)] = &[];
 /// The folder inside a browser's profile folder that holds host manifests.
 pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
+/// Firefox's folders of profiles, relative to the home folder: Firefox counts as installed for this person when one
+/// exists. Not one of [`BROWSERS`]: Firefox reads the manifests elsewhere and in a form of its own.
+pub const FIREFOX_DATA_IN_HOME: &[&str] = &["Library/Application Support/Firefox"];
+/// The folder Firefox reads a person's host manifests from, relative to the home folder.
+pub const FIREFOX_HOSTS_IN_HOME: &str = "Library/Application Support/Mozilla/NativeMessagingHosts";
 /// The menu bar program inside its application bundle, relative to the folder of the companion's binaries (the
 /// state folder's `bin/`, or the build's `target/<profile>/`): the bundle gives its notifications a name and an icon.
 pub const MENU_BAR_IN_BIN: &str =
@@ -58,6 +63,7 @@ pub fn browser_bundle_id(kind: crate::admin::BrowserKind) -> &'static str {
         BrowserKind::Brave => "com.brave.Browser",
         BrowserKind::Vivaldi => "com.vivaldi.Vivaldi",
         BrowserKind::Chromium => "org.chromium.Chromium",
+        BrowserKind::Firefox => "org.mozilla.firefox",
     }
 }
 

@@ -30,6 +30,9 @@ pub const MENU_BAR_PLIST_TEMPLATE: &str =
     include_str!("../../../packaging/launchd/dev.devtab.menubar.plist.in");
 /// The Native Messaging host manifest.
 pub const MANIFEST_TEMPLATE: &str = include_str!("../../../packaging/nm-host.json.in");
+/// The same for Firefox, which allows extensions by their ids.
+pub const FIREFOX_MANIFEST_TEMPLATE: &str =
+    include_str!("../../../packaging/nm-host-firefox.json.in");
 
 /// Browsers whose profile folders the system knows (`platform::BROWSERS`).
 pub use devtab_companion_api::platform::BROWSERS;
@@ -155,6 +158,32 @@ pub fn manifest(relay: &Path, origins: &[String]) -> String {
         .replace("@ORIGINS@", &origins)
 }
 
+/// The host manifest for Firefox and the relay at `relay`, allowing the extension's id there.
+pub fn firefox_manifest(relay: &Path) -> String {
+    let path = serde_json::to_string(&relay.to_string_lossy()).unwrap_or_default();
+    let extensions =
+        serde_json::to_string(&[devtab_companion_api::firefox::EXTENSION_ID]).unwrap_or_default();
+    FIREFOX_MANIFEST_TEMPLATE
+        .replace("@RELAY@", &path)
+        .replace("@EXTENSIONS@", &extensions)
+}
+
+/// Whether `path` is the manifest for Firefox, whose form is its own.
+pub fn is_firefox_manifest(layout: &Layout, path: &Path) -> bool {
+    path == devtab_companion_api::firefox::manifest_file(layout)
+}
+
+/// After the manifest for Firefox at `path` was removed: its folder and the one above, each only when it is left
+/// empty (Firefox makes neither: `devtab install-host` did, unless another program's host is or was there).
+pub fn remove_empty_firefox_folders(path: &Path) {
+    let hosts = path.parent();
+    if hosts.is_some_and(|dir| std::fs::remove_dir(dir).is_ok())
+        && let Some(above) = hosts.and_then(Path::parent)
+    {
+        let _ = std::fs::remove_dir(above);
+    }
+}
+
 /// The profile folders of the browsers installed for this user.
 pub fn found_browsers(layout: &Layout) -> Vec<(String, PathBuf)> {
     let support = layout
@@ -188,8 +217,8 @@ pub fn companion_binary(layout: &Layout, name: &str) -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-/// The browsers in a sandbox (Snap, Flatpak) installed for this user, which cannot start the relay: named when no
-/// browser was found, so that the person knows why.
+/// The browsers in a sandbox (Snap, Flatpak) installed for this user, which cannot start the relay (Firefox's could
+/// ask the desktop's portal to, which was not tried): named when no browser was found, so that the person knows why.
 pub fn sandboxed_browsers(layout: &Layout) -> Vec<String> {
     devtab_companion_api::platform::SANDBOXED_BROWSERS
         .iter()
@@ -206,11 +235,25 @@ pub fn no_browser_hint(layout: &Layout) -> String {
     } else {
         format!(
             " that can start the companion: {} run(s) in a sandbox that does not start it; install Google Chrome \
-             (or Chromium, Brave, Edge) from its deb or rpm package",
+             (or Chromium, Brave, Edge, Firefox) from its deb or rpm package",
             sandboxed.join(", ")
         )
     };
     format!("no browser found{why}: open the browser once, then run `devtab init` again")
+}
+
+/// What `devtab init` and `install-host` say when Firefox is there only in a sandbox, whatever other browser was
+/// found; `None` when it is there as an ordinary program, or not at all.
+pub fn sandboxed_firefox_hint(layout: &Layout) -> Option<String> {
+    if devtab_companion_api::firefox::data_folder(&layout.home).is_some() {
+        return None;
+    }
+    let found = sandboxed_browsers(layout);
+    let firefox = found.iter().find(|name| name.starts_with("Firefox"))?;
+    Some(format!(
+        "not registered in {firefox}: it runs in a sandbox, and the companion was not tried with it; use Firefox \
+         from Mozilla's deb or rpm package"
+    ))
 }
 
 /// The shared libraries `ldd` cannot find for a program, from its output: the lines `name => not found`.
@@ -372,6 +415,14 @@ mod tests {
         assert!(hint.contains("Firefox (Snap)"), "{hint}");
         assert!(hint.contains("deb or rpm"), "{hint}");
         assert!(hint.contains("`devtab init` again"), "{hint}");
+        // Said beside another browser too, until Firefox is there as an ordinary program.
+        let hint = sandboxed_firefox_hint(&layout).unwrap();
+        assert!(
+            hint.starts_with("not registered in Firefox (Snap)"),
+            "{hint}"
+        );
+        std::fs::create_dir_all(home.join(".config/mozilla/firefox")).unwrap();
+        assert_eq!(sandboxed_firefox_hint(&layout), None);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -386,6 +437,22 @@ mod tests {
         assert_eq!(v["type"], "stdio");
         assert_eq!(v["path"], "/x/dev \"tab\"/devtab-host");
         assert_eq!(v["allowed_origins"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_manifest_for_firefox_allows_the_extension_by_its_id_there_only() {
+        let m = firefox_manifest(Path::new("/x/dev \"tab\"/devtab-host"));
+        let v: serde_json::Value = serde_json::from_str(&m).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "name": "dev.devtab.companion",
+                "description": "DevTab.Dev companion",
+                "path": "/x/dev \"tab\"/devtab-host",
+                "type": "stdio",
+                "allowed_extensions": [devtab_companion_api::firefox::EXTENSION_ID],
+            })
+        );
     }
 
     #[cfg(target_os = "linux")]

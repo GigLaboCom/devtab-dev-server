@@ -282,8 +282,8 @@ pub enum AdminRequest {
     /// (`devtab browser detect`). Reads only what `docs/security.md` "Starting the browser" names.
     BrowserDetect,
     /// Set the browser an opening starts (`devtab browser set`): `kind`, its executable `path` (absolute), the
-    /// `profile` folder, the `extension` (`dev` only in a development build); `reset` forgets the whole `[browser]`
-    /// setting.
+    /// `profile` folder (never Firefox's), the `extension` (`dev` only in a development build); `reset` forgets the
+    /// whole setting.
     BrowserSet {
         #[serde(default)]
         kind: Option<BrowserKind>,
@@ -502,6 +502,9 @@ pub struct Status {
     pub build: Option<String>,
     pub projects: usize,
     pub browser_connections: usize,
+    /// How many of them are Firefox's (absent: none, or an older supervisor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firefox_connections: Option<usize>,
     pub problems: Vec<String>,
     /// Whether writing is paused, since when and by whom (absent: writing is on, or an older supervisor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1695,7 +1698,8 @@ impl Opened {
     }
 }
 
-/// A Chromium browser the companion can start (Arc is not supported).
+/// A browser the companion can start (Arc is not supported): the Chromium ones, and Firefox, which `config.toml` and
+/// `browser.json` never name (a companion before it would read neither file; `Layout::firefox`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BrowserKind {
@@ -1704,10 +1708,12 @@ pub enum BrowserKind {
     Brave,
     Vivaldi,
     Chromium,
+    Firefox,
 }
 
 impl BrowserKind {
-    pub const ALL: [BrowserKind; 5] = [
+    /// The Chromium browsers: whose profile folders are looked up and whose command line takes a profile.
+    pub const CHROMIUM: [BrowserKind; 5] = [
         BrowserKind::Chrome,
         BrowserKind::Edge,
         BrowserKind::Brave,
@@ -1723,6 +1729,7 @@ impl BrowserKind {
             BrowserKind::Brave => "brave",
             BrowserKind::Vivaldi => "vivaldi",
             BrowserKind::Chromium => "chromium",
+            BrowserKind::Firefox => "firefox",
         }
     }
 
@@ -1734,6 +1741,7 @@ impl BrowserKind {
             BrowserKind::Brave => "Brave",
             BrowserKind::Vivaldi => "Vivaldi",
             BrowserKind::Chromium => "Chromium",
+            BrowserKind::Firefox => "Firefox",
         }
     }
 }
@@ -1975,6 +1983,10 @@ pub struct DetectedBrowser {
     /// other programs).
     #[serde(default)]
     pub closed: bool,
+    /// Firefox only, whose profiles are not looked into: whether a DevTab.Dev page has connected from it, so that the
+    /// companion knows the page's address and can start Firefox on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_known: Option<bool>,
 }
 
 /// One profile folder of `browser-detect`.
@@ -2006,7 +2018,7 @@ pub struct ChosenProfile {
     /// `setting` (`devtab browser set --profile`), `started` (a page claimed an opening there after the companion
     /// started the browser in it last), `only` (the one profile holding the extension), `install` (found by a
     /// page's install number), `remembered` (found so earlier), `last-used` (none: the browser opens the profile
-    /// it used last).
+    /// it used last), `last-connected` (Firefox, whose page was the last to connect: it opens the profile it chooses).
     pub how: String,
 }
 

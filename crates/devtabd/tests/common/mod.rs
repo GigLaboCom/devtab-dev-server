@@ -687,7 +687,11 @@ impl MenuBar {
         let (ours, theirs) = devtabd::sys::UnixStream::pair().unwrap();
         let mut way = theirs.try_clone().unwrap();
         let bar = Self::served(sup, ours, theirs);
-        way.set_nonblocking(true).unwrap();
+        // By a short wait for room, not `set_nonblocking`: that is one for both ends of the clone, and the supervisor,
+        // not yet reading, would take the program for gone.
+        let wait = way.write_timeout().unwrap();
+        way.set_write_timeout(Some(std::time::Duration::from_millis(20)))
+            .unwrap();
         for size in [1024, 1] {
             let full = loop {
                 if let Err(e) = way.write(&vec![0; size]) {
@@ -696,7 +700,7 @@ impl MenuBar {
             };
             assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock, "{full}");
         }
-        way.set_nonblocking(false).unwrap();
+        way.set_write_timeout(wait).unwrap();
         (bar, way)
     }
 
@@ -717,6 +721,9 @@ impl MenuBar {
         wait_until("the supervisor knows the program", || {
             sup.folder_window.programs() > before
         });
+        // The pages are told just after that; `state` waits until they were, so that the news is not met later as a
+        // frame the test did not expect.
+        sup.folder_window.state();
         Self {
             stream: ours,
             served,

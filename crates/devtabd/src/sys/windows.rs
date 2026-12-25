@@ -1746,6 +1746,7 @@ pub mod browsers {
             BrowserKind::Brave => r"AppData\Local\BraveSoftware\Brave-Browser\User Data",
             BrowserKind::Vivaldi => r"AppData\Local\Vivaldi\User Data",
             BrowserKind::Chromium => r"AppData\Local\Chromium\User Data",
+            BrowserKind::Firefox => devtab_companion_api::platform::FIREFOX_DATA_IN_HOME[0],
         }
     }
 
@@ -1757,6 +1758,7 @@ pub mod browsers {
             BrowserKind::Brave => r"BraveSoftware\Brave-Browser\Application\brave.exe",
             BrowserKind::Vivaldi => r"Vivaldi\Application\vivaldi.exe",
             BrowserKind::Chromium => r"Chromium\Application\chrome.exe",
+            BrowserKind::Firefox => r"Mozilla Firefox\firefox.exe",
         }
     }
 
@@ -1768,6 +1770,7 @@ pub mod browsers {
             BrowserKind::Edge => "msedge.exe",
             BrowserKind::Brave => "brave.exe",
             BrowserKind::Vivaldi => "vivaldi.exe",
+            BrowserKind::Firefox => "firefox.exe",
         }
     }
 
@@ -2059,8 +2062,18 @@ mod tests {
             home.join(browsers::data_in_home(BrowserKind::Chrome)),
             Path::new(r"C:\Users\someone\AppData\Local\Google\Chrome\User Data")
         );
-        for kind in BrowserKind::ALL {
-            assert!(browsers::data_in_home(kind).starts_with(r"AppData\Local\"));
+        assert_eq!(
+            browsers::data_in_home(BrowserKind::Firefox),
+            r"AppData\Roaming\Mozilla\Firefox"
+        );
+        for kind in BrowserKind::CHROMIUM
+            .into_iter()
+            .chain([BrowserKind::Firefox])
+        {
+            assert!(
+                kind == BrowserKind::Firefox
+                    || browsers::data_in_home(kind).starts_with(r"AppData\Local\")
+            );
             assert!(
                 Path::new(browsers::executable_in_apps(kind))
                     .extension()

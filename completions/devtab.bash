@@ -1075,7 +1075,7 @@ _devtab() {
             fi
             case "${prev}" in
                 --browser)
-                    COMPREPLY=($(compgen -W "chrome edge brave vivaldi chromium" -- "${cur}"))
+                    COMPREPLY=($(compgen -W "chrome edge brave vivaldi chromium firefox" -- "${cur}"))
                     return 0
                     ;;
                 --path)
