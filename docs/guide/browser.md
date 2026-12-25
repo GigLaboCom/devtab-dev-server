@@ -45,6 +45,18 @@ A profile folder of another name, or numbered above 100, is not found by itself:
 On Linux and Windows nothing keeps the data folder closed: the companion lists it, and with several profiles holding
 the extension it takes the one whose extension settings hold the install number the page told it (see below).
 
+## The browser's window comes to the front
+
+When a file or a scratch arrives, the page asks its browser to come to the front, unless **Bring this window to the
+front** is off on the page's Projects (under "When a file arrives"). Then the file is there and your windows stay as
+they are.
+
+- On Windows the companion helps, because Windows lets no program in the background come forward and Firefox stays
+  behind there: it raises the browser's window for the page, once for each opening and only within a few seconds of it.
+  Where Windows refuses that too, the companion presses the key F24 for itself, which no other program gets. If another
+  program has taken F24 as its shortcut, nothing is pressed and the browser may stay behind.
+- On Linux with Wayland the desktop decides. On GNOME an open Firefox stays behind the window in front.
+
 ## See what it would start
 
 ```text
