@@ -361,6 +361,9 @@ pub enum Problem {
     ExtensionNotFound,
     /// Firefox was chosen, or is the only browser there, and no page of it has named its address yet.
     FirefoxPageUnknown,
+    /// No other browser's profile holds the extension (the problem inside), and Firefox is there too, with no page of
+    /// it known yet: the extension may be in it.
+    OrInFirefox(Box<Problem>),
     /// Profile folders looked up by name only, none of them holds the extension, and several browsers could be
     /// started without a profile.
     ExtensionNotFoundByName,
@@ -397,6 +400,7 @@ impl Problem {
             Problem::ExtensionNotFound => "extension-not-found",
             Problem::ExtensionNotFoundByName => "extension-not-found-by-name",
             Problem::FirefoxPageUnknown => "firefox-page-unknown",
+            Problem::OrInFirefox(others) => others.code(),
             Problem::ProfileUnknown(_) => "profile-unknown",
             Problem::ProfileMissing(..) => "profile-missing",
             Problem::ExtensionNotInProfile(..) => "extension-not-in-profile",
@@ -426,6 +430,10 @@ impl Problem {
                                             does not know its address there and Firefox was not started: open \
                                             DevTab.Dev in Firefox yourself once."
                 .into(),
+            Problem::OrInFirefox(others) => format!(
+                "{} If it is in Firefox, open DevTab.Dev there yourself once: no page has connected from Firefox yet.",
+                others.sentence()
+            ),
             Problem::BrowserNotFound(kind) => format!(
                 "{} was not found, so it was not started: run `devtab browser detect`, or name it with `devtab \
                  browser set --browser {} --path <executable>`.",
@@ -1131,7 +1139,8 @@ impl Supervisor {
     ///
     /// Firefox (`crate::firefox`) is chosen when the person set it; unless they set another browser, also when its page
     /// was the last to connect, when only profiles of it hold the thing, and when no other browser can be started. As
-    /// long as none of its pages has connected, what the Chromium browsers give stands.
+    /// long as none of its pages has connected, what the Chromium browsers give stands; when none of them holds the
+    /// extension either, the answer names Firefox too.
     pub fn choose_browser_for(&self, held: Option<(Thing, &str)>) -> Result<Resolved, Problem> {
         let holding = held.and_then(|(t, id)| self.profiles.installs_holding(t, id));
         let roots = self.browser_system().roots();
@@ -1163,10 +1172,16 @@ impl Supervisor {
             {
                 choice
             }
-            None if problem == Some(&Problem::NoBrowser)
-                && devtab_companion_api::firefox::data_folder(&roots.home).is_some() =>
-            {
-                Err(Problem::FirefoxPageUnknown)
+            None if devtab_companion_api::firefox::data_folder(&roots.home).is_some() => {
+                match problem {
+                    Some(Problem::NoBrowser) => Err(Problem::FirefoxPageUnknown),
+                    Some(
+                        others @ (Problem::ExtensionNotFound | Problem::ExtensionNotFoundByName),
+                    ) if self.firefox.pages().is_empty() => {
+                        Err(Problem::OrInFirefox(Box::new(others.clone())))
+                    }
+                    _ => return found,
+                }
             }
             _ => return found,
         };
@@ -1769,6 +1784,7 @@ impl Supervisor {
                     | Problem::DevInRelease => "extension in the profile",
                     Problem::NoBrowser
                     | Problem::FirefoxPageUnknown
+                    | Problem::OrInFirefox(_)
                     | Problem::BrowserNotFound(_)
                     | Problem::NotStarted(_) => "browser",
                 };
@@ -1949,6 +1965,7 @@ mod tests {
             Problem::BrowserNotFound(BrowserKind::Edge),
             Problem::ExtensionNotFound,
             Problem::ExtensionNotFoundByName,
+            Problem::OrInFirefox(Box::new(Problem::ExtensionNotFound)),
             Problem::ProfileUnknown(2),
             Problem::ProfileMissing(BrowserKind::Chrome, "Profile 1".into()),
             Problem::ExtensionNotInProfile(BrowserKind::Chrome, "Profile 1".into()),
