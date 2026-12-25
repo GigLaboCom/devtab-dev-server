@@ -290,7 +290,7 @@ impl Opener for SystemOpener {
 }
 
 /// The stand-in a debug build starts instead of the system's program (`DEVTAB_REVEALER`, `DEVTAB_URL_OPENER`,
-/// `DEVTAB_FILE_OPENER`), when `variable` names an absolute path: the end-to-end tests and the development passes
+/// `DEVTAB_FILE_OPENER`; Linux: `DEVTAB_SYSTEMD_RUN`), when `variable` names an absolute path: the end-to-end tests and the development passes
 /// open nothing on the machine. A release build never reads them.
 pub(crate) fn stand_in(variable: &str) -> Option<PathBuf> {
     if !cfg!(debug_assertions) {

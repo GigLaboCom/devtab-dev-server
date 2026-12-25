@@ -28,6 +28,11 @@ terminal.
   `devtab profile clear` empties a profile no longer used of what the others have.
 - Changed: the opening of a project's file or of a scratch goes to a page of a profile that holds it, also when another
   page has the focus.
+- Fixed, on Linux: a program that a click in the terminal had opened a file, a folder or an address in closed when the
+  companion stopped, failed or restarted, after an update too. A companion that systemd started ran it in its own unit,
+  and systemd ends a unit's programs with it. Such a program, and a browser the companion starts, now runs in a scope of
+  its own. The update to this version still closes the ones 0.2.0 started: save your work in them first
+  ([docs/linux.md](docs/linux.md)).
 - New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
   previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
 - New file `firefox.json` in the state folder, which a previous version leaves alone too.

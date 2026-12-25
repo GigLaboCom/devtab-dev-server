@@ -322,7 +322,7 @@ fn the_helper_opens_a_file_on_the_connected_page_which_claims_and_saves() {
 
 #[test]
 fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
-    scripted_browser_is_started_and_its_page_claims("e2e-open-browser", false);
+    scripted_browser_is_started_and_its_page_claims("e2e-open-browser", false, &[]);
 }
 
 /// The same through a stand-in for Launch Services' `open` (macOS, D68): a browser that is not running is started
@@ -331,16 +331,71 @@ fn with_no_page_the_scripted_browser_is_started_and_its_page_claims() {
 #[cfg(target_os = "macos")]
 #[test]
 fn with_no_page_a_browser_not_running_is_started_through_launch_services() {
-    scripted_browser_is_started_and_its_page_claims("e2e-open-services", true);
+    scripted_browser_is_started_and_its_page_claims("e2e-open-services", true, &[]);
 }
 
-fn scripted_browser_is_started_and_its_page_claims(label: &str, through_opener: bool) {
+/// The companion of the service manager (Linux) starts the browser in a scope of its own, so that it does not end with
+/// the companion's unit; one started from a terminal starts it directly, and so does one that can make no scope. The
+/// browser is started once each time. The cgroup and `systemd-run` are stand-ins.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_companion_of_the_service_manager_starts_the_browser_in_a_scope() {
+    const RUNS: &str = "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"";
+    if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
+        return;
+    }
+    let tried = "--user --scope --collect --quiet --expand-environment=no -- true";
+    for (name, unit, runner, calls) in [
+        ("unit", "dev.devtab.companion.service", RUNS, 2),
+        ("terminal", "vte-spawn-1.scope", RUNS, 0),
+        ("no-scope", "dev.devtab.companion.service", "exit 1", 2),
+    ] {
+        let stand_ins = TempDir::new(&format!("e2e-scope-{name}"));
+        let (cgroup, run, log) = (
+            stand_ins.path().join("cgroup"),
+            stand_ins.path().join("systemd-run"),
+            stand_ins.path().join("calls"),
+        );
+        std::fs::write(
+            &cgroup,
+            format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{unit}\n"),
+        )
+        .unwrap();
+        write_exe(
+            &run,
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\n{runner}\n", log.display()),
+        );
+        scripted_browser_is_started_and_its_page_claims(
+            &format!("e2e-open-{name}"),
+            false,
+            &[("DEVTAB_CGROUP", &cgroup), ("DEVTAB_SYSTEMD_RUN", &run)],
+        );
+        let given = std::fs::read_to_string(&log).unwrap_or_default();
+        let given: Vec<&str> = given.lines().collect();
+        assert_eq!(given.len(), calls, "{name}: {given:?}");
+        assert!(calls == 0 || given[0] == tried, "{name}: {given:?}");
+        assert_eq!(
+            given
+                .iter()
+                .any(|call| call.contains("chrome-extension://")),
+            name == "unit",
+            "{name}: {given:?}"
+        );
+    }
+}
+
+fn scripted_browser_is_started_and_its_page_claims(
+    label: &str,
+    through_opener: bool,
+    vars: &[(&str, &Path)],
+) {
     if bin("devtab-open").is_none() || bin("devtab-host").is_none() {
         return;
     }
     let mut c = Companion::new(label, false);
     let opener_calls = c.dir.path().join("opener-calls.txt");
     let mut devtabd = c.devtabd();
+    devtabd.envs(vars.iter().copied());
     if through_opener {
         let opener = c.dir.path().join("open");
         write_exe(
@@ -435,6 +490,8 @@ fn scripted_browser_is_started_and_its_page_claims(label: &str, through_opener: 
         "Started Google Chrome; the DevTab.Dev page opened ~/notes/todo.md: editable."
     );
     page.close();
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(calls.lines().count(), 2, "started once: {calls}");
 }
 
 #[test]

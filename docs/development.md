@@ -37,7 +37,9 @@ sits behind one boundary, with one implementation per system:
   a terminal's output is handed to (`sys::reveal`, `sys::open_address`, `sys::open_file`: the file manager, the
   default browser, the default program) is the seam `sys::Opener`, which the tests set to a recording one; a debug
   build starts the program `DEVTAB_REVEALER`, `DEVTAB_URL_OPENER` or `DEVTAB_FILE_OPENER` names (an absolute path,
-  given the one argument) instead of `open`, `xdg-open`, `explorer.exe` or `ShellExecuteW`. The registration of "Open With" and of links goes through
+  given the one argument) instead of `open`, `xdg-open`, `explorer.exe` or `ShellExecuteW`. On Linux `DEVTAB_CGROUP`
+  names the file read instead of `/proc/self/cgroup`, and `DEVTAB_SYSTEMD_RUN` the stand-in for `systemd-run`; a test
+  that sets the first to the companion's unit sets the second too. The registration of "Open With" and of links goes through
   `sys::Registrar` (Launch Services in `macos.rs`); a debug build never uses it: it registers nothing unless
   `DEVTAB_REGISTRAR` names a stand-in program (`<program> register|unregister|known <bundle>`; for `known` exit 0
   yes, 1 no; `<program> handlers devtab` prints the bundle identifiers claiming the scheme, one a line), and the tests
