@@ -24,6 +24,10 @@ terminal.
   Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
   Flatpak is not registered. On Windows a Firefox from the Microsoft Store is not registered either
   ([docs/guide/browser.md](docs/guide/browser.md)).
+- Fixed, on Windows: an open Firefox stayed behind the other windows when `devtab open`, "Open with" or the menu bar
+  opened a file or a scratch in it, and after `devtab open` in a terminal any browser did. With a page that can ask for
+  it, the companion now brings the browser's window forward, unless Bring this window to the front is off
+  ([docs/guide/browser.md](docs/guide/browser.md)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.

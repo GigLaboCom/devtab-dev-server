@@ -217,7 +217,9 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
 - The browser's window (`sys/windows/foreground.rs`): the page that claimed an opening asks its browser to come forward
   and then calls `page.bringForward`, offered on Windows only; the page's setting decides whether it does. The supervisor
   raises the front window of the browser that started the page's relay, once for the opening and within five seconds
-  of it.
+  of it. Windows refuses a program in the background that; then the supervisor registers F24 as a hot key, presses it
+  and asks again, as Chromium's `ui::ForegroundHelper` does. This goes round Windows's protection from windows that
+  come forward by themselves, which is why the method has those limits.
 - The Recycle Bin (`sys/windows/recycle.rs`, only in a release build: a debug build has no Trash, as it has no
   registrar): the shell's `IFileOperation` with `FOF_ALLOWUNDO`, whose progress sink stops the move — nothing
   deleted, `trash-unavailable` — when an item would not go to the bin: without `TSF_DELETE_RECYCLE_IF_POSSIBLE` (a

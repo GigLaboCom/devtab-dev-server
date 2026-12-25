@@ -4,19 +4,34 @@
 //! of "Open With" hands its right on (`AllowSetForegroundWindow`), which Chrome uses and Firefox does not, and a
 //! command in a terminal has none to hand on.
 //!
+//! So where the plain request is refused the supervisor becomes that program for a moment, the way Chromium's
+//! `ui::ForegroundHelper` does: it registers a hot key, presses it and, once Windows has handed it the press, asks
+//! again. Not with UI Automation's `SetFocus`, which does the same inside: asking it for a browser's window turns on
+//! the browser's accessibility support, which slows the browser down (tried with Firefox 162).
+//!
 //! Which window: the front one of the browser that started the relay of the page's connection. The page asked its
 //! browser first (`windows.update {focused}`), which puts its window before the browser's other ones even while
 //! Windows refuses it the foreground.
 
 use super::{ProcessEntry, processes, started_at};
 use devtab_companion_api::admin::BrowserKind;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MOD_ALT,
+    MOD_CONTROL, MOD_SHIFT, MOD_WIN, RegisterHotKey, SendInput, UnregisterHotKey, VK_CONTROL,
+    VK_F24, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE,
-    SetForegroundWindow, ShowWindowAsync, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, MSG,
+    MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_HOTKEY, SW_RESTORE, SetForegroundWindow,
+    ShowWindowAsync, WM_HOTKEY, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows_sys::core::BOOL;
+
+/// How long the press of the hot key may take to come back.
+const PRESS_WAIT: Duration = Duration::from_millis(500);
 
 /// Brings the front window of the browser that started the relay `relay` before the other programs' ones; true when
 /// it is there. False when no browser is found to have started it, it has no window, or Windows refuses.
@@ -97,7 +112,81 @@ fn raise(window: HWND, browser: u32) -> bool {
         }
         SetForegroundWindow(window) != 0
     };
-    raised || is_in_front(browser)
+    if raised || is_in_front(browser) {
+        return true;
+    }
+    tracing::debug!("the plain request is refused: asked again with a hot key");
+    let window = window as usize;
+    // A hot key without a window belongs to a thread's queue: a thread of its own, so the caller's gets none.
+    let raised = std::thread::Builder::new()
+        .name("bring-forward".into())
+        // SAFETY: as above.
+        .spawn(move || pressed_a_hot_key() && unsafe { SetForegroundWindow(window as HWND) } != 0)
+        .ok()
+        .and_then(|t| t.join().ok());
+    raised == Some(true) || is_in_front(browser)
+}
+
+/// Presses F24, which keyboards do not have, as a hot key of this thread, and waits for it to come back: then the
+/// person's last input went to this thread. Nothing is pressed when the key cannot be registered (another program has
+/// it), as the press would go to the window in front. The keys the person holds down count with it, so they are
+/// registered too.
+fn pressed_a_hot_key() -> bool {
+    const ID: i32 = 1;
+    // SAFETY: plain call.
+    let held = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } < 0;
+    let modifiers = [
+        (MOD_SHIFT, held(VK_SHIFT)),
+        (MOD_CONTROL, held(VK_CONTROL)),
+        (MOD_ALT, held(VK_MENU)),
+        (MOD_WIN, held(VK_LWIN) || held(VK_RWIN)),
+    ]
+    .into_iter()
+    .fold(0, |all, (key, held)| if held { all | key } else { all });
+    // SAFETY: plain call; no window, so the press comes to this thread's queue.
+    if unsafe { RegisterHotKey(std::ptr::null_mut(), ID, modifiers, u32::from(VK_F24)) } == 0 {
+        return false;
+    }
+    let press = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VK_F24,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let both = [press(0), press(KEYEVENTF_KEYUP)];
+    let size = i32::try_from(size_of::<INPUT>()).unwrap_or(0);
+    // SAFETY: two initialised inputs with their size; this thread's own hot key.
+    unsafe {
+        let came = SendInput(2, both.as_ptr(), size) == 2 && hot_key_came();
+        UnregisterHotKey(std::ptr::null_mut(), ID);
+        came
+    }
+}
+
+/// Waits for this thread's hot key, at most [`PRESS_WAIT`] (a window of an administrator's program in front does not
+/// let the press through).
+fn hot_key_came() -> bool {
+    let until = Instant::now() + PRESS_WAIT;
+    // SAFETY: a zeroed `MSG` is a valid one to be written over; no handles are waited for.
+    unsafe {
+        let mut message: MSG = std::mem::zeroed();
+        let none = std::ptr::null_mut();
+        while PeekMessageW(&raw mut message, none, WM_HOTKEY, WM_HOTKEY, PM_REMOVE) == 0 {
+            let left = until.saturating_duration_since(Instant::now()).as_millis();
+            if left == 0 {
+                return false;
+            }
+            let left = u32::try_from(left).unwrap_or(0);
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, left, QS_HOTKEY);
+        }
+    }
+    true
 }
 
 /// Whether the window in front is the browser's.
