@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-companion-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dunce",
  "schemars",
@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-fds"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "devtab-companion-api",
  "serde",
@@ -2029,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-log"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff 0.2.38",
  "serde_json",
@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-menubar"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-open"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "devtab-companion-api",
  "devtab-host",
@@ -2079,7 +2079,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-probe"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "devtab-companion-api",
@@ -2091,7 +2091,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "devtab-server-client",
  "ide-dap",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-server-client"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "devtab-companion-api",
  "flate2",
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "devtab-watch"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "dunce",
  "gix",
@@ -2150,7 +2150,7 @@ dependencies = [
 
 [[package]]
 name = "devtabd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "devtab-companion-api",
  "devtab-fds",
@@ -13173,7 +13173,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "clap_complete",
