@@ -481,6 +481,7 @@ The page never changes the mode, the channel or the source: a page that could tu
 | `git.renameBranch` | mine project | Renames a local branch (the current one too); its upstream stays. |
 | `git.deleteBranch` | mine project | Deletes a local branch that is not checked out: one the current branch has every commit of, or any with `unmerged` after the person confirmed; answers its commit, to make it again. |
 | `page.activity` | companion | The page tells whether it is visible and when it last got the focus, and (`opens`) whether it claims scratches too; `open.requested` goes to the page with the latest focus, never to one that did not report, and for a scratch only to a page that named `scratch`. |
+| `page.bringForward` | companion | Brings the front window of the page's browser before the other programs' windows, for an opening this page just claimed: call it after `openFile.claim` and after asking the browser itself (`windows.update {focused}`). Offered only where the system refuses the browser that (Windows). Once for each opening and within a few seconds of it, else `not-found`; not for one the page asked for (`terminal.openPath`). A refusal of the system is no error. |
 | `openFile.pending` | companion | The tokens of openings waiting for a page of this extension (a page that connects later asks). |
 | `openFile.claim` | companion | Claims a token, once: the open file (its id, mode and marks), or the project's file it names. |
 | `openFile.list` | companion | The open files, the most recently opened first (at most `limits.maxOpenFiles`). |

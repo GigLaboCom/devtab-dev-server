@@ -743,6 +743,18 @@ pub const METHODS: &[MethodInfo] = &[
         stream: None,
     },
     MethodInfo {
+        name: "page.bringForward",
+        scope: Scope::Companion,
+        summary: "Brings the front window of the page's browser before the other programs' windows, for an opening \
+                  this page just claimed: call it after `openFile.claim` and after asking the browser itself \
+                  (`windows.update {focused}`). Offered only where the system refuses the browser that (Windows). Once \
+                  for each opening and within a few seconds of it, else `not-found`; not for one the page asked for \
+                  (`terminal.openPath`). A refusal of the system is no error.",
+        params: || schema_for!(NoParams),
+        result: || schema_for!(Empty),
+        stream: None,
+    },
+    MethodInfo {
         name: "openFile.pending",
         scope: Scope::Companion,
         summary: "The tokens of openings waiting for a page of this extension (a page that connects later asks).",

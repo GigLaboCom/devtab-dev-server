@@ -231,6 +231,46 @@ fn without_a_page_the_opening_waits_and_a_page_that_connects_later_asks_for_it()
 }
 
 #[test]
+fn the_browser_comes_forward_once_for_the_page_that_claimed_the_opening() {
+    let h = harness("open-forward");
+    let note = file(&h, "notes/a.txt", b"a\n");
+    let page = focused_page(&h);
+    let other = h.page(8, Some(EXT));
+    let forward = || h.opener.forward.lock().unwrap().clone();
+    let call = |page: &Page| page.code("page.bringForward", json!({}));
+    let offered = || {
+        h.sup
+            .offered_methods()
+            .contains(&"page.bringForward".to_owned())
+    };
+    // The browser brings its own window forward here (macOS, Linux): the method does not exist.
+    open_and_claim(&h, &page, &note);
+    assert!(!offered());
+    assert_eq!(call(&page), "unknown-method");
+    h.opener
+        .brings_forward
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(offered());
+    // The browser of the page that claimed the opening, once; not another page's.
+    assert_eq!(call(&other), "not-found");
+    assert_eq!(forward(), Vec::<i32>::new());
+    assert_eq!(call(&page), "ok");
+    assert_eq!(forward(), vec![page.conn.relay]);
+    assert_eq!(call(&page), "not-found");
+    // Not before the claim, and not long after the opening.
+    h.opened(&note);
+    let token = page.open_requested().unwrap();
+    assert_eq!(call(&page), "not-found");
+    page.result("openFile.claim", json!({"token": token}));
+    h.clock.advance(4_999);
+    assert_eq!(call(&page), "ok");
+    open_and_claim(&h, &page, &note);
+    h.clock.advance(5_000);
+    assert_eq!(call(&page), "not-found");
+    assert_eq!(forward().len(), 2);
+}
+
+#[test]
 fn reading_saving_and_a_conflict_keep_the_file_s_byte_order_mark_line_ends_and_permissions() {
     let h = harness("open-save");
     let note = file(&h, "notes/crlf.txt", b"\xEF\xBB\xBFfirst\r\nsecond\r\n");

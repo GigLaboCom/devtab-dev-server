@@ -624,6 +624,12 @@ pub const METHODS: &[MethodRule] = &[
         open_files::page_activity,
     ),
     row(
+        open_files::BRING_FORWARD,
+        Scope::Companion,
+        &[],
+        open_files::bring_forward,
+    ),
+    row(
         "openFile.pending",
         Scope::Companion,
         &[],

@@ -212,7 +212,12 @@ answers alike is in `sys/unix.rs` and `platform/unix.rs`.
   and `|` do not reach it (in PowerShell, `… | Out-String` or `Start-Process -Wait -NoNewWindow` do; a program's
   pipes, as in the tests, always do). Once the supervisor accepts an
   opening it lets the browser bring its window forward (`AllowSetForegroundWindow`: to the browser's process when
-  exactly one has windows on the desktop, to any process otherwise — the browser may not be running yet).
+  exactly one has windows on the desktop, to any process otherwise — the browser may not be running yet). Chrome uses
+  that; Firefox does not, and `devtab open` in a terminal has no such right to give.
+- The browser's window (`sys/windows/foreground.rs`): the page that claimed an opening asks its browser to come forward
+  and then calls `page.bringForward`, offered on Windows only; the page's setting decides whether it does. The supervisor
+  raises the front window of the browser that started the page's relay, once for the opening and within five seconds
+  of it.
 - The Recycle Bin (`sys/windows/recycle.rs`, only in a release build: a debug build has no Trash, as it has no
   registrar): the shell's `IFileOperation` with `FOF_ALLOWUNDO`, whose progress sink stops the move — nothing
   deleted, `trash-unavailable` — when an item would not go to the bin: without `TSF_DELETE_RECYCLE_IF_POSSIBLE` (a

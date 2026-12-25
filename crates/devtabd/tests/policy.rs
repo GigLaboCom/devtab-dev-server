@@ -12198,6 +12198,12 @@ mod terminal_links {
             "not-found"
         );
         assert!(h.opener.calls().is_empty());
+        // The page asked for it itself: its browser does not come forward for it.
+        h.opener
+            .brings_forward
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(page.code("page.bringForward", json!({})), "not-found");
+        assert!(h.opener.forward.lock().unwrap().is_empty());
         // A connection whose extension the relay did not name gets no opening.
         let unnamed = h.page(4, None);
         assert_eq!(
@@ -14704,7 +14710,7 @@ mod profiles {
 
     /// The methods of the companion's own that answer before a profile is chosen: a new method belongs here, or to a
     /// profile (`allowlist::of_a_profile`).
-    const BEFORE_THE_CHOICE: [&str; 20] = [
+    const BEFORE_THE_CHOICE: [&str; 21] = [
         "companion.pause",
         "companion.state",
         "env.requestCapture",
@@ -14720,6 +14726,7 @@ mod profiles {
         "openFile.restore",
         "openFile.save",
         "page.activity",
+        "page.bringForward",
         "profile.choose",
         "profiles.list",
         "update.check",

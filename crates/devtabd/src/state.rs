@@ -798,14 +798,19 @@ impl Supervisor {
         crate::policy::allowlist::method_names()
             .into_iter()
             .filter(|m| trash || m != "file.delete")
-            .filter(|m| m != crate::api::log::METHOD || self.browser_log.accepting())
+            .filter(|m| self.offers(m))
             .collect()
     }
 
     /// Whether a method of the allowlist exists for the browser now: `log.write` only while the person accepts the
-    /// page's records (otherwise it is answered as a method this companion does not offer).
+    /// page's records, `page.bringForward` only where the system needs it (otherwise it is answered as a method this
+    /// companion does not offer).
     pub fn offers(&self, method: &str) -> bool {
-        method != crate::api::log::METHOD || self.browser_log.accepting()
+        match method {
+            crate::api::log::METHOD => self.browser_log.accepting(),
+            crate::api::open_files::BRING_FORWARD => self.opener().brings_forward(),
+            _ => true,
+        }
     }
 
     /// `companion.state.log.browser`: `off`, or the most detail taken from the page.

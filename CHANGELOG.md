@@ -48,7 +48,7 @@ terminal.
   `projects.changed`, `scratch.changed` and the count of `terminal.changed` go only to the pages they concern. A page that
   sends no `profile` in `hello` works as before. `project.chooseFolder`, the event `project.folderChosen` that says how its
   window ended, and `companion.state.folderWindow` with the event `companion.folderWindow`: whether there is a window.
-  `address` in `hello`, which only the extension in Firefox sends.
+  `address` in `hello`, which only the extension in Firefox sends. `page.bringForward`, only on Windows.
 - The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
   and windows are the same.
 

@@ -38,6 +38,10 @@ pub struct Conn {
     /// Whether the relay on the other end of `browser.sock` is sandboxed, as `peer::check` found it (`None`: the
     /// system cannot tell).
     pub peer_sandboxed: Option<bool>,
+    /// The process id of that relay, which the page's browser started (0: not known, a connection of tests).
+    pub relay: i32,
+    /// When the opening this connection claimed last was made, until `page.bringForward` uses it up.
+    pub forward: Mutex<Option<u64>>,
     /// The data of the last event of each name told by [`EventHub::broadcast_changed`].
     told: Mutex<HashMap<String, Value>>,
     /// The terminal's attachments of this connection and its last `terminal.lease` (`crate::terminal::lease`).
@@ -90,10 +94,18 @@ impl Conn {
             install: OnceLock::new(),
             activity: Mutex::new(None),
             peer_sandboxed,
+            relay: 0,
+            forward: Mutex::new(None),
             told: Mutex::new(HashMap::new()),
             leases: Mutex::new(crate::terminal::lease::Leases::default()),
             unwritten: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// The same connection, of the relay with this process id.
+    #[must_use]
+    pub fn of_relay(self, relay: i32) -> Self {
+        Self { relay, ..self }
     }
 
     /// The count of frames queued and not written yet, for the writer thread to count down.
