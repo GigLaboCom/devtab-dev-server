@@ -22,7 +22,7 @@ terminal.
 - New: Firefox. `devtab init` registers the companion there when Firefox is on the machine, and projects, the terminal,
   scratches and `devtab open` work as in the other browsers. The page has to connect once before `devtab open` can start
   Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
-  Flatpak is not registered. Firefox was tried on macOS only so far ([docs/guide/browser.md](docs/guide/browser.md)).
+  Flatpak is not registered. On Windows Firefox was not tried yet ([docs/guide/browser.md](docs/guide/browser.md)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.

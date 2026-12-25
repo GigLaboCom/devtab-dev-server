@@ -8,8 +8,8 @@ icon is in the desktop's tray. Everything that depends on the system is behind t
 same on both systems.
 
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
-Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (Mozilla's deb or rpm package, or
-Debian's; not tried on a machine yet) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
+Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (tried with Mozilla's deb package
+on Ubuntu 24.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
 use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap (their sandbox does not start a
 Native Messaging host outside it; Ubuntu's own Chromium is a Snap, and so is its Firefox, which asks the desktop's
 portal to start one: not tried, so not registered), and systems without `systemd --user` (the companion still runs
@@ -57,7 +57,9 @@ daemon-reload`; `devtab install-host --remove`; `devtab integrate off all`.
 
 The paths are fixed relative to the home folder: `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are not read, because the
 three programs must agree on them whatever environment each was started in (a terminal, `systemd --user`, a browser),
-and a temporary `HOME` must move all of them (the tests, `devtab-probe`).
+and a temporary `HOME` must move all of them (the tests, `devtab-probe`). A browser whose settings `XDG_CONFIG_HOME`
+moved is therefore not found by `devtab init`. For Firefox, make an empty folder `~/.config/mozilla/firefox` and run
+`devtab install-host`; do not make `~/.mozilla/firefox`, Firefox would start a new profile there.
 
 ## What differs from macOS
 

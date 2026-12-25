@@ -162,7 +162,7 @@ companion.
 ## Install (development)
 
 Platform: **macOS** (Apple silicon) and **Linux** (x86_64, arm64; `systemd --user`), Chrome or another Chromium browser,
-or Firefox (tried on macOS only so far); **Windows** (x86_64) as a preview, with
+or Firefox (not tried on Windows yet); **Windows** (x86_64) as a preview, with
 `packaging/install-dev.ps1`. What depends on the system is kept behind one boundary in the code (see
 [docs/development.md](development.md)). What differs on Linux, and what is not supported there:
 [docs/linux.md](linux.md).
