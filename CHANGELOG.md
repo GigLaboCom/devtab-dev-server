@@ -37,6 +37,8 @@ terminal.
   folder or an address outside the page did nothing until the companion was restarted. systemd starts the companion
   before the desktop tells it the display. The companion now asks systemd for the environment each time it starts such a
   program. 0.2.0 has the fault in the terminal's clicks.
+- Fixed, on Linux: for the same reason a program with a window, started in the terminal, found no display after a
+  log-in. A new session has it now; one that is open keeps the environment it started with. 0.2.0 has this fault too.
 - New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
   previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
 - New file `firefox.json` in the state folder, which a previous version leaves alone too.

@@ -1,7 +1,7 @@
 //! Which program a session of the page runs, with which arguments, environment and folder. The program is the
 //! person's shell by the companion's rule, never one a request names; its environment is built anew from the one
-//! the companion was started with (`env::inherited`), not taken from the process, whose environment is the
-//! server's (D51).
+//! the companion was started with ([`Launch::now`]), not taken from the process, whose environment is the server's
+//! (D51).
 
 use super::pty::PtyRequest;
 use std::ffi::{OsStr, OsString};
@@ -55,7 +55,8 @@ pub const TERM_PROGRAM: &str = "DevTab.Dev";
 /// `LANG` when the start environment has none.
 pub const DEFAULT_LANG: &str = "en_US.UTF-8";
 
-/// The environment a session is built from: the one the companion was started with.
+/// The environment a session is built from: the one the companion was started with; on Linux the one a restart of the
+/// companion would give it now.
 #[derive(Debug, Clone, Default)]
 pub struct Launch {
     pub vars: Vec<(OsString, OsString)>,
@@ -67,6 +68,16 @@ impl Launch {
         Self {
             vars: crate::env::inherited::vars(),
         }
+    }
+
+    /// What a session opened now is built from. On Linux a companion that systemd started asks it anew each time: its
+    /// unit starts at log-in, before the desktop's display is known there (`sys::persons_environment`).
+    pub fn now() -> Self {
+        #[cfg(target_os = "linux")]
+        let vars = crate::sys::persons_environment();
+        #[cfg(not(target_os = "linux"))]
+        let vars = crate::env::inherited::vars();
+        Self { vars }
     }
 
     fn get(&self, name: &str) -> Option<&OsStr> {

@@ -951,6 +951,73 @@ fn the_line_ends_of_new_files_reach_the_server_and_change_from_the_next_start() 
     c.stop();
 }
 
+/// On Linux a session has the display `systemd --user` knows when it opens: the companion's unit started before the
+/// desktop gave it one. The next session is asked for anew. The cgroup, `busctl` and the shell are stand-ins.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_session_has_the_display_the_manager_has_now() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if bin("devtab-host").is_none() || bin("devtab").is_none() {
+        return;
+    }
+    let stand_ins = TempDir::new("e2e-terminal-display-stand-ins");
+    let at = |name: &str| stand_ins.path().join(name).display().to_string();
+    let exe = |name: &str, text: String| {
+        std::fs::write(at(name), text).unwrap();
+        std::fs::set_permissions(at(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    std::fs::write(
+        at("cgroup"),
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/dev.devtab.companion.service\n",
+    )
+    .unwrap();
+    exe(
+        "busctl",
+        format!("#!/bin/sh\nexec cat '{}'\n", at("answer")),
+    );
+    exe(
+        "sh",
+        format!(
+            "#!/bin/sh\n[ \"$1\" = -l ] || exec /bin/sh \"$@\"\necho \"$WAYLAND_DISPLAY\" >> '{}'\nexec cat\n",
+            at("displays")
+        ),
+    );
+    let c = Companion::start_with(
+        "e2e-terminal-display",
+        &[
+            ("SHELL", &at("sh")),
+            ("DEVTAB_CGROUP", &at("cgroup")),
+            ("DEVTAB_BUSCTL", &at("busctl")),
+            ("DEVTAB_SYSTEMD_RUN", "/bin/false"),
+        ],
+    );
+    let (code, out) = c.devtab(&["terminal", "allow"], &c.home);
+    assert_eq!(code, 0, "{out}");
+    let mut port = Port::open(&c.home, ORIGIN);
+    assert!(matches!(port.hello(), ServerFrame::Welcome(_)));
+    let open = json!({"columns": 80, "rows": 24, "start": {"kind": "home"}});
+    let deadline = Instant::now() + common::PATIENCE;
+    for (n, display) in ["first", "second"].into_iter().enumerate() {
+        std::fs::write(
+            at("answer"),
+            format!("{{\"type\":\"as\",\"data\":[\"WAYLAND_DISPLAY={display}\"]}}\n"),
+        )
+        .unwrap();
+        result(port.call("terminal.open", open.clone()).0);
+        let shown = loop {
+            let text = std::fs::read_to_string(at("displays")).unwrap_or_default();
+            if text.lines().count() > n {
+                break text;
+            }
+            assert!(Instant::now() < deadline, "the shell did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(shown.lines().nth(n), Some(display));
+    }
+    assert_eq!(port.close(), 0);
+    c.stop();
+}
+
 /// The terminal through the real path: the position raised on `admin.sock` of the same home (`devtab terminal
 /// allow`), then through the relay a shell opened in the home folder, attached to, typed into, its output read in
 /// the stream, ended — the stream ends with `ended`; once the position is `off`, an open is refused. The shell is the
