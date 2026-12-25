@@ -6,3 +6,4 @@
 # The release workflow accepts an archive only with a statement signed by a key of this table, as it stands at the
 # release's own commit. No line: nothing built elsewhere is accepted, and a release waits for GitHub's Macs. The
 # private half is the builder's alone: never here, and never a secret of this repository on GitHub.
+mac-1 M8AM5QVKBL ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPZpJTnkLNQcx+b4giPzXB86bjzUsUlEYAqSpNTrrQmE
