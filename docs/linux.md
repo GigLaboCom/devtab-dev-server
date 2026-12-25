@@ -104,8 +104,9 @@ moved is therefore not found by `devtab init`. For Firefox, make an empty folder
 - **Open With and NoDisplay.** Both desktop entries are `NoDisplay=true` (no menu entry). Whether GNOME's and KDE's
   Open With dialogs still list a `NoDisplay` entry, and how they rank it for `text/plain` without a default, is the
   owner's probe Н8 (`research/open-with.md` §2.3 in the developer documents).
-- **Focus on Wayland.** A browser brought forward through `xdg-activation` needs the token the file manager passes;
-  whether it reaches an already running Chrome is not checked (Н8).
+- **Focus on Wayland.** A browser brought forward through `xdg-activation` needs the token the file manager passes, and
+  the helper of Open With does not hand it on. On GNOME 50 a Firefox that is open stays behind the window in front, with
+  Open With in Files and with `devtab open` alike; the file is on its page. Chrome was not tried (Н8).
 - **What the companion starts for the person outlives it.** systemd ends every process of a unit with the unit, so a
   companion of the service manager starts a browser, and what `xdg-open` opens, in a scope of its own (`systemd-run
   --user --scope`, looked for where `xdg-open` is). It tries a scope with `true` first; where none can be made the
