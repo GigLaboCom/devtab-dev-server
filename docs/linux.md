@@ -9,10 +9,11 @@ same on both systems.
 
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
 Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (tried with Mozilla's deb package
-on Ubuntu 24.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
+on Ubuntu 24.04 and 26.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
 use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap (their sandbox does not start a
 Native Messaging host outside it; Ubuntu's own Chromium is a Snap, and so is its Firefox, which asks the desktop's
-portal to start one: not tried, so not registered), and systems without `systemd --user` (the companion still runs
+portal to start one: that works on Ubuntu 26.04 once the person has allowed it, but this version does not register the
+companion there), and systems without `systemd --user` (the companion still runs
 started by hand, without autostart).
 
 ## Install a release
@@ -105,10 +106,19 @@ moved is therefore not found by `devtab init`. For Firefox, make an empty folder
   owner's probe Н8 (`research/open-with.md` §2.3 in the developer documents).
 - **Focus on Wayland.** A browser brought forward through `xdg-activation` needs the token the file manager passes;
   whether it reaches an already running Chrome is not checked (Н8).
-- **The browser needs the session's display**: devtabd started by `systemd --user` has `DISPLAY` or
-  `WAYLAND_DISPLAY` only when the desktop gave them to the user manager (GNOME and KDE do at log-in). The tray
-  program's unit waits for `graphical-session.target` for the same reason; a desktop that does not start that target
-  (some lighter ones) does not start the tray program at login — run `devtab-menubar` from its own autostart there.
+- **What the companion starts for the person outlives it.** systemd ends every process of a unit with the unit, so a
+  companion of the service manager starts a browser, and what `xdg-open` opens, in a scope of its own (`systemd-run
+  --user --scope`, looked for where `xdg-open` is). It tries a scope with `true` first; where none can be made the
+  program is started directly and ends with the companion, as in 0.2.0 and before (Chrome does not: it makes a scope of
+  its own). A companion started from a terminal needs no scope. Shells, git and the language servers stay in the unit
+  and end with it.
+- **The browser needs the session's display**: the companion's unit starts at log-in before the desktop gives `systemd
+  --user` its `DISPLAY` and `WAYLAND_DISPLAY` (GNOME and KDE do), so devtabd itself has neither until the next restart.
+  Before each program of the person's it asks the manager what its environment is now (`busctl --user`, two seconds at
+  most) and puts it over the one it was started with, as a restart of the unit would; without an answer the kept one
+  stands. The values are never logged. A companion started from a terminal has the terminal's. The tray program's unit
+  waits for `graphical-session.target` instead; a desktop that does not start that target (some lighter ones) does not
+  start the tray program at login — run `devtab-menubar` from its own autostart there.
 - **The tray icon needs a StatusNotifierItem host.** GNOME has none of its own: without the AppIndicator extension
   the icon does not show (the program runs, its shortcuts and notifications work). The legacy X11 tray (XEmbed) is
   not used.

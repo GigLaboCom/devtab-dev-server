@@ -36,6 +36,7 @@
 //! | `MetadataExt`, `file_id`, `file_id_of`, `runs_as_hook`, `TEMP_VARIABLES`, `DEFAULT_TEMP`, `mtime_parts`, `writable_by_me`, `keep_permissions`, `set_mode`, `mode_of`, `is_executable`, `executable_name` | about one file: its identity (volume, number), when it changed, whether the person may write it, its permission bits, whether it runs |
 //! | `make_private_dir`, `make_private_file`, `privacy_mode`, `open_private`, `create_dir_with_mode` | files and folders only this user may open (0700 / 0600; on Windows a private access list the state folder's files inherit) |
 //! | `started_by_service_manager`, `random_bytes`, `symlink_file`, `symlink_dir` | whether the service manager started the supervisor; the system's random bytes; symlinks for tests and fixtures |
+//! | `persons_environment` (Linux only) | the environment of what the companion starts for the person: the kept one with what `systemd --user` has now over it |
 //! | `note_stopped`, `stays_stopped` | a stop the person asked for, which the service manager must not undo (on Windows the task's repetition; launchd and systemd do not start a clean exit again) |
 //! | `attach_console`, `stderr_to_log` (Windows only) | where the supervisor's own output goes: it is a program of the Windows subsystem, with no console window; a terminal's console when started from one, else its stderr into `logs\devtabd.stderr.log` |
 //! | `awake_ms` | a clock of the time the machine is awake, which stands still while it sleeps (a session without a view, a page's lease) |
@@ -60,7 +61,7 @@ use windows as imp;
 #[cfg(target_os = "windows")]
 mod mailbox;
 #[cfg(target_os = "linux")]
-pub use linux::started_by_service_manager;
+pub use linux::{persons_environment, started_by_service_manager};
 #[cfg(target_os = "windows")]
 pub use windows::{attach_console, started_by_service_manager, stderr_to_log};
 
@@ -251,7 +252,8 @@ pub fn trash() -> Option<Arc<dyn Trash>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     /// Nothing to start it with: on Linux no `xdg-open` in `/usr/bin` or `/usr/local/bin`, or no graphical session
-    /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with).
+    /// (neither `DISPLAY` nor `WAYLAND_DISPLAY` in the environment `devtabd` was started with, nor in the one that
+    /// `systemd --user` has now when it started it).
     NoOpener,
     /// The system has no program for the file's type (Windows: `SE_ERR_NOASSOC`; Linux: `xdg-open` exits 3, "no
     /// method available").
@@ -290,7 +292,7 @@ impl Opener for SystemOpener {
 }
 
 /// The stand-in a debug build starts instead of the system's program (`DEVTAB_REVEALER`, `DEVTAB_URL_OPENER`,
-/// `DEVTAB_FILE_OPENER`), when `variable` names an absolute path: the end-to-end tests and the development passes
+/// `DEVTAB_FILE_OPENER`; Linux: `DEVTAB_SYSTEMD_RUN`, `DEVTAB_BUSCTL`), when `variable` names an absolute path: the end-to-end tests and the development passes
 /// open nothing on the machine. A release build never reads them.
 pub(crate) fn stand_in(variable: &str) -> Option<PathBuf> {
     if !cfg!(debug_assertions) {

@@ -718,28 +718,222 @@ pub mod browsers {
 /// Starts a browser executable with `args`, each one argument (no shell), in a process group of its own, with no
 /// stdin, stdout or stderr and `/` as its folder; the supervisor does not wait for it (a thread reaps it). A browser
 /// already running takes the command line over and the started process exits at once. The browser needs the
-/// graphical session's `DISPLAY` or `WAYLAND_DISPLAY`, which the supervisor has when `systemd --user` was given
-/// them (the desktop does it at log-in) or when it was started from a terminal of the session.
+/// graphical session's `DISPLAY` or `WAYLAND_DISPLAY` ([`persons_environment`]). It stays when the companion ends
+/// ([`Scope`]).
 pub fn launch(exe: &Path, args: &[String]) -> io::Result<u32> {
-    start_detached(exe, args, "browser-reaper")
+    start_detached(&Surroundings::now(), exe, args, "browser-reaper")
 }
 
-/// Starts `program` with `args`, each one argument (no shell), in a process group of its own, with the environment
-/// `devtabd` was started with, `/` as its folder and no stdin, stdout or stderr; not waited for beyond its start (a
-/// thread named `reaper` reaps it).
+type Vars = Vec<(std::ffi::OsString, std::ffi::OsString)>;
+
+/// What a program of the person's is started in: its environment, and a scope of its own when it needs one.
+struct Surroundings {
+    vars: Vars,
+    scope: Option<Scope>,
+}
+
+impl Surroundings {
+    /// Asked anew for each program: after another log-in the display is another.
+    fn now() -> Self {
+        let vars = persons_environment();
+        let scope = Scope::needed(&vars);
+        Self { vars, scope }
+    }
+}
+
+/// The environment of what the companion starts for the person: the one `devtabd` was started with, and, when the
+/// service manager started it, what `systemd --user` has now over it, as if the companion had just been restarted.
+/// The unit starts at log-in, before the desktop gives the manager `DISPLAY`, `WAYLAND_DISPLAY` and the rest: the
+/// kept environment has none of them until the next restart. Its values are the person's, keys among them: they are
+/// never logged or told.
+pub fn persons_environment() -> Vars {
+    let kept = crate::env::inherited::vars();
+    if !started_by_service_manager() {
+        return kept;
+    }
+    let busctl = super::stand_in("DEVTAB_BUSCTL")
+        .or_else(|| super::find_program("busctl", &PROGRAM_FOLDERS.map(PathBuf::from)));
+    match busctl.and_then(|busctl| managers_environment(&busctl, &kept, MANAGER_PATIENCE)) {
+        Some(now) => with_managers(kept, now),
+        None => kept,
+    }
+}
+
+/// How long `systemd --user` is asked for its environment; past this the kept one stands.
+const MANAGER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The environment `systemd --user` gives a unit it starts now: its property `Environment`, through `busctl`, whose
+/// JSON has each value as it is (`systemctl show-environment` quotes some for a shell). `None` when it does not
+/// answer, or not in this shape; an entry that is not `NAME=value` is left out.
+fn managers_environment(
+    busctl: &Path,
+    kept: &[(std::ffi::OsString, std::ffi::OsString)],
+    patience: std::time::Duration,
+) -> Option<Vars> {
+    let mut command = command_in(None, kept, busctl);
+    command
+        .args(["--user", "--json=short", "get-property"])
+        .args(["org.freedesktop.systemd1", "/org/freedesktop/systemd1"])
+        .args(["org.freedesktop.systemd1.Manager", "Environment"])
+        .stdout(std::process::Stdio::piped());
+    let answer = output_within(&mut command, "environment-reaper", patience).ok()??;
+    if !answer.status.success() {
+        return None;
+    }
+    let answer: serde_json::Value = serde_json::from_slice(&answer.stdout).ok()?;
+    let entries = answer.get("data")?.as_array()?;
+    Some(
+        entries
+            .iter()
+            .filter_map(|entry| entry.as_str()?.split_once('='))
+            .filter(|(name, value)| !name.is_empty() && !value.contains('\0'))
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+    )
+}
+
+/// `now` over `kept`. The two names of the display go together: with one of them in `now`, one that is not there is a
+/// display of an earlier session and goes; with none, both stay as kept.
+fn with_managers(mut kept: Vars, now: Vars) -> Vars {
+    let display = |name: &std::ffi::OsStr| name == "DISPLAY" || name == "WAYLAND_DISPLAY";
+    let shows = super::graphical_session(&now);
+    kept.retain(|(name, _)| {
+        if display(name) {
+            !shows
+        } else {
+            now.iter().all(|(n, _)| n != name)
+        }
+    });
+    kept.extend(
+        now.into_iter()
+            .filter(|(name, value)| !display(name) || !value.is_empty()),
+    );
+    kept
+}
+
+/// The way a program of the person's (a browser, what `xdg-open` opens) is started so that it outlives the
+/// companion: `systemd-run --scope` moves itself into a scope of its own and becomes the program, with the same pid,
+/// environment and exit. systemd ends every process of a unit's cgroup with the unit, whatever its process group: a
+/// browser started there closed with all its tabs when the companion stopped, failed or restarted after an update.
+/// What belongs to the companion (shells, git, language servers) stays in the unit and ends with it.
+struct Scope {
+    runner: PathBuf,
+    options: &'static [&'static str],
+}
+
+/// The options of `systemd-run`: with the last one a `${NAME}` in an argument (a file's name) stays as it is; systemd
+/// has it since 254, and without it later versions put the variable's value there.
+const SCOPE_OPTIONS: &[&str] = &[
+    "--user",
+    "--scope",
+    "--collect",
+    "--quiet",
+    "--expand-environment=no",
+];
+
+/// The same for a systemd before 254, which leaves a scope's arguments alone and knows no such option.
+const SCOPE_OPTIONS_BEFORE_254: &[&str] = &["--user", "--scope", "--collect", "--quiet"];
+
+/// How long a scope is tried for. systemd answers in milliseconds; past this the program is started without one.
+const SCOPE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Scope {
+    /// `None`: the service manager did not start the companion (a terminal did, and nothing ends its children), or
+    /// no scope can be made here; the program is then started directly. A debug build takes `systemd-run` from
+    /// `DEVTAB_SYSTEMD_RUN` when it is set.
+    fn needed(vars: &[(std::ffi::OsString, std::ffi::OsString)]) -> Option<Self> {
+        if !started_by_service_manager() {
+            return None;
+        }
+        let runner = super::stand_in("DEVTAB_SYSTEMD_RUN")
+            .or_else(|| super::find_program("systemd-run", &PROGRAM_FOLDERS.map(PathBuf::from)))?;
+        Self::tried(&runner, vars, SCOPE_PATIENCE)
+    }
+
+    /// The scope that `true` ran in. It is tried before the program and not told from the program's exit: a 1 of
+    /// `systemd-run` (no scope, nothing started) looks like a 1 of the program, and starting again on it could open
+    /// a browser twice.
+    fn tried(
+        runner: &Path,
+        vars: &[(std::ffi::OsString, std::ffi::OsString)],
+        patience: std::time::Duration,
+    ) -> Option<Self> {
+        for options in [SCOPE_OPTIONS, SCOPE_OPTIONS_BEFORE_254] {
+            let scope = Self {
+                runner: runner.to_owned(),
+                options,
+            };
+            let mut command = command_in(Some(&scope), vars, Path::new("true"));
+            match output_within(&mut command, "scope-reaper", patience) {
+                Ok(Some(tried)) if tried.status.success() => return Some(scope),
+                Ok(Some(_)) => {}
+                // It did not answer, or did not start: other options change nothing.
+                Ok(None) | Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+/// `program`, in `scope` when there is one: a process group of its own, `vars` as its whole environment, `/` as its
+/// folder and no stdin, stdout or stderr. Its arguments are added after.
+fn command_in(
+    scope: Option<&Scope>,
+    vars: &[(std::ffi::OsString, std::ffi::OsString)],
+    program: &Path,
+) -> std::process::Command {
+    let mut command = match scope {
+        Some(scope) => {
+            let mut command = std::process::Command::new(&scope.runner);
+            command.args(scope.options).arg("--").arg(program);
+            command
+        }
+        None => std::process::Command::new(program),
+    };
+    new_process_group(&mut command);
+    command
+        .env_clear()
+        .envs(vars.iter().map(|(name, value)| (name, value)))
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+/// Starts `command` and waits up to `patience` for its exit, with what it wrote when its stdout is a pipe; `None` when
+/// it still runs then (a thread named `reaper` reaps it when it exits).
+fn output_within(
+    command: &mut std::process::Command,
+    reaper: &str,
+    patience: std::time::Duration,
+) -> io::Result<Option<std::process::Output>> {
+    let child = command.spawn()?;
+    let (tell, exit) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name(reaper.into())
+        .spawn(move || {
+            let _ = tell.send(child.wait_with_output());
+        })?;
+    match exit.recv_timeout(patience) {
+        Ok(output) => output.map(Some),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(io::Error::other("the thread that waits is gone"))
+        }
+    }
+}
+
+/// Starts `program` with `args`, each one argument (no shell), as [`command_in`] says; not waited for beyond its start
+/// (a thread named `reaper` reaps it).
 fn start_detached<A: AsRef<std::ffi::OsStr>>(
+    around: &Surroundings,
     program: &Path,
     args: &[A],
     reaper: &str,
 ) -> io::Result<u32> {
-    let mut command = std::process::Command::new(program);
-    new_process_group(&mut command);
-    let mut child = crate::env::inherited::restore(&mut command)
+    let mut child = command_in(around.scope.as_ref(), &around.vars, program)
         .args(args)
-        .current_dir("/")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .spawn()?;
     let pid = child.id();
     let _ = std::thread::Builder::new()
@@ -750,19 +944,18 @@ fn start_detached<A: AsRef<std::ffi::OsStr>>(
     Ok(pid)
 }
 
-/// The folders `xdg-open` is looked for in: those of a browser's start command.
-const XDG_OPEN_FOLDERS: [&str; 2] = ["/usr/bin", "/usr/local/bin"];
+/// The folders `xdg-open` and `systemd-run` are looked for in: those of a browser's start command.
+const PROGRAM_FOLDERS: [&str; 2] = ["/usr/bin", "/usr/local/bin"];
 
 /// What starts the file manager, the browser or the default program: the debug build's stand-in `variable` names,
 /// else `xdg-open` (from `/usr/bin` or `/usr/local/bin`), which needs the graphical session's `DISPLAY` or
-/// `WAYLAND_DISPLAY` — as a browser does.
-fn opener(variable: &str) -> Result<PathBuf, super::Unavailable> {
-    let folders: Vec<PathBuf> = XDG_OPEN_FOLDERS.iter().map(PathBuf::from).collect();
-    pick_opener(
-        super::stand_in(variable),
-        &crate::env::inherited::vars(),
-        &folders,
-    )
+/// `WAYLAND_DISPLAY` in `vars` — as a browser does.
+fn opener(
+    variable: &str,
+    vars: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Result<PathBuf, super::Unavailable> {
+    let folders: Vec<PathBuf> = PROGRAM_FOLDERS.iter().map(PathBuf::from).collect();
+    pick_opener(super::stand_in(variable), vars, &folders)
 }
 
 /// [`opener`]'s choice, from what it found: a stand-in first; else `xdg-open` in one of `folders`, when `vars` have
@@ -799,37 +992,19 @@ fn opener_outcome(code: Option<i32>) -> Result<(), super::Unavailable> {
     }
 }
 
-/// Runs `program` with its one argument in a process group of its own and waits up to `patience` for its exit, as
-/// `open` is waited for on macOS: [`opener_outcome`]. Still running then, it counts as started and is reaped when it
-/// exits.
+/// Runs `program` with its one argument as [`command_in`] says and waits up to `patience` for its exit, as `open` is
+/// waited for on macOS: [`opener_outcome`]. Still running then, it counts as started and is reaped when it exits.
 fn run_opener(
+    around: &Surroundings,
     program: &Path,
     argument: &std::ffi::OsStr,
     patience: std::time::Duration,
 ) -> Result<(), super::Unavailable> {
-    let mut command = std::process::Command::new(program);
-    new_process_group(&mut command);
-    let mut child = crate::env::inherited::restore(&mut command)
-        .arg(argument)
-        .current_dir("/")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| super::Unavailable::Failed)?;
-    let (tell, exit) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("opener-reaper".into())
-        .spawn(move || {
-            let _ = tell.send(child.wait());
-        })
-        .map_err(|_| super::Unavailable::Failed)?;
-    match exit.recv_timeout(patience) {
-        Ok(Ok(status)) => opener_outcome(status.code()),
-        Ok(Err(_)) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(super::Unavailable::Failed)
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
+    let mut command = command_in(around.scope.as_ref(), &around.vars, program);
+    match output_within(command.arg(argument), "opener-reaper", patience) {
+        Ok(Some(ended)) => opener_outcome(ended.status.code()),
+        Ok(None) => Ok(()),
+        Err(_) => Err(super::Unavailable::Failed),
     }
 }
 
@@ -846,8 +1021,10 @@ fn reveal_argument(path: &Path, folder: bool) -> &Path {
 /// Shows `path` (canonical, existing) in the file manager: `xdg-open <folder>`.
 pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
     let folder = std::fs::metadata(path).is_ok_and(|m| m.is_dir());
-    let program = opener("DEVTAB_REVEALER")?;
+    let around = Surroundings::now();
+    let program = opener("DEVTAB_REVEALER", &around.vars)?;
     run_opener(
+        &around,
         &program,
         reveal_argument(path, folder).as_os_str(),
         OPENER_PATIENCE,
@@ -856,15 +1033,22 @@ pub fn reveal(path: &Path) -> Result<(), super::Unavailable> {
 
 /// Opens an `http` or `https` address (checked by the caller) in the default browser: `xdg-open <address>`.
 pub fn open_address(url: &str) -> Result<(), super::Unavailable> {
-    let program = opener("DEVTAB_URL_OPENER")?;
-    run_opener(&program, std::ffi::OsStr::new(url), OPENER_PATIENCE)
+    let around = Surroundings::now();
+    let program = opener("DEVTAB_URL_OPENER", &around.vars)?;
+    run_opener(
+        &around,
+        &program,
+        std::ffi::OsStr::new(url),
+        OPENER_PATIENCE,
+    )
 }
 
 /// Hands a file (canonical, existing) to the default program for its type: `xdg-open <file>`. What runs is the
 /// desktop's choice.
 pub fn open_file(path: &Path) -> Result<(), super::Unavailable> {
-    let program = opener("DEVTAB_FILE_OPENER")?;
-    run_opener(&program, path.as_os_str(), OPENER_PATIENCE)
+    let around = Surroundings::now();
+    let program = opener("DEVTAB_FILE_OPENER", &around.vars)?;
+    run_opener(&around, &program, path.as_os_str(), OPENER_PATIENCE)
 }
 
 /// The system's entries "Open With" and links: on Linux a folder of the companion's under the person's applications
@@ -1172,6 +1356,174 @@ mod tests {
     /// Only a guard against a hang, never a measure of the machine's speed.
     const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 
+    /// A stand-in `systemd-run`: writes its options, one call a line, to `log`; exits 1 when one is `refused` (as a
+    /// `systemd-run` does that knows no such option, or finds no systemd); else becomes the program after `--`.
+    fn scope_runner(dir: &Path, name: &str, refused: &str) -> (PathBuf, PathBuf) {
+        let (program, log) = (dir.join(name), dir.join(format!("{name}.log")));
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nn=0\nfor a in \"$@\"; do [ \"$a\" = -- ] && break; n=$((n+1)); done\n\
+                 echo \"$*\" >> '{log}'\nwhile [ $n -gt 0 ]; do [ \"$1\" = '{refused}' ] && exit 1; shift; n=$((n-1)); done\n\
+                 shift\nexec \"$@\"\n",
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        crate::sys::set_mode(&program, 0o755).unwrap();
+        (program, log)
+    }
+
+    /// In a scope the program gets its arguments as they are, and its exit is read as without one.
+    #[test]
+    fn a_scope_changes_neither_the_arguments_nor_the_exit() {
+        use crate::sys::Unavailable::{Failed, NoAssociation};
+        let dir = std::env::temp_dir().join(format!("devtabd-scope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (runner, log) = scope_runner(&dir, "systemd-run", "none refused");
+        let scoped = Surroundings {
+            scope: Scope::tried(&runner, &plain().vars, PATIENCE),
+            ..plain()
+        };
+        assert!(scoped.scope.is_some());
+        let (program, out) = stand_in(&dir, "program");
+        let file = std::ffi::OsStr::new("/a/${HOME} -- $(b).txt");
+        assert_eq!(run_opener(&scoped, &program, file, PATIENCE), Ok(()));
+        assert_eq!(given(&out), ["/a/${HOME} -- $(b).txt"]);
+        for (code, outcome) in [
+            (0, Ok(())),
+            (XDG_OPEN_IMPOSSIBLE, Err(NoAssociation)),
+            (1, Err(Failed)),
+        ] {
+            assert_eq!(
+                run_opener(&scoped, &exiting(&dir, code), file, PATIENCE),
+                outcome,
+                "{code}"
+            );
+        }
+        let (browser, out) = stand_in(&dir, "browser");
+        start_detached(&scoped, &browser, &["--a", "${B}"], "test-reaper").unwrap();
+        assert_eq!(given(&out), ["--a", "${B}"]);
+        // One trial, then one call for each program.
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let options = "--user --scope --collect --quiet --expand-environment=no --";
+        assert_eq!(calls.lines().count(), 6, "{calls}");
+        assert!(calls.lines().all(|l| l.starts_with(options)), "{calls}");
+        assert_eq!(calls.lines().next(), Some(&*format!("{options} true")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vars {
+        list.iter().map(|(k, v)| (k.into(), v.into())).collect()
+    }
+
+    /// What `systemd --user` has now stands over what the companion was started with; the display is taken whole.
+    #[test]
+    fn the_managers_environment_stands_over_the_kept_one() {
+        let sorted = |kept: &[(&str, &str)], now: &[(&str, &str)]| {
+            let mut vars = with_managers(pairs(kept), pairs(now));
+            vars.sort();
+            vars
+        };
+        // At log-in: started before the desktop gave its display.
+        assert_eq!(
+            sorted(
+                &[("HOME", "/h"), ("INVOCATION_ID", "1"), ("PATH", "/bin")],
+                &[("PATH", "/usr/bin"), ("WAYLAND_DISPLAY", "wayland-0")]
+            ),
+            pairs(&[
+                ("HOME", "/h"),
+                ("INVOCATION_ID", "1"),
+                ("PATH", "/usr/bin"),
+                ("WAYLAND_DISPLAY", "wayland-0")
+            ])
+        );
+        // Another session: its display, and nothing of the one before.
+        assert_eq!(
+            sorted(
+                &[("DISPLAY", ":0"), ("WAYLAND_DISPLAY", "wayland-0")],
+                &[("DISPLAY", ":1"), ("WAYLAND_DISPLAY", "")]
+            ),
+            pairs(&[("DISPLAY", ":1")])
+        );
+        // The manager has no display: the kept one stays.
+        assert_eq!(
+            sorted(&[("DISPLAY", ":0")], &[("DISPLAY", ""), ("LANG", "C")]),
+            pairs(&[("DISPLAY", ":0"), ("LANG", "C")])
+        );
+    }
+
+    /// The manager is asked through `busctl`; a value comes as it is, an entry that is none is left out, and without
+    /// an answer in time, or in its shape, there is nothing to put over the kept environment.
+    #[test]
+    fn the_managers_environment_is_read_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("devtabd-manager-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let asked = |name: &str, script: &str, patience| {
+            let program = dir.join(name);
+            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            crate::sys::set_mode(&program, 0o755).unwrap();
+            managers_environment(&program, &plain().vars, patience)
+        };
+        let answer = r#"{"type":"as","data":["DISPLAY=:0","A=b c 'd' $e \"f\"\ng=h","none","=x"]}"#;
+        assert_eq!(
+            asked(
+                "answers",
+                &format!(
+                    "[ \"$1 $2 $3\" = '--user --json=short get-property' ] || exit 1\ncat <<'END'\n{answer}\nEND"
+                ),
+                PATIENCE
+            ),
+            Some(pairs(&[("DISPLAY", ":0"), ("A", "b c 'd' $e \"f\"\ng=h")]))
+        );
+        assert_eq!(
+            asked("fails", "echo '{\"data\":[\"A=b\"]}'; exit 1", PATIENCE),
+            None
+        );
+        assert_eq!(asked("other", "echo 'DISPLAY=:0'", PATIENCE), None);
+        let silent = format!("while [ -e '{}' ]; do sleep 0.05; done", dir.display());
+        assert_eq!(asked("silent", &silent, std::time::Duration::ZERO), None);
+        assert_eq!(
+            managers_environment(&dir.join("no-such-program"), &plain().vars, PATIENCE),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Without the option of systemd 254 the scope is made without it; where none can be made there is none, and the
+    /// program is started directly.
+    #[test]
+    fn a_scope_is_tried_before_it_is_used() {
+        let dir = std::env::temp_dir().join(format!("devtabd-scope-try-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tried = |name: &str, refused: &str| {
+            let (runner, log) = scope_runner(&dir, name, refused);
+            let options = Scope::tried(&runner, &plain().vars, PATIENCE).map(|s| s.options);
+            let calls = std::fs::read_to_string(log).unwrap().lines().count();
+            (options, calls)
+        };
+        assert_eq!(tried("new", "none refused"), (Some(SCOPE_OPTIONS), 1));
+        assert_eq!(
+            tried("before-254", "--expand-environment=no"),
+            (Some(SCOPE_OPTIONS_BEFORE_254), 2)
+        );
+        assert_eq!(tried("no-systemd", "--user"), (None, 2));
+        assert!(Scope::tried(&dir.join("no-such-program"), &plain().vars, PATIENCE).is_none());
+        // One that does not answer (it waits until the test's folder is gone).
+        let hangs = dir.join("hangs");
+        std::fs::write(
+            &hangs,
+            format!(
+                "#!/bin/sh\nwhile [ -e '{}' ]; do sleep 0.05; done\n",
+                hangs.display()
+            ),
+        )
+        .unwrap();
+        crate::sys::set_mode(&hangs, 0o755).unwrap();
+        assert!(Scope::tried(&hangs, &plain().vars, std::time::Duration::ZERO).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_the_cgroup_of_the_companion_s_unit_is_the_service_manager_s() {
         let unit = "dev.devtab.companion.service";
@@ -1467,6 +1819,14 @@ mod tests {
         assert!(is_local_volume(Path::new("/nonexistent/devtab")).is_err());
     }
 
+    /// The process's own environment and no scope.
+    fn plain() -> Surroundings {
+        Surroundings {
+            vars: crate::env::inherited::vars(),
+            scope: None,
+        }
+    }
+
     /// A stand-in that writes its arguments, one a line, to `out` (into a temporary file renamed into place), and
     /// the lines it wrote once it ran.
     fn stand_in(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
@@ -1523,12 +1883,21 @@ mod tests {
         ];
         for (name, argument, expected) in cases {
             let (program, out) = stand_in(&dir, name);
-            assert_eq!(run_opener(&program, argument, PATIENCE), Ok(()), "{name}");
+            assert_eq!(
+                run_opener(&plain(), &program, argument, PATIENCE),
+                Ok(()),
+                "{name}"
+            );
             assert_eq!(given(&out), [expected.to_string_lossy()], "{name}");
         }
         // A program that cannot be started: failed.
         assert_eq!(
-            run_opener(&dir.join("no-such-program"), file.as_os_str(), PATIENCE),
+            run_opener(
+                &plain(),
+                &dir.join("no-such-program"),
+                file.as_os_str(),
+                PATIENCE
+            ),
             Err(crate::sys::Unavailable::Failed)
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1559,7 +1928,7 @@ mod tests {
             (5, Err(Failed)),
         ] {
             assert_eq!(
-                run_opener(&exiting(&dir, code), file, PATIENCE),
+                run_opener(&plain(), &exiting(&dir, code), file, PATIENCE),
                 outcome,
                 "{code}"
             );
@@ -1579,7 +1948,10 @@ mod tests {
         )
         .unwrap();
         crate::sys::set_mode(&waits, 0o755).unwrap();
-        assert_eq!(run_opener(&waits, file, std::time::Duration::ZERO), Ok(()));
+        assert_eq!(
+            run_opener(&plain(), &waits, file, std::time::Duration::ZERO),
+            Ok(())
+        );
         std::fs::write(&flag, "").unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

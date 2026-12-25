@@ -376,7 +376,8 @@ pub(crate) struct Inner {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) limits: TerminalLimits,
     registry: Mutex<Registry>,
-    launch: Mutex<Launch>,
+    /// Set by a test; without it each session asks for its own ([`Launch::now`]).
+    launch: Mutex<Option<Launch>>,
     position: Mutex<Arc<dyn PositionPolicy>>,
     size: Mutex<Arc<dyn SharedSizePolicy>>,
     notes: Mutex<Option<NoteSink>>,
@@ -426,7 +427,7 @@ impl Terminals {
                 clock,
                 limits,
                 registry: Mutex::new(Registry::default()),
-                launch: Mutex::new(Launch::inherited()),
+                launch: Mutex::new(None),
                 position: Mutex::new(Arc::new(EndOnOff)),
                 size: Mutex::new(Arc::new(LatestInput)),
                 notes: Mutex::new(None),
@@ -456,9 +457,9 @@ impl Terminals {
         self.inner.limits
     }
 
-    /// The environment shells are built from (the one `devtabd` was started with; a test's, with a temporary home).
+    /// The environment every shell is built from, instead of [`Launch::now`] (a test's, with a temporary home).
     pub fn set_launch(&self, launch: Launch) {
-        *lock(&self.inner.launch) = launch;
+        *lock(&self.inner.launch) = Some(launch);
     }
 
     /// Where the PTYs of the page's sessions come from (a test's supervisor: [`pty::FakePtyHost`]).
@@ -502,7 +503,8 @@ impl Terminals {
     ) -> Result<Opened, TermError> {
         let inner = &self.inner;
         inner.check_size(columns, rows)?;
-        let launch = lock(&inner.launch).clone();
+        let set = lock(&inner.launch).clone();
+        let launch = set.unwrap_or_else(Launch::now);
         let cwd = {
             let mut reg = lock(&inner.registry);
             inner.prune(&mut reg);
@@ -806,7 +808,8 @@ impl Terminals {
 
     /// The home folder of the sessions' start environment: where `~/…` of a link in their output points.
     pub fn home(&self) -> PathBuf {
-        lock(&self.inner.launch).home()
+        let set = lock(&self.inner.launch).clone();
+        set.unwrap_or_else(Launch::inherited).home()
     }
 
     /// Where a relative path in a session's output starts: the folder of the program in front of it now (else of its

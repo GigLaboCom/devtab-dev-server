@@ -22,12 +22,23 @@ terminal.
 - New: Firefox. `devtab init` registers the companion there when Firefox is on the machine, and projects, the terminal,
   scratches and `devtab open` work as in the other browsers. The page has to connect once before `devtab open` can start
   Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
-  Flatpak is not registered. On Windows Firefox was not tried yet ([docs/guide/browser.md](docs/guide/browser.md)).
+  Flatpak is not registered. On Windows a Firefox from the Microsoft Store is not registered either
+  ([docs/guide/browser.md](docs/guide/browser.md)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.
 - Changed: the opening of a project's file or of a scratch goes to a page of a profile that holds it, also when another
   page has the focus.
+- Fixed, on Linux: a program that a click in the terminal had opened a file, a folder or an address in closed when the
+  companion stopped, failed or restarted, after an update too. A companion that systemd started ran it in its own unit,
+  and systemd ends a unit's programs with it. Such a program, and a browser the companion starts, now runs in a scope of
+  its own. The update to this version still closes the ones 0.2.0 started: save your work in them first
+  ([docs/linux.md](docs/linux.md)).
+- Fixed, on Linux: after a log-in, a click in the terminal that opens a file, a folder or an address outside the page
+  did nothing until the companion was restarted. systemd starts the companion before the desktop tells it the display.
+  The companion now asks systemd for the environment each time it starts such a program, or a browser.
+- Fixed, on Linux: for the same reason a program with a window, started in the terminal, found no display after a
+  log-in. A new session has it now; one that is open keeps the environment it started with.
 - New file `profiles.json` in the state folder. Nothing was added to `config.toml` or to the scratches' records: a
   previous version reads them as before, shows everything everywhere, and leaves `profiles.json` alone.
 - New file `firefox.json` in the state folder, which a previous version leaves alone too.

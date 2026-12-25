@@ -433,7 +433,10 @@ fn firefox_set_says_what_is_missing_and_takes_no_profile() {
         "{message}"
     );
     // An executable of its own, kept in `firefox.json`; the same again changes nothing.
-    let other = h.dir.path().join("firefox-esr");
+    let other = h
+        .dir
+        .path()
+        .join(format!("firefox-esr{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(&exe, &other).unwrap();
     common::set_mode(&other, 0o755);
     ok(set(&h, Some(BrowserKind::Firefox), Some(&other), None));
@@ -446,7 +449,7 @@ fn firefox_set_says_what_is_missing_and_takes_no_profile() {
         ok(h.admin_no_tty(AdminRequest::BrowserShow, None))["path"]
             .as_str()
             .unwrap()
-            .ends_with("firefox-esr")
+            .ends_with(&format!("firefox-esr{}", std::env::consts::EXE_SUFFIX))
     );
     let shown = ok(set(&h, None, None, None));
     assert_eq!(shown["kind"], json!(null));
@@ -487,7 +490,9 @@ fn the_files_an_earlier_companion_reads_never_name_firefox_as_a_browser() {
     }
     // The install number stands there under the extension's id, a word like any origin.
     assert_eq!(browser["installs"][0]["origin"], json!(EXTENSION_ID));
-    assert_eq!(common::mode_bits(h.sup.layout.firefox()) & 0o777, 0o600);
+    if cfg!(unix) {
+        assert_eq!(common::mode_bits(h.sup.layout.firefox()) & 0o777, 0o600);
+    }
 }
 
 #[test]

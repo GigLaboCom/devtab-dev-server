@@ -46,8 +46,8 @@ pub const NATIVE_HOSTS_DIR: &str = "NativeMessagingHosts";
 /// [`BROWSERS`]: Firefox reads the manifests elsewhere and in a form of its own.
 pub const FIREFOX_DATA_IN_HOME: &[&str] = &[".mozilla/firefox", ".config/mozilla/firefox"];
 /// The folder Firefox reads a person's host manifests from, relative to the home folder: the same wherever the
-/// profiles are. A Firefox from a Snap or a Flatpak asks the desktop's portal to start a host instead, which was not
-/// tried: it is not registered ([`SANDBOXED_BROWSERS`]).
+/// profiles are. A Firefox from a Snap or a Flatpak asks the desktop's portal to start a host instead (the Snap's does
+/// on Ubuntu 26.04, once the person has allowed it): it is not registered yet ([`SANDBOXED_BROWSERS`]).
 pub const FIREFOX_HOSTS_IN_HOME: &str = ".mozilla/native-messaging-hosts";
 /// The menu bar program, relative to the folder of the companion's binaries: on Linux its icon is in the desktop's
 /// tray (a `StatusNotifierItem`), and the program is started by its own `systemd --user` unit.
