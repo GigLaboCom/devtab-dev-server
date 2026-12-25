@@ -2,7 +2,8 @@ Writes the Native Messaging host manifest dev.devtab.companion.json into each br
 Chrome, Chrome Beta, Chrome Canary, Chromium, Brave, Microsoft Edge, Firefox), so that the extension
 can reach the relay devtab-host. The manifest names the relay's path and the extension ids allowed
 to connect; nothing else can connect. Firefox reads its manifests from a folder of its own, and the
-extension has one id there, for every build.
+extension has one id there, for every build. On Linux a Firefox from a Snap is registered the same
+way; the system asks once whether it may start the companion.
 
 Without an id it allows the extension from the browsers' stores, by the ids this version knows there
 (a version that knows none asks for one). A development id allowed before stays allowed.

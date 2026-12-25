@@ -2982,6 +2982,8 @@ fn local_checks(layout: &Layout, verbose: bool) -> Vec<Check> {
     out.extend(menu_bar_checks(layout));
     out.extend(allowed_id_checks(&host));
     out.extend(firefox_not_registered(layout, &host));
+    #[cfg(target_os = "linux")]
+    out.extend(snap_firefox_refused(layout));
     out
 }
 
@@ -3018,6 +3020,22 @@ fn firefox_not_registered(layout: &Layout, host: &HostConfig) -> Option<Check> {
         level: "warn".into(),
         name: "browser host".into(),
         detail: "not registered in Firefox: run `devtab init`".into(),
+    })
+}
+
+/// `devtab doctor`'s line when the system keeps a no to a Firefox from a Snap that starts the relay.
+#[cfg(target_os = "linux")]
+fn snap_firefox_refused(layout: &Layout) -> Option<Check> {
+    let refused =
+        devtab_companion_api::firefox::from_snap(&layout.home) && crate::portal::refused();
+    refused.then(|| Check {
+        level: "warn".into(),
+        name: "Firefox (Snap)".into(),
+        detail: format!(
+            "your system does not let it start the companion: its question was answered with a no, or not in time. To be \
+             asked again, run `{}`, then press \"Check again\" on the DevTab.Dev page and choose Allow",
+            crate::portal::ask_again_command()
+        ),
     })
 }
 
@@ -4170,6 +4188,9 @@ fn register_host(
                 devtab_companion_api::firefox::EXTENSION_ID
             );
         }
+    }
+    if firefox && devtab_companion_api::firefox::from_snap(&layout.home) {
+        println!("   {}", crate::install::SNAP_FIREFOX_IS_ASKED);
     }
     if dirs.is_empty()
         && let Some(hint) = crate::install::sandboxed_firefox_hint(layout)

@@ -10,11 +10,10 @@ same on both systems.
 Supported in this first version: the distributions' and the vendors' packages of the browsers (deb, rpm) — Google
 Chrome, Chromium (Debian's `chromium`), Brave, Microsoft Edge, Vivaldi, and Firefox (tried with Mozilla's deb package
 on Ubuntu 24.04 and 26.04) — on a desktop with `systemd --user` (Ubuntu, Debian, Fedora and the others that
-use it), GNOME or KDE, X11 or Wayland. Not supported: browsers from Flatpak or Snap (their sandbox does not start a
-Native Messaging host outside it; Ubuntu's own Chromium is a Snap, and so is its Firefox, which asks the desktop's
-portal to start one: that works on Ubuntu 26.04 once the person has allowed it, but this version does not register the
-companion there), and systems without `systemd --user` (the companion still runs
-started by hand, without autostart).
+use it), GNOME or KDE, X11 or Wayland; and Ubuntu's own Firefox, a Snap ("Firefox from the Snap" below). Not supported:
+the other browsers from a Snap (Ubuntu's own Chromium) and every one from Flatpak (their sandbox does not start a
+Native Messaging host outside it), and systems without `systemd --user` (the companion still runs started by hand,
+without autostart).
 
 ## Install a release
 
@@ -48,7 +47,7 @@ What it writes, all derived from `$HOME`:
 | `~/.config/systemd/user/dev.devtab.menubar.service` | the tray icon's unit (`devtab menubar on`, step 2 of `devtab init`; `devtab menubar off` removes it): `devtab-menubar` starts with the desktop's graphical session (`graphical-session.target`, which GNOME and KDE Plasma start), stops with it, and starts again if it fails, not after its Quit; its stderr goes to `logs/devtab-menubar.stderr.log` |
 | `~/.local/share/devtab/menubar.toml` | the tray program's own settings, its shortcuts (written by its Settings window) |
 | `~/.config/<browser>/NativeMessagingHosts/dev.devtab.companion.json` | the browser host manifest (`devtab install-host`), for each browser whose folder is there: `google-chrome`, `google-chrome-beta`, `google-chrome-unstable`, `chromium`, `BraveSoftware/Brave-Browser`, `microsoft-edge`, `vivaldi` |
-| `~/.mozilla/native-messaging-hosts/dev.devtab.companion.json` | the same for Firefox, whose profiles are in `~/.mozilla/firefox` or, in a newer one, `~/.config/mozilla/firefox`; it reads the manifests here in both cases |
+| `~/.mozilla/native-messaging-hosts/dev.devtab.companion.json` | the same for Firefox, whose profiles are in `~/.mozilla/firefox` or, in a newer one, `~/.config/mozilla/firefox`, and the Snap's in `~/snap/firefox/common/` under the same names; the manifests are read here in every case |
 | `~/.local/share/applications/dev.devtab.open/`, `…/dev.devtab.link/` | `devtab integrate on`: the desktop entry `devtab.desktop`, the helper `devtab-open` and its icon; then `update-desktop-database`. `devtab init` copies an item again when it is another build's |
 
 Undo: `devtab uninstall`, or `packaging/uninstall-dev.sh` from the repository (`--purge` removes the state too). By
@@ -107,6 +106,15 @@ moved is therefore not found by `devtab init`. For Firefox, make an empty folder
 - **Focus on Wayland.** A browser brought forward through `xdg-activation` needs the token the file manager passes, and
   the helper of Open With does not hand it on. On GNOME 50 a Firefox that is open stays behind the window in front, with
   Open With in Files and with `devtab open` alike; the file is on its page. Chrome was not tried (Н8).
+- **Firefox from the Snap.** It asks `xdg-desktop-portal` to start the relay (the interface
+  `org.freedesktop.portal.WebExtensions`, which Ubuntu adds to its portal). The portal reads the person's
+  `~/.mozilla/native-messaging-hosts`, asks them once and starts the relay as its own child, outside the Snap's sandbox:
+  to the supervisor it is a relay like any other, and the check of the peer is the same. The answer is in the portal's
+  permission store (table `webextensions`, entry `dev.devtab.companion`, application `snap.firefox`). The portal of Ubuntu
+  24.04 (1.18.4) gives a question 25 seconds, then keeps a no; each new port of the page is a new question, and the
+  first one's end writes its no over a yes given to the second. So the page waits with one port. The portal of 26.04
+  (1.21.1) has no time limit; Escape in its window is a no as well. `devtab doctor` reads the answer through
+  `busctl --user` (two seconds at most) and never changes it.
 - **What the companion starts for the person outlives it.** systemd ends every process of a unit with the unit, so a
   companion of the service manager starts a browser, and what `xdg-open` opens, in a scope of its own (`systemd-run
   --user --scope`, looked for where `xdg-open` is). It tries a scope with `true` first; where none can be made the

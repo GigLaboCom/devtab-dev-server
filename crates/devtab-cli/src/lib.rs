@@ -12,6 +12,8 @@ pub mod help;
 pub mod install;
 pub mod log;
 pub mod mirror;
+#[cfg(target_os = "linux")]
+pub mod portal;
 pub mod program;
 pub mod run;
 pub mod server_git;

@@ -21,9 +21,10 @@ terminal.
   ([docs/guide/projects.md](docs/guide/projects.md)).
 - New: Firefox. `devtab init` registers the companion there when Firefox is on the machine, and projects, the terminal,
   scratches and `devtab open` work as in the other browsers. The page has to connect once before `devtab open` can start
-  Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
-  Flatpak is not registered. On Windows a Firefox from the Microsoft Store is not registered either
-  ([docs/guide/browser.md](docs/guide/browser.md)).
+  Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Ubuntu the Firefox from the Snap is
+  registered too: the system asks once whether it may start the companion, and `devtab doctor` says when the answer kept
+  is a no and how to be asked again. On Linux a Firefox from a Flatpak is not registered. On Windows a Firefox from the
+  Microsoft Store is not registered either ([docs/guide/browser.md](docs/guide/browser.md)).
 - Fixed, on Windows: an open Firefox stayed behind the other windows when `devtab open`, "Open with" or the menu bar
   opened a file or a scratch in it, and after `devtab open` in a terminal any browser did. With a page that can ask for
   it, the companion now brings the browser's window forward, unless Bring this window to the front is off
