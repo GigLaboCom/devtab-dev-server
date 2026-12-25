@@ -53,8 +53,9 @@ they are.
 
 - On Windows the companion helps, because Windows lets no program in the background come forward and Firefox stays
   behind there: it raises the browser's window for the page, once for each opening and only within a few seconds of it.
-  Where Windows refuses that too, the companion presses the key F24 for itself, which no other program gets. If another
-  program has taken F24 as its shortcut, nothing is pressed and the browser may stay behind.
+  Where Windows refuses that too, the companion takes the key F24 as its own shortcut for a moment and presses it once;
+  keyboards do not have that key. If another program has F24 as its shortcut, nothing is pressed and the browser may
+  stay behind.
 - On Linux with Wayland the desktop decides. On GNOME an open Firefox stays behind the window in front.
 
 ## See what it would start
