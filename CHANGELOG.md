@@ -1,9 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.3.0
 
-One companion for all your browser profiles, each with its own projects and scratches, and a project added without a
-terminal.
+One companion for all your browser profiles, each with its own projects and scratches; Firefox; and a project added
+without a terminal.
 
 - New: each browser profile has its own projects and scratches. One companion serves them all, knows a profile by the
   number its page names, and answers what another profile holds as if it were not there; a folder's class, its

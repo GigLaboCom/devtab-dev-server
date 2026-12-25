@@ -197,11 +197,14 @@ take_secrets() {
     >/dev/null || die "the certificate does not open with its password"
   rm -f "$secrets/certificate.p12"
   # Apple's certificate between its root and a Developer ID one (G2). macOS does not come with it, the .p12 need not
-  # hold it, and the login keychain, where Xcode puts it, is not looked at. Without it codesign finds no chain.
-  signing /usr/bin/curl --proto '=https' --tlsv1.2 -fsS --retry 3 -o "$secrets/g2.cer" \
-    https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer || die "Apple's G2 certificate cannot be downloaded"
-  [[ "$(sha256_of "$secrets/g2.cer")" == "$apple_g2" ]] || die "that is not Apple's G2 certificate"
-  signing /usr/bin/security import "$secrets/g2.cer" -t cert -k "$keychain" >/dev/null
+  # hold it, and the login keychain, where Xcode puts it, is not looked at. Without it codesign finds no chain. It may
+  # be there after the import all the same, and a second import of it is an error.
+  if [[ "$(signing /usr/bin/security find-certificate -a -Z "$keychain" | tr 'A-F' 'a-f')" != *"$apple_g2"* ]]; then
+    signing /usr/bin/curl --proto '=https' --tlsv1.2 -fsS --retry 3 -o "$secrets/g2.cer" \
+      https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer || die "Apple's G2 certificate cannot be downloaded"
+    [[ "$(sha256_of "$secrets/g2.cer")" == "$apple_g2" ]] || die "that is not Apple's G2 certificate"
+    signing /usr/bin/security import "$secrets/g2.cer" -t cert -k "$keychain" >/dev/null
+  fi
   signing /usr/bin/security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
   signing /usr/bin/security list-keychains -d user -s "$keychain"
   [[ "$(signing /usr/bin/security find-identity -v -p codesigning "$keychain")" == *"\"$identity\""* ]] ||
