@@ -173,7 +173,7 @@ pub fn browser(sup: &Arc<Supervisor>, mut stream: UnixStream, id: u64) {
     };
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
     let frame_max = usize::try_from(sup.limits.max_frame_bytes).unwrap_or(900 * 1024);
-    let conn = Arc::new(Conn::new(id, tx, frame_max, peer.sandboxed));
+    let conn = Arc::new(Conn::new(id, tx, frame_max, peer.sandboxed).of_relay(peer.pid));
     let unwritten = conn.unwritten();
     let writer_thread = std::thread::Builder::new()
         .name("browser-write".into())

@@ -259,7 +259,9 @@ fn check_type(method: &str, frame: &Value) {
             serde_json::from_value::<devtab_companion_api::methods::Mark>(result).is_ok()
         }
         "history.deleteMark" => serde_json::from_value::<Empty>(result).is_ok(),
-        "page.activity" | "openFile.forget" => serde_json::from_value::<Empty>(result).is_ok(),
+        "page.activity" | "page.bringForward" | "openFile.forget" => {
+            serde_json::from_value::<Empty>(result).is_ok()
+        }
         "log.write" => serde_json::from_value::<LogWriteResult>(result).is_ok(),
         "scratch.list" => serde_json::from_value::<Vec<ScratchSummary>>(result).is_ok(),
         "scratch.read" => serde_json::from_value::<ScratchText>(result).is_ok(),
@@ -2182,6 +2184,14 @@ fn contract_vectors_of_every_method() {
             .or_default()
             .push(json!({"event": normalise(event)}));
     }
+    // The browser brought forward, as on Windows, for the scratch just claimed: once. (The opening's time is the
+    // future's, so that a slow run is within the few seconds too.)
+    let opener = common::RecordingOpener::default();
+    opener.brings_forward.store(true, Ordering::SeqCst);
+    sup.set_opener(Arc::new(opener));
+    *run.conn.forward.lock().unwrap() = Some(u64::MAX);
+    record(&mut vectors, &mut run, "page.bringForward", json!({}));
+    record(&mut vectors, &mut run, "page.bringForward", json!({}));
     sup.history.watch().stop_all();
     sup.server.stop();
     write_or_compare(&vectors, dir.path());

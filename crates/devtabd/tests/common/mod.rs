@@ -551,6 +551,11 @@ pub struct RecordingOpener {
     pub calls: Mutex<Vec<(&'static str, String)>>,
     /// What every call answers; `None`: it opened.
     pub fails: Mutex<Option<devtabd::sys::Unavailable>>,
+    /// Whether this system refuses a browser the foreground (`page.bringForward` is offered); off, as on macOS and
+    /// Linux.
+    pub brings_forward: std::sync::atomic::AtomicBool,
+    /// The relays whose browser was to come forward, in order.
+    pub forward: Mutex<Vec<i32>>,
 }
 
 impl RecordingOpener {
@@ -583,6 +588,16 @@ impl devtabd::sys::Opener for RecordingOpener {
 
     fn open_file(&self, path: &Path) -> Result<(), devtabd::sys::Unavailable> {
         self.record("file", path.to_string_lossy().into_owned())
+    }
+
+    fn brings_forward(&self) -> bool {
+        self.brings_forward
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn bring_forward(&self, relay: i32) -> bool {
+        self.forward.lock().unwrap().push(relay);
+        true
     }
 }
 
@@ -1307,7 +1322,9 @@ impl Harness {
         sandboxed: Option<bool>,
     ) -> (Page, devtab_companion_api::envelope::Welcome) {
         let (tx, out) = mpsc::sync_channel(1024);
-        let conn = Arc::new(Conn::new(id, tx, 900 * 1024, sandboxed));
+        let conn = Arc::new(
+            Conn::new(id, tx, 900 * 1024, sandboxed).of_relay(100 + i32::try_from(id).unwrap()),
+        );
         if let Some(origin) = origin {
             let relay = json!({"type": "relay", "origin": origin}).to_string();
             assert_eq!(

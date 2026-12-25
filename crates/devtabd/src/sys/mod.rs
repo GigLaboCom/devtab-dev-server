@@ -272,6 +272,11 @@ pub trait Opener: Send + Sync {
     fn reveal(&self, path: &Path) -> Result<(), Unavailable>;
     fn open_address(&self, url: &str) -> Result<(), Unavailable>;
     fn open_file(&self, path: &Path) -> Result<(), Unavailable>;
+    /// Whether [`Opener::bring_forward`] does anything on this system.
+    fn brings_forward(&self) -> bool;
+    /// Brings the window of the browser that started the relay `relay` (its process id) before the other programs'
+    /// ones, where the browser itself is refused that (Windows); true when it is there.
+    fn bring_forward(&self, relay: i32) -> bool;
 }
 
 /// The system's file manager, default browser and default program ([`reveal`], [`open_address`], [`open_file`]).
@@ -288,6 +293,20 @@ impl Opener for SystemOpener {
 
     fn open_file(&self, path: &Path) -> Result<(), Unavailable> {
         open_file(path)
+    }
+
+    fn brings_forward(&self) -> bool {
+        cfg!(windows)
+    }
+
+    #[cfg(windows)]
+    fn bring_forward(&self, relay: i32) -> bool {
+        u32::try_from(relay).is_ok_and(windows::foreground::bring_forward)
+    }
+
+    #[cfg(not(windows))]
+    fn bring_forward(&self, _relay: i32) -> bool {
+        false
     }
 }
 

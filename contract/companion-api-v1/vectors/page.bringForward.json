@@ -1,0 +1,31 @@
+[
+  {
+    "request": {
+      "id": 141,
+      "method": "page.bringForward",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "id": 141,
+      "result": {},
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 142,
+      "method": "page.bringForward",
+      "params": {},
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "not-found",
+        "message": "this page claimed no opening a moment ago"
+      },
+      "id": 142,
+      "type": "error"
+    }
+  }
+]

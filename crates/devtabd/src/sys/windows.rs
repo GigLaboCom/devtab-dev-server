@@ -33,6 +33,7 @@
 
 #![allow(unsafe_code)]
 
+pub mod foreground;
 mod recycle;
 mod registry;
 

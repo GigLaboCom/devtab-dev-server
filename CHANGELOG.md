@@ -24,6 +24,10 @@ terminal.
   Firefox. After this update run `devtab init` again; `devtab doctor` says so too. On Linux a Firefox from a Snap or a
   Flatpak is not registered. On Windows a Firefox from the Microsoft Store is not registered either
   ([docs/guide/browser.md](docs/guide/browser.md)).
+- Fixed, on Windows: an open Firefox stayed behind the other windows when `devtab open`, "Open with" or the menu bar
+  opened a file or a scratch in it, and after `devtab open` in a terminal any browser did. With a page that can ask for
+  it, the companion now brings the browser's window forward, unless Bring this window to the front is off
+  ([docs/guide/browser.md](docs/guide/browser.md#the-browsers-window-comes-to-the-front)).
 - Changed: removing a project on the page, and deleting a scratch there, takes it out of the page's profile; it leaves
   the companion when no other profile holds it. `devtab remove` without `--profile` still removes it everywhere.
   `devtab profile clear` empties a profile no longer used of what the others have.
@@ -48,7 +52,7 @@ terminal.
   `projects.changed`, `scratch.changed` and the count of `terminal.changed` go only to the pages they concern. A page that
   sends no `profile` in `hello` works as before. `project.chooseFolder`, the event `project.folderChosen` that says how its
   window ended, and `companion.state.folderWindow` with the event `companion.folderWindow`: whether there is a window.
-  `address` in `hello`, which only the extension in Firefox sends.
+  `address` in `hello`, which only the extension in Firefox sends. `page.bringForward`, only on Windows.
 - The menu bar program stands on GPUI 0.3.0 and gpui-component 1.1.0 (before: `gpui-pre` 0.3.12 and 0.10.0). Its menu
   and windows are the same.
 

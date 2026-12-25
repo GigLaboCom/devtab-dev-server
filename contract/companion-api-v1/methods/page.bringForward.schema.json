@@ -1,0 +1,19 @@
+{
+  "method": "page.bringForward",
+  "params": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "No parameters.",
+    "title": "NoParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Brings the front window of the page's browser before the other programs' windows, for an opening this page just claimed: call it after `openFile.claim` and after asking the browser itself (`windows.update {focused}`). Offered only where the system refuses the browser that (Windows). Once for each opening and within a few seconds of it, else `not-found`; not for one the page asked for (`terminal.openPath`). A refusal of the system is no error."
+}

@@ -127,6 +127,30 @@ pub fn page_activity(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     to_value(&Empty {})
 }
 
+/// The method that brings the page's browser forward, offered where the browser is refused that ([`crate::sys::Opener`]).
+pub const BRING_FORWARD: &str = "page.bringForward";
+
+/// How long after an opening was made the browser of the page that claimed it may still come forward: later the person
+/// may be busy with another program. (A browser that is started for the opening comes forward by itself.)
+const FORWARD_WITHIN_MS: u64 = 5_000;
+
+/// Once for an opening, and only for the connection that claimed it: a page cannot take the foreground by itself.
+pub fn bring_forward(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let NoParams {} = params(raw)?;
+    let opened = lock(&call.conn.forward).take();
+    let now = call.sup.clock.now_ms();
+    if opened.is_none_or(|at| now.saturating_sub(at) >= FORWARD_WITHIN_MS) {
+        return Err(ErrorBody::new(
+            ErrorCode::NotFound,
+            "this page claimed no opening a moment ago",
+        ));
+    }
+    if !call.sup.opener().bring_forward(call.conn.relay) {
+        tracing::info!("the system did not let the browser's window come forward");
+    }
+    to_value(&Empty {})
+}
+
 pub fn pending(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let NoParams {} = params(raw)?;
     let holder = call.sup.holder(&call.conn);
@@ -154,6 +178,7 @@ pub fn claim(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let pending = sup.claim_open(&p.token, call.conn.origin().as_deref(), &|target| {
         sup.sees_target(&holder, target)
     })?;
+    *lock(&call.conn.forward) = (!pending.by_page).then_some(pending.created_ms);
     let gone = || ErrorBody::new(ErrorCode::NotFound, "the file is no longer open");
     let claimed = match pending.target {
         Target::File(id) => {

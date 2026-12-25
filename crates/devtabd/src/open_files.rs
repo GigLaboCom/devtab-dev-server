@@ -163,6 +163,8 @@ pub struct Pending {
     pub origin: Option<String>,
     pub line: Option<u32>,
     pub column: Option<u32>,
+    /// A page asked for it itself (`terminal.openPath`): its browser is in front already.
+    pub by_page: bool,
 }
 
 #[derive(Default)]
@@ -917,6 +919,7 @@ impl Supervisor {
                 origin: Some(origin.to_owned()),
                 line,
                 column,
+                by_page: true,
             });
         });
         Ok(token)
@@ -1044,6 +1047,7 @@ impl Supervisor {
                 origin: None,
                 line,
                 column,
+                by_page: false,
             });
         });
         ready(target);
@@ -1174,6 +1178,7 @@ impl Supervisor {
                 origin: None,
                 line: None,
                 column: None,
+                by_page: false,
             });
         });
         if self.send_open_requested(&conn, &token) {
