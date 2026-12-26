@@ -713,6 +713,7 @@ impl Watching {
                 config
                     .projects
                     .iter()
+                    .filter(|p| config.not_understood(p).is_none())
                     .map(|p| (p.id.clone(), p.root.clone()))
                     .collect()
             } else {

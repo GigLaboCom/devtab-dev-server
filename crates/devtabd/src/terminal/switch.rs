@@ -5,6 +5,7 @@
 //! the pause of writing (`crate::pause`).
 
 use devtab_companion_api::admin::TerminalPosition;
+use devtab_companion_api::later::Word;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -41,13 +42,23 @@ impl SetBy {
     }
 }
 
-/// The position as kept in `terminal.json`, and nothing else.
+/// Who set it, from a file: a later version's word is nobody this version knows, and changes nothing else.
+pub fn set_by<'de, D: serde::Deserializer<'de>>(from: D) -> Result<SetBy, D::Error> {
+    Ok(Word::<SetBy>::deserialize(from)?
+        .known()
+        .copied()
+        .unwrap_or(SetBy::Default))
+}
+
+/// The position as kept in `terminal.json`, and nothing else: anything more in it may be a restriction of a later
+/// version, so the terminal is off until the person sets the position again, which writes the file anew.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Chosen {
     pub position: TerminalPosition,
     /// Milliseconds since the epoch; 0 for the default.
     pub since_ms: u64,
+    #[serde(deserialize_with = "set_by")]
     pub by: SetBy,
 }
 
@@ -360,5 +371,19 @@ mod tests {
         let s = switch.set(TerminalPosition::Watch, SetBy::Terminal, 3);
         assert!(s.changed && s.warning.is_some());
         assert_eq!(switch.current().position, TerminalPosition::Watch);
+    }
+
+    #[test]
+    fn who_set_it_may_be_a_later_version_s_word() {
+        let dir = Dir::new("later-by");
+        std::fs::write(
+            dir.file(),
+            br#"{"position":"allow","sinceMs":7,"by":"a-later-one"}"#,
+        )
+        .unwrap();
+        let (switch, problem) = TerminalSwitch::load(dir.file());
+        assert_eq!(problem, None);
+        assert_eq!(switch.current().position, TerminalPosition::Allow);
+        assert_eq!(switch.current().by, SetBy::Default);
     }
 }

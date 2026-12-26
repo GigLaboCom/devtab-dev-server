@@ -1356,9 +1356,10 @@ fn handshake_paragraph(s: &mut String) {
          frame invalid, as any frame. Send it in every `hello`: the page's languages are the truth, and its names \
          follow the page's language.\n\n\
          `profile` (optional; older pages omit it) says that the page can ask the person which browser profile it is, \
-         and carries the name the person gave it (see Browser profiles). An older companion refuses a `hello` with a \
-         field it does not know (`invalid-params`, and the connection closes): connect again without the field, and \
-         send it again once `welcome.limits` has `maxProfileNameChars`.\n\n\
+         and carries the name the person gave it (see Browser profiles). A field of `hello` this \
+         companion does not know is passed over. A companion up to 0.3.0 refuses a `hello` with one \
+         (`invalid-params`, and the connection closes): connect again without the field, and send it again once \
+         `welcome.limits` has `maxProfileNameChars`.\n\n\
          `address` (Firefox only) is the address of the extension's pages, `runtime.getURL('')`: \
          `moz-extension://<uuid>/`, another in every browser profile, so the companion cannot make it from the \
          extension's id. It keeps the last ones, and starts Firefox on one when an opening finds no page connected (see \

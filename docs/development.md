@@ -259,6 +259,42 @@ On Linux and Windows CI compiles everything, the tests included, and runs clippy
 It builds the menu bar program on every system, so on Linux it needs the desktop's development packages
 ([linux.md](linux.md#building)); on Windows the MSVC tools build it as they build the rest.
 
+## Compatibility
+
+```sh
+script/compatibility
+```
+
+Any two versions with the same major number understand each other (0.x counts as one): a newer one reads everything an
+older one wrote, an older one leaves out what it does not know, says so and keeps it, and a page and a companion of
+different versions work together, each without what the other lacks. The rule, and what it asks of a change, is in
+`AGENTS.md`; this is how it is checked.
+
+- `compatibility/releases.toml` is the one list of the released versions. The script fails while a published release is
+  not in it.
+- `compatibility/config/` holds, for each release, everything a person could have in `config.toml` with it, and in
+  `next.toml` the same of this tree. The tests of `crates/devtabd/src/config/later.rs` read every record, put a word of
+  a later version at every place of `next.toml`, and hold what this version writes by itself to the names in the records
+  of the releases that refuse an unknown one.
+- `script/compatibility` downloads the archives of every release (checked against the `SHA256SUMS` whose own sum is in
+  the list) and runs them with this tree's programs on one state: a project, its history and labels, scratches, commit
+  messages, the terminal, the browser profile. Each release starts on its record. A state made by each release is read
+  by this version with nothing lost, and, from 0.2.0 on, by that release again, there and back; so is a state this
+  version made. Then every state file gets a word of a later version, which has to be there after this version has
+  written the file. Each version runs in a throwaway home (`scripts/compatibility/world.py`), beside a companion in use
+  and without touching it.
+- It also compares the page's API of each release (`contract/`, from its tag) with this tree's: what an older page sends
+  is taken, what it reads is there, and what this page sends to an older companion that does not take it is in
+  `compatibility/additions.txt` with what happens then. `script/compatibility --api` does this part alone.
+
+CI runs it on Linux for every pull request, and the release workflow with the draft's own programs before anything is
+published.
+
+Right after a release is published, in a commit of its own: copy `compatibility/config/next.toml` to
+`compatibility/config/<version>.toml` when it differs from the last record, and add the version to
+`compatibility/releases.toml` with the sum of its `SHA256SUMS` (`shasum -a 256 SHA256SUMS`), `reads-newer = true` and
+`refuses-unknown = false`. Until then CI is red.
+
 ## The server inside `devtabd`
 
 `openidea-server` 0.1.44 (Apache-2.0, [OpenIDEA](https://github.com/l0ng-ai/openidea)) is built from its source as part
@@ -631,7 +667,7 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 ```
 
 `v<major>.<minor>.<patch>` is a release, `v<major>.<minor>.<patch>-beta.<n>` a pre-release (marked so on GitHub).
-`.github/workflows/release.yml` then runs five jobs:
+`.github/workflows/release.yml` then runs six jobs:
 
 1. **secrets** — the tag is the workspace's version and has its changelog section; no secret in the history
    (gitleaks). The run's summary says what the builds are given.
@@ -646,8 +682,10 @@ git tag -a v0.2.0 -m "0.2.0" && git push origin v0.2.0
 4. **install-smoke** — on `macos-15` and `ubuntu-24.04`: the draft's `install.sh` run with the draft's archives
    (`DEVTAB_INSTALL_FROM`) in a temporary home with `--no-init`, twice, `devtab --version` checked, then
    `devtab uninstall` (`scripts/release/install/smoke.sh`). When it fails nothing is published.
-5. **publish-update** — in the Environment `releases`, after install-smoke: the update (below), then, last and always,
-   the draft becomes the published release.
+5. **compatibility** — on `ubuntu-24.04`: the draft's programs with those of every released version on one state
+   (`script/compatibility`, "Compatibility" above). When one does not read what the other wrote nothing is published.
+6. **publish-update** — in the Environment `releases`, after both: the update (below), then, last and always, the draft
+   becomes the published release. Then the version goes into `compatibility/releases.toml` ("Compatibility").
 
 Where a release stands, from which commit, who built what, whether it is signed and notarized, whether the update went
 out, and what to do next:
@@ -696,7 +734,7 @@ scripts/release/import/put.sh <the kept set> --go
 
 It checks the set against the draft and uploads it as `incoming-…`; `--go` runs the workflow from the tag. The
 workflow checks everything again, attests the archives as imported, puts them on the draft under their own names
-itself, writes `install.sh` and `SHA256SUMS` anew, and goes on through install-smoke and publish-update.
+itself, writes `install.sh` and `SHA256SUMS` anew, and goes on through install-smoke, compatibility and publish-update.
 
 **Who may.** `scripts/release/import/builders` names each builder: a name, the Apple team, the public half of an
 Ed25519 key (`ssh-keygen -t ed25519 -N '' -C '' -f <file outside the repository>`). The table counts as it stands at

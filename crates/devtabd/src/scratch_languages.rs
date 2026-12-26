@@ -21,7 +21,7 @@ use std::sync::{Mutex, PoisonError};
 const STORE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Stored {
     version: u32,
     /// When a page sent it (ms since the epoch).

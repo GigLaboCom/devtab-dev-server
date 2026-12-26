@@ -14624,17 +14624,17 @@ mod profiles {
         assert_eq!(h.server.calls(), Vec::<String>::new());
     }
 
-    /// A field `hello` does not know — here one of a later version, as `profile` is for the version before this one —
-    /// closes the connection, and the page's next `hello` without it is welcomed.
+    /// A `profile` that does not read closes the connection, also beside what a later version says; the page's next
+    /// `hello` without it is welcomed.
     #[test]
-    fn a_hello_with_what_this_version_does_not_know_is_refused_and_leaves_no_profile() {
+    fn a_hello_with_a_profile_that_does_not_read_is_refused_and_leaves_no_profile() {
         let h = Harness::new("profile-hello");
         let install = "11111111-aaaa-4aaa-8aaa-111111111111";
         for (n, (field, value)) in [
-            ("later", json!({})),
+            ("extension", json!(1)),
             ("profile", json!("Work")),
             ("profile", json!({"name": 1})),
-            ("profile", json!({"id": "b_aaaaaaaaaa"})),
+            ("profile", json!({"name": 1, "id": "b_aaaaaaaaaa"})),
             ("profile", json!({"namedMs": -1})),
         ]
         .into_iter()
@@ -14647,8 +14647,7 @@ mod profiles {
                 900 * 1024,
                 Some(false),
             ));
-            let mut hello =
-                json!({"type": "hello", "extension": "test", "api": [1], "install": install});
+            let mut hello = json!({"type": "hello", "extension": "test", "api": [1], "install": install, "later": {}});
             hello[field] = value;
             for (frame, flow) in [
                 (
@@ -14677,6 +14676,40 @@ mod profiles {
                 .unwrap()
                 .len(),
             1
+        );
+    }
+
+    /// What a later version's page says besides changes nothing of who it is: a new number has chosen no profile and
+    /// sees no project, however it says more.
+    #[test]
+    fn a_hello_of_a_later_version_is_a_page_of_its_profile_as_any() {
+        let h = Harness::new("profile-hello-later");
+        let (_first, _second) = pages(&h);
+        let later = h.page_with(
+            4,
+            Some(EXTENSION),
+            json!({"type": "hello", "extension": "test", "api": [1], "later": {},
+                "install": "33333333-cccc-4ccc-8ccc-333333333333",
+                "profile": {"name": "Work", "id": "b_aaaaaaaaaa"}}),
+        );
+        assert_eq!(
+            call(
+                &later,
+                "file.read",
+                json!({"project": PROJECT, "path": "src/main.rs"})
+            )
+            .0,
+            "profile-not-chosen"
+        );
+        later.result("profile.choose", json!({}));
+        assert_ne!(
+            call(
+                &later,
+                "file.read",
+                json!({"project": PROJECT, "path": "src/main.rs"})
+            )
+            .0,
+            "ok"
         );
     }
 

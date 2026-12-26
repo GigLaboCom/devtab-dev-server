@@ -29,7 +29,7 @@ pub fn backoff_ms(failures: u32) -> u64 {
 
 /// `server-failures.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct Record {
     /// Failures in a row.
     failures: u32,

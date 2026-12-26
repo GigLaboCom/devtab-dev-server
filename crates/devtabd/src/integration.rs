@@ -411,7 +411,6 @@ impl Registrar for CommandRegistrar {
 
 /// What `on` put into the system, as recorded in `integration.json`, and whether links were stopped by cancels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Record {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,16 +420,21 @@ pub struct Record {
     /// Three cancels in a row within ten minutes turned links off, until `devtab integrate on url`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub url_stopped: bool,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The helper `on` copied: where, the folders it made for it (outermost first), and whether it registered it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Placed {
     pub item: PathBuf,
     #[serde(default)]
     pub created: Vec<PathBuf>,
     pub registered: bool,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Record {
@@ -905,6 +909,7 @@ impl Supervisor {
             item: placed.clone(),
             created,
             registered: true,
+            other: serde_json::Map::new(),
         });
         if bundle == LINK && why == Placing::On {
             record.url_stopped = false;
@@ -983,6 +988,7 @@ impl Supervisor {
             item: roots.placed(bundle),
             created: Vec::new(),
             registered: true,
+            other: serde_json::Map::new(),
         });
         let mut done = Vec::new();
         let mut kept_folders = Vec::new();
@@ -1426,5 +1432,37 @@ mod tests {
             normalise_types(&["*".into()]).unwrap(),
             Some(vec!["*".to_owned()])
         );
+    }
+
+    #[test]
+    fn the_record_of_a_later_version_keeps_what_it_says() {
+        let dir = std::env::temp_dir().join(format!("devtabd-record-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("integration.json");
+        let mut record = Record {
+            version: RECORD_VERSION,
+            ..Record::default()
+        };
+        *record.slot(LINK) = Some(Placed {
+            item: dir.join("Helper"),
+            created: vec![dir.clone()],
+            registered: true,
+            other: serde_json::Map::new(),
+        });
+        let mut file = serde_json::to_value(&record).unwrap();
+        file["later"] = serde_json::json!({"item": "x"});
+        for (_, slot) in file.as_object_mut().unwrap() {
+            if slot.get("item").is_some_and(|i| i != "x") {
+                slot["later"] = serde_json::json!(1);
+            }
+        }
+        std::fs::write(&path, file.to_string()).unwrap();
+        let read = Record::load(&path);
+        assert_eq!(read.get(LINK).unwrap().item, dir.join("Helper"));
+        read.save(&path).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written, file);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

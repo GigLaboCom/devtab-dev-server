@@ -195,6 +195,16 @@ reason (it did not start properly, the system did not restart it, its files coul
 installation was interrupted); `devtab update` installs it again only if you ask, and once it runs it is no longer
 listed. A later version is offered as usual.
 
+### An older version on a newer one's files
+
+Whichever way an older version comes back — taken back as above, or installed by you — it reads what the newer one
+wrote. What it does not know it leaves out, names in `devtab doctor` and leaves in the file, so after the next update
+everything is in place. When the unknown word may be a restriction, the older version is the stricter one: a project
+with it is listed and not opened, and a trusted folder with it is not trusted, until the companion is updated.
+
+Versions 0.2.0 and 0.3.0 cannot do this yet: they do not use a settings file with a word they do not know. The newer
+version writes them none by itself; a setting it added and you changed is one. Set it back before going back to them.
+
 ## On each system
 
 | | macOS | Linux | Windows |

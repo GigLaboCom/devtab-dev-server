@@ -32,6 +32,8 @@
 # install-smoke runs the draft's install.sh on macOS and Linux with the draft's archives, in a temporary home and
 # without `devtab init` (scripts/release/install/smoke.sh): when it fails, nothing is published, and releases/latest
 # stays the release before. An imported arm64 archive was tried so on the Mac that built it, which its statement says.
+# compatibility runs the draft's Linux programs with those of every released version on one state, there and back
+# (script/compatibility): when one of them does not read what the other wrote, nothing is published either.
 #
 # The update, publish-update, runs in the Environment `releases`, which only tags v* may use. With its three secrets
 # (RELEASES_PUBLISH_TOKEN, DEVTAB_UPDATE_SIGNING_KEY, DEVTAB_UPDATE_SIGNING_KEY_PASSWORD) each archive of the draft,
@@ -508,17 +510,46 @@ jobs:
           echo "The install script of $TAG installs it on $RUNNER_OS, again over itself, and devtab uninstall removes" \
             "it." >> "$GITHUB_STEP_SUMMARY"
 
+  # The draft's programs with those of every released version (docs/development.md, "Compatibility"): what an older one
+  # wrote is all there, what the new one writes the older one reads, and the page's API of each release still holds.
+  compatibility:
+    name: compatibility
+    needs: release
+    if: >-
+      !cancelled() && needs.release.result == 'success' && needs.release.outputs.held == 'false' &&
+      needs.release.outputs.state != 'published'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # A draft and its files are seen only with write access.
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The draft's Linux programs
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release --pattern 'devtab-*-linux-x86_64.tar.gz'
+          mkdir new
+          tar -xzf release/devtab-*-linux-x86_64.tar.gz -C new --strip-components 1
+      - run: script/compatibility --new new/bin
+
   # The update (docs/development.md, "Releasing"): each archive's signed statement as <archive>.update on the release
   # and on the release service, read back and verified; then the draft is published. Never while the release waits; of
   # a published release, only its update again.
   publish-update:
     name: publish-update
-    needs: [release, install-smoke]
-    # Only when the install script installed on every system it is tried on.
+    needs: [release, install-smoke, compatibility]
+    # Only when the install script installed on every system it is tried on, and every released version and this one
+    # read each other's state.
     if: >-
       !cancelled() && needs.release.result == 'success' && needs.release.outputs.held == 'false' &&
-      (needs.install-smoke.result == 'success' ||
-      (needs.release.outputs.state == 'published' && needs.install-smoke.result == 'skipped'))
+      ((needs.install-smoke.result == 'success' && needs.compatibility.result == 'success') ||
+      (needs.release.outputs.state == 'published' && needs.install-smoke.result == 'skipped' &&
+      needs.compatibility.result == 'skipped'))
     # Its OpenSSL 3 signs and verifies Ed25519 with an encrypted key (scripts/release/update/sign.sh).
     runs-on: ubuntu-24.04
     # Only tags v* may use the Environment (its rule): no branch reaches the signing key.

@@ -208,9 +208,18 @@ pub fn run(layout: &Layout, echo: bool, startup: Startup) -> Result<(), String> 
     sup.set_server_line_separator(line_separator);
     sup.set_login_shell(env::capture::login_shell());
     let config_read = config_problem.is_none();
+    let kept_for_later = state::lock(&sup.config).rest.problems().to_vec();
+    for problem in kept_for_later {
+        tracing::warn!("{problem}");
+        sup.add_problem(problem);
+    }
     if let Some(problem) = config_problem {
         tracing::warn!("config.toml was not used; starting without projects");
-        sup.add_problem(problem);
+        // The next change writes a new file over it.
+        sup.add_problem(match config::keep_unread(layout) {
+            Ok(kept) => format!("{problem}. It is kept as {kept}"),
+            Err(e) => format!("{problem}. A copy of it could not be kept: {e}"),
+        });
         // Which projects are remembered is not known: the history's report forgets none of them.
         sup.history_report.keep_every_project();
     }

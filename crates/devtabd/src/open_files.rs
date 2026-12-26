@@ -22,6 +22,7 @@ use crate::profiles::{Holder, Thing};
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::Opened;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::later::Listed;
 use devtab_companion_api::methods::{FileMode, OpenedVia, ReadReason};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -123,11 +124,14 @@ impl FileEntry {
     }
 }
 
+/// `open-files.json`. An entry with anything this version does not know is not offered to the page — it may be a
+/// restriction — and stays in the file.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Stored {
     version: u32,
-    files: Vec<FileEntry>,
+    files: Listed<FileEntry>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What an opening shows.
@@ -170,7 +174,9 @@ pub struct Pending {
 #[derive(Default)]
 struct State {
     loaded: bool,
-    files: Vec<FileEntry>,
+    files: Listed<FileEntry>,
+    /// Keys of a later version in the file, kept.
+    other: serde_json::Map<String, serde_json::Value>,
     pending: Vec<Pending>,
     /// When the recent openings were made (for `limits.opensPerTenSeconds`).
     opens: VecDeque<u64>,
@@ -226,11 +232,11 @@ impl OpenFiles {
         let mut state = lock(&self.state);
         if !state.loaded {
             state.loaded = true;
-            state.files = std::fs::read_to_string(&self.path)
+            (state.files, state.other) = std::fs::read_to_string(&self.path)
                 .ok()
                 .and_then(|t| serde_json::from_str::<Stored>(&t).ok())
                 .filter(|s| s.version == STORE_VERSION)
-                .map_or_default(|s| s.files);
+                .map_or_default(|s| (s.files, s.other));
             state
                 .files
                 .retain(|f| valid_id(&f.id) && f.path.is_absolute());
@@ -238,10 +244,21 @@ impl OpenFiles {
         f(&mut state)
     }
 
-    fn persist(&self, files: &[FileEntry]) {
+    fn persist(&self, state: &mut State) {
+        // A file opened again by the person is this version's entry now.
+        let State { files, .. } = state;
+        let opened: Vec<String> = files
+            .iter()
+            .map(|f| f.path.to_string_lossy().into_owned())
+            .collect();
+        files.later.retain(|raw| {
+            let path = raw.get("path").and_then(serde_json::Value::as_str);
+            !opened.iter().any(|o| Some(o.as_str()) == path)
+        });
         let stored = Stored {
             version: STORE_VERSION,
-            files: files.to_vec(),
+            files: state.files.clone(),
+            other: state.other.clone(),
         };
         if let Ok(text) = serde_json::to_string_pretty(&stored) {
             let _ = crate::dirs::write_private(&self.path, text.as_bytes());
@@ -261,7 +278,7 @@ impl OpenFiles {
     /// Every open file, the most recently opened first (of two opened at the same moment, the later one: the list
     /// keeps the order of the openings).
     pub fn list(&self) -> Vec<FileEntry> {
-        let mut files = self.with(|s| s.files.clone());
+        let mut files = self.with(|s| s.files.to_vec());
         files.sort_by_key(|f| f.opened_ms);
         files.reverse();
         files
@@ -273,7 +290,7 @@ impl OpenFiles {
             let entry = s.files.iter_mut().find(|f| f.id == id)?;
             change(entry);
             let out = entry.clone();
-            self.persist(&s.files);
+            self.persist(s);
             Some(out)
         })
     }
@@ -283,12 +300,12 @@ impl OpenFiles {
         self.with(|s| {
             let (gone, kept): (Vec<FileEntry>, Vec<FileEntry>) =
                 s.files.drain(..).partition(|f| which(f));
-            s.files = kept;
+            *s.files = kept;
             s.pending.retain(
                 |p| !matches!(&p.target, Target::File(id) if gone.iter().any(|g| &g.id == id)),
             );
             if !gone.is_empty() {
-                self.persist(&s.files);
+                self.persist(s);
             }
             gone
         })
@@ -506,13 +523,13 @@ pub fn via_name(via: OpenedVia) -> &'static str {
 impl Supervisor {
     /// The setting for open files that run by themselves.
     pub fn executes_policy(&self) -> FileMode {
-        lock(&self.config).files.executes
+        lock(&self.config).files.in_effect()
     }
 
     /// The mode of an open file now ([`FileEntry::effective`] under the settings of `config.toml`).
     pub fn file_mode(&self, entry: &FileEntry) -> (FileMode, Option<ReadReason>) {
         let config = lock(&self.config);
-        entry.effective(config.files.executes, &config.secrets.effective())
+        entry.effective(config.files.in_effect(), &config.secrets.effective())
     }
 
     /// An open file, after checking that it is still the one opened: one replaced, moved or become a symlink falls
@@ -1015,7 +1032,7 @@ impl Supervisor {
         self.open_files.with(|s| {
             s.files.retain(|f| f.id != entry.id);
             s.files.push(entry);
-            self.open_files.persist(&s.files);
+            self.open_files.persist(s);
         });
         Ok(kept)
     }
@@ -1234,5 +1251,54 @@ mod tests {
         assert_eq!(encode_like("a\nb\n", b"1\r\n2\n3\n"), b"a\nb\n");
         assert_eq!(text_of(b"\xEF\xBB\xBFx\r\ny"), ("x\ny".to_owned(), true));
         assert!(!text_of(b"caf\xe9").1);
+    }
+
+    #[test]
+    fn an_open_file_of_a_later_version_is_not_offered_and_stays_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("devtabd-open-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("open-files.json");
+        let entry = |id: &str, name: &str| {
+            serde_json::to_value(FileEntry {
+                id: id.into(),
+                path: dir.join(name),
+                dev: 1,
+                ino: 2,
+                mode: FileMode::Edit,
+                reason: None,
+                secret: false,
+                executes: false,
+                via: OpenedVia::Terminal,
+                opened_ms: 3,
+            })
+            .unwrap()
+        };
+        let mut later = entry("f_abcdefgh24", "b.txt");
+        later["onlyUntil"] = serde_json::json!(5);
+        let file = serde_json::json!({
+            "version": STORE_VERSION,
+            "files": [entry("f_abcdefgh23", "a.txt"), later],
+            "later": true,
+        });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let files = OpenFiles::new(path.clone());
+        assert_eq!(files.list().len(), 1);
+        assert!(files.get("f_abcdefgh24").is_none());
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        files.update("f_abcdefgh23", |_| ()).unwrap();
+        assert_eq!(read(), file);
+        // The person opens that very file again with this version: its own entry takes the place.
+        files.with(|s| {
+            let mut own = s.files[0].clone();
+            own.id = "f_abcdefgh25".into();
+            own.path = dir.join("b.txt");
+            s.files.push(own);
+            files.persist(s);
+        });
+        assert_eq!(read()["files"].as_array().unwrap().len(), 2);
+        assert_eq!(files.list().len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

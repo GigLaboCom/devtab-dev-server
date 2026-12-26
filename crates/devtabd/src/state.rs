@@ -973,16 +973,23 @@ impl Supervisor {
                 .iter()
                 .map(|p| p.id.clone())
                 .chain(config.removed.iter().map(|r| r.id.clone()))
+                // A later version's word on what to keep: nothing is deleted by this one's understanding of it.
+                .filter(|id| !config.rest.history_unread(Some(id)))
                 .map(|id| {
                     let keep = effective(&config.history, Some(&id)).keep();
                     (id, keep)
                 })
                 .collect();
-            (ids, effective(&config.history, None).keep())
+            let files = (!config.rest.history_unread(None))
+                .then(|| effective(&config.history, None).keep());
+            (ids, files)
         };
         for (id, keep) in ids {
             self.history.retain(self, &id, keep);
         }
+        let Some(files) = files else {
+            return;
+        };
         for f in self.open_files.list() {
             run(self, &f.id, files);
         }
@@ -1071,6 +1078,15 @@ impl Supervisor {
                     .to_owned(),
             );
         }
+        let unread: std::collections::HashSet<String> = {
+            let config = lock(&self.config);
+            config
+                .projects
+                .iter()
+                .filter(|p| config.not_understood(p).is_some())
+                .map(|p| p.id.clone())
+                .collect()
+        };
         all.extend(
             lock(&self.project_problems)
                 .iter()
@@ -1079,6 +1095,8 @@ impl Supervisor {
                         format!(
                             "project {id} is not opened: {why}. The companion tries again within a minute"
                         )
+                    } else if unread.contains(id) {
+                        format!("project {id} is not opened: {why}")
                     } else {
                         format!(
                             "project {id} is not opened: {why}. Remove that from the file; the companion opens \
@@ -1108,9 +1126,20 @@ impl Supervisor {
         )
     }
 
-    /// Checks the project's settings layer (S8) against the history's values in effect for it; records or clears its
-    /// problem. True when it may be opened.
+    /// Whether the project may be opened: `config.toml` holds nothing about it this version does not understand
+    /// (`Config::not_understood`), and its settings layer (S8) agrees with the history's values in effect for it.
+    /// Records or clears its problem.
     pub(crate) fn layer_allows(&self, entry: &ProjectEntry) -> bool {
+        let not_understood = lock(&self.config).not_understood(entry);
+        if let Some(why) = not_understood {
+            if lock(&self.project_problems)
+                .insert(entry.id.clone(), why.clone())
+                .is_none()
+            {
+                tracing::warn!("{} not opened: {why}", entry.id);
+            }
+            return false;
+        }
         let keep =
             crate::snapshots::retention::effective(&lock(&self.config).history, Some(&entry.id))
                 .keep();
@@ -1151,12 +1180,20 @@ impl Supervisor {
         lock(&self.config).secrets.effective()
     }
 
-    /// The project a call names, or `not-found` (also for a project whose folder is missing).
+    /// The project a call names, or `not-found` (also for a project whose folder is missing, and for one that has
+    /// settings of a later version: they may be a restriction, so nothing of it is read, written or run).
     pub fn project(&self, id: &str) -> Result<ProjectCtx, ErrorBody> {
         let missing = || ErrorBody::new(ErrorCode::NotFound, "no such project");
         let (entry, class, via) = {
             let config = lock(&self.config);
             let entry = config.project(id).cloned().ok_or_else(missing)?;
+            if config.not_understood(&entry).is_some() {
+                return Err(ErrorBody::new(
+                    ErrorCode::NotFound,
+                    "the project is not opened: config.toml has settings of it that this version of the companion \
+                     does not know; see `devtab doctor`",
+                ));
+            }
             let e = classes::effective(&entry, &config.locations);
             (entry, e.class, e.via)
         };

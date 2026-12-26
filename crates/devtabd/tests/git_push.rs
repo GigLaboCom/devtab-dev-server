@@ -442,6 +442,7 @@ fn removing_the_trusted_folder_that_made_a_project_writable_forgets_its_permissi
             mode: devtab_companion_api::methods::LocationMode::Write,
             created_ms: 0,
             created_via: devtab_companion_api::methods::CreatedVia::Terminal,
+            unread: false,
         });
     });
     h.git_isolated(true);

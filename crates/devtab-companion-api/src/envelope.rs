@@ -60,6 +60,50 @@ pub enum ClientFrame {
     Cancel { id: u64 },
 }
 
+impl ClientFrame {
+    /// A frame from the extension; `None` when it is not one. What a later extension's `hello` says besides is passed
+    /// over, and `welcome` says what the page may use; a part this companion knows and cannot read refuses the frame, as
+    /// ever: without its `profile` a page would be taken for one that has none. A call and a cancellation stay strict: a
+    /// word in them that is passed over could change what they do.
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        if let Ok(frame) = serde_json::from_slice(bytes) {
+            return Some(frame);
+        }
+        let mut sent: serde_json::Map<String, Value> = serde_json::from_slice(bytes).ok()?;
+        if sent.get("type").and_then(Value::as_str) != Some("hello") {
+            return None;
+        }
+        sent.retain(|part, _| HELLO.contains(&part.as_str()));
+        if let Some(profile) = sent.get_mut("profile") {
+            leave_known::<crate::profile::HelloProfile>(profile);
+        }
+        if let Some(Value::Array(languages)) = sent.get_mut("languages") {
+            for language in languages {
+                leave_known::<crate::scratch::ScratchLanguage>(language);
+            }
+        }
+        serde_json::from_value(Value::Object(sent)).ok()
+    }
+}
+
+/// The parts of `hello` (a test holds them to `ClientFrame::Hello`).
+const HELLO: [&str; 7] = [
+    "type",
+    "extension",
+    "api",
+    "install",
+    "languages",
+    "profile",
+    "address",
+];
+
+/// Leaves in an object the keys `T` has.
+fn leave_known<T: Deserialize<'static>>(value: &mut Value) {
+    if let Value::Object(map) = value {
+        map.retain(|key, _| crate::later::names::<T>().contains(&key.as_str()));
+    }
+}
+
 /// The relay's own first frame on `browser.sock`, before any frame of the extension: the extension's origin
 /// (in Firefox its id), which the relay checked against `host.toml`. Not part of the extension's API: the extension
 /// never sends it, and the
@@ -157,6 +201,72 @@ mod tests {
         let h: ClientFrame =
             serde_json::from_str(r#"{"type":"hello","extension":"1.4.0","api":[1]}"#).unwrap();
         assert!(matches!(h, ClientFrame::Hello { .. }));
+    }
+
+    #[test]
+    fn hello_of_a_later_extension_is_read_without_what_is_new_in_it() {
+        let sent = serde_json::json!({
+            "type": "hello", "extension": "0.9.0", "api": [1, 2],
+            "install": "0123456789abcdef",
+            "profile": {"name": "Work", "colour": "red"},
+            "languages": [{"id": "text", "label": "Text", "extensions": ["txt"], "icon": 3}],
+            "address": "moz-extension://01234567-89ab-4cde-8f01-23456789abcd/",
+            "later": {"a": 1},
+        });
+        let read = ClientFrame::read(sent.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            serde_json::to_value(read).unwrap(),
+            serde_json::json!({
+                "type": "hello", "extension": "0.9.0", "api": [1, 2],
+                "install": "0123456789abcdef",
+                "profile": {"name": "Work"},
+                "languages": [{"id": "text", "label": "Text", "extensions": ["txt"]}],
+                "address": "moz-extension://01234567-89ab-4cde-8f01-23456789abcd/",
+            })
+        );
+        // Every part is one of HELLO: one that is not would be passed over beside a later one.
+        let mut parts: Vec<&str> = sent
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        parts.retain(|p| *p != "later");
+        parts.sort_unstable();
+        let mut hello = HELLO;
+        hello.sort_unstable();
+        assert_eq!(parts, hello);
+        let every = ClientFrame::Hello {
+            extension: String::new(),
+            api: vec![1],
+            install: Some(String::new()),
+            languages: Some(vec![]),
+            profile: Some(crate::profile::HelloProfile::default()),
+            address: Some(String::new()),
+        };
+        assert_eq!(
+            serde_json::to_value(every)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .len(),
+            HELLO.len()
+        );
+        for not_read in [
+            r#"{"type":"hello","extension":"1","api":[1],"later":1,"profile":"Work"}"#,
+            r#"{"type":"hello","extension":"1","api":[1],"later":1,"profile":{"name":1}}"#,
+            r#"{"type":"hello","extension":"1","api":[1],"later":1,"address":{}}"#,
+            r#"{"type":"hello","extension":"1","api":[1],"later":1,"languages":[{"id":3}]}"#,
+            r#"{"type":"hello","api":[1]}"#,
+            r#"{"type":"hello","extension":"1","api":"1"}"#,
+            r#"{"type":"call","id":3,"method":"x","extra":1}"#,
+            r#"{"type":"cancel","id":3,"extra":1}"#,
+            r#"{"type":"later"}"#,
+            "[]",
+            "{",
+        ] {
+            assert_eq!(ClientFrame::read(not_read.as_bytes()), None, "{not_read}");
+        }
     }
 
     #[test]

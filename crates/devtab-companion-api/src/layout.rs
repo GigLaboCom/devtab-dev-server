@@ -250,8 +250,7 @@ pub fn connect_in(dir: &Path, name: &str) -> std::io::Result<crate::platform::ne
 }
 
 /// `host.toml`, written by `devtab install-host`: the origins the relay accepts and the manifests written.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HostConfig {
     /// `chrome-extension://<id>/` for each allowed extension.
     #[serde(default)]
@@ -267,6 +266,10 @@ pub struct HostConfig {
     /// outermost first: removed with them, each only when it is left empty; empty on the other systems.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registry_created: Vec<String>,
+    /// Keys of a later version, kept. Versions 0.2.0 and 0.3.0 do not use the file for a key they do not know, and then
+    /// no page connects: a new fact goes into a file of its own.
+    #[serde(flatten)]
+    pub other: toml::Table,
 }
 
 /// The text of a stop marker ([`Layout::stop_marker`], [`Layout::menu_bar_stop_marker`]; Windows): the sign-in it
@@ -360,5 +363,25 @@ mod tests {
         );
         assert_eq!(l.display(Path::new(r"D:\x")), r"D:\x");
         assert_eq!(l.display(Path::new(r"C:\Users\someone")), "~");
+    }
+
+    #[test]
+    fn a_later_version_s_host_toml_still_names_the_pages_and_keeps_its_words() {
+        let file =
+            "allowed_origins = [\"chrome-extension://a/\"]\nlater = 1\n\n[of-later]\na = \"b\"\n";
+        let host: HostConfig = toml::from_str(file).unwrap();
+        assert_eq!(host.allowed_origins, ["chrome-extension://a/"]);
+        let written: toml::Table = toml::from_str(&toml::to_string_pretty(&host).unwrap()).unwrap();
+        assert_eq!(written["later"], toml::Value::Integer(1));
+        assert_eq!(written["of-later"]["a"], toml::Value::String("b".into()));
+        // Versions 0.2.0 and 0.3.0 let no page connect when the file has any other key than these: a field added to
+        // the struct fails here.
+        let HostConfig {
+            allowed_origins: _,
+            manifests: _,
+            registry_keys: _,
+            registry_created: _,
+            other: _,
+        } = host;
     }
 }

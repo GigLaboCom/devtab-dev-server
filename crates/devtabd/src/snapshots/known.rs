@@ -8,6 +8,8 @@
 //! after the last time it saw a regular file (a symlink swapped in later and snapshotted by the server stays out).
 
 use crate::dirs::{ensure_private_dir, write_private};
+use devtab_companion_api::later::Word;
+use devtab_companion_api::methods::GapCause;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read as _};
@@ -23,21 +25,41 @@ pub const SEEN_SLACK_MS: u64 = 2_000;
 
 /// A stretch of time in which the companion did not watch the project, or — with `cause` — watched it while the
 /// system did not report every change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GapEntry {
     pub from: u64,
     pub to: u64,
     /// Files the reconciliation found changed or gone in it.
     pub paths: u64,
-    /// Why, when the companion was running (`lost-events`); absent for a stretch it did not watch. An earlier
-    /// version reads the entry without it, and drops it when it writes the file again.
+    /// Why, when the companion was running (`lost-events`); absent for a stretch it did not watch. A later version's
+    /// word reads as a stretch nobody watched, and stays in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cause: Option<devtab_companion_api::methods::GapCause>,
+    pub cause: Option<Word<GapCause>>,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl GapEntry {
+    pub fn new(from: u64, to: u64, paths: u64, cause: Option<GapCause>) -> Self {
+        Self {
+            from,
+            to,
+            paths,
+            cause: cause.map(Word::Known),
+            other: serde_json::Map::new(),
+        }
+    }
+
+    /// The cause, when this version knows it.
+    pub fn known_cause(&self) -> Option<GapCause> {
+        self.cause.as_ref().and_then(Word::known).copied()
+    }
 }
 
 /// The known state of one project.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Known {
     /// When the companion last watched the project: written every minute, when it stops watching, and after a
@@ -50,6 +72,9 @@ pub struct Known {
     pub tainted: BTreeSet<String>,
     /// Paths a reconciliation found gone (a "Deleted while away" point is kept once).
     pub gone: BTreeSet<String>,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Known {
@@ -130,7 +155,13 @@ impl KnownStore {
             .take(64 << 20)
             .read_to_string(&mut text)
             .ok()?;
-        serde_json::from_str(&text).ok()
+        serde_json::from_str(&text)
+            .inspect_err(|_| {
+                // Kept: it says which paths were once a symlink, whose history is never served.
+                let _ = std::fs::rename(&file, file.with_extension("json.bad"));
+                tracing::warn!("{project}: known.json did not parse; kept as known.json.bad");
+            })
+            .ok()
     }
 
     /// The known state of a project, if the companion has one.
@@ -202,12 +233,7 @@ mod tests {
             .update(p, |k| {
                 k.seen_ms = Some(7);
                 for i in 0..(MAX_GAPS + 5) {
-                    k.add_gap(GapEntry {
-                        from: i as u64,
-                        to: i as u64 + 1,
-                        paths: 0,
-                        cause: None,
-                    });
+                    k.add_gap(GapEntry::new(i as u64, i as u64 + 1, 0, None));
                 }
             })
             .unwrap();
@@ -227,16 +253,8 @@ mod tests {
     #[test]
     fn a_gap_says_its_cause_only_when_it_has_one() {
         use devtab_companion_api::methods::GapCause;
-        let away = GapEntry {
-            from: 1,
-            to: 2,
-            paths: 3,
-            cause: None,
-        };
-        let lost = GapEntry {
-            cause: Some(GapCause::LostEvents),
-            ..away
-        };
+        let away = GapEntry::new(1, 2, 3, None);
+        let lost = GapEntry::new(1, 2, 3, Some(GapCause::LostEvents));
         assert_eq!(
             serde_json::to_string(&away).unwrap(),
             "{\"from\":1,\"to\":2,\"paths\":3}"
@@ -270,5 +288,45 @@ mod tests {
             serde_json::to_value(&event).unwrap(),
             serde_json::json!({"from": 1, "to": 2, "paths": 3, "cause": "lost-events"})
         );
+    }
+
+    #[test]
+    fn what_a_later_version_wrote_does_not_lose_which_paths_were_symlinks() {
+        let dir = std::env::temp_dir().join(format!("devtabd-known-later-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = "p_abcdefgh23";
+        let store = KnownStore::new(dir.clone());
+        store
+            .update(p, |k| {
+                k.saw_other("link.txt");
+                k.add_gap(GapEntry::new(1, 2, 3, Some(GapCause::LostEvents)));
+            })
+            .unwrap();
+        let path = dir.join(p).join("known.json");
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let mut file = read();
+        file["later"] = serde_json::json!([1]);
+        file["gaps"][0]["cause"] = serde_json::json!("a-later-cause");
+        file["gaps"][0]["later"] = serde_json::json!(1);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let store = KnownStore::new(dir.clone());
+        store.update(p, |k| k.saw_regular("link.txt", 9)).unwrap();
+        let known = store.get(p).unwrap();
+        assert_eq!(known.deleted_served_until("link.txt"), None);
+        assert_eq!(known.gaps[0].known_cause(), None);
+        let written = read();
+        for part in ["later", "gaps", "tainted"] {
+            assert_eq!(written[part], file[part], "{part}");
+        }
+        // One that is no JSON any more is put aside, not written over.
+        std::fs::write(&path, "{").unwrap();
+        KnownStore::new(dir.clone())
+            .update(p, |k| k.seen_ms = Some(1))
+            .unwrap();
+        let aside = dir.join(p).join("known.json.bad");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "{");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

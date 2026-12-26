@@ -84,13 +84,8 @@ pub fn run(
             OnDisk::Folder => {}
         }
     }
-    let gap = GapEntry {
-        from: seen_ms,
-        to: now,
-        paths,
-        // A stretch nothing watched: no cause, as before.
-        cause: None,
-    };
+    // A stretch nothing watched: no cause, as before.
+    let gap = GapEntry::new(seen_ms, now, paths, None);
     let _ = source.known.update(&at.id, |k| {
         for rel in &regular {
             k.saw_regular(rel, now);
@@ -102,7 +97,7 @@ pub fn run(
             k.gone.insert(rel.clone());
         }
         if gap.to > gap.from {
-            k.add_gap(gap);
+            k.add_gap(gap.clone());
         }
         k.seen_ms = Some(now);
     });
@@ -121,7 +116,7 @@ pub fn run(
         from: gap.from,
         to: gap.to,
         paths: gap.paths,
-        cause: gap.cause,
+        cause: gap.known_cause(),
     }) {
         sup.hub.publish(&at.id, "history.gap", data);
     }

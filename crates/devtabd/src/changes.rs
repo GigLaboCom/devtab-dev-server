@@ -225,6 +225,7 @@ impl Supervisor {
         // A project that is no longer writable (or no longer added) loses its permissions to push (§6.9).
         crate::git::allow::forget_unwritable(&mut next);
         next.forget_unknown_history();
+        next.forget_unread();
         if next == *config {
             return Ok(out);
         }
@@ -1667,6 +1668,7 @@ fn add_location(
         mode,
         created_ms: now,
         created_via,
+        unread: false,
     });
     Ok(())
 }

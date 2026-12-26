@@ -311,12 +311,7 @@ fn close(
     match why {
         CheckWhy::Start(cause) => {
             if let Some(from) = seen_ms.filter(|from| now > *from) {
-                let gap = GapEntry {
-                    from,
-                    to: now,
-                    paths: recorded,
-                    cause: None,
-                };
+                let gap = GapEntry::new(from, now, recorded, None);
                 record_gap(sup, source, at, gap);
                 sup.history_report.gap(
                     &at.id,
@@ -336,12 +331,7 @@ fn close(
             if why == CheckWhy::Lost || recorded > 0 =>
         {
             let from = lost_from;
-            let gap = GapEntry {
-                from,
-                to: now,
-                paths: recorded,
-                cause: Some(ApiGapCause::LostEvents),
-            };
+            let gap = GapEntry::new(from, now, recorded, Some(ApiGapCause::LostEvents));
             record_gap(sup, source, at, gap);
             sup.history_report.lost_events(
                 &at.id,
@@ -360,13 +350,14 @@ fn close(
 
 /// Notes the gap in the project's known state and tells the pages subscribed to it (`history.gap`).
 fn record_gap(sup: &Supervisor, source: &CompanionSnapshots, at: &At, gap: GapEntry) {
-    let _ = source.known.update(&at.id, |k| k.add_gap(gap));
-    if let Ok(data) = serde_json::to_value(HistoryGap {
+    let told = serde_json::to_value(HistoryGap {
         from: gap.from,
         to: gap.to,
         paths: gap.paths,
-        cause: gap.cause,
-    }) {
+        cause: gap.known_cause(),
+    });
+    let _ = source.known.update(&at.id, |k| k.add_gap(gap));
+    if let Ok(data) = told {
         sup.hub.publish(&at.id, "history.gap", data);
     }
 }
