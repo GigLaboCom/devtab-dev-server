@@ -27,40 +27,13 @@ use super::{
 use devtab_companion_api::admin::{
     BrowserKind, ExtensionChannel, HistoryWatch, LineSeparator, LinkOutside, ServerGit, WhenClosed,
 };
+use devtab_companion_api::later::names;
 use devtab_companion_api::limits::Limits;
 use devtab_companion_api::methods::{CreatedVia, FileMode, LocationMode, ProjectClass, Via};
-use serde::de::{Deserialize, Deserializer, Error as _, Visitor};
-use std::cell::Cell;
+use serde::de::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use toml::{Table, Value};
-
-/// The names of a type's fields in the file, as `serde` declares them: never a list to keep by hand.
-pub(crate) fn names<T: Deserialize<'static>>() -> &'static [&'static str] {
-    struct Asked<'a>(&'a Cell<&'static [&'static str]>);
-    impl<'de> Deserializer<'de> for Asked<'_> {
-        type Error = serde::de::value::Error;
-        fn deserialize_struct<V: Visitor<'de>>(
-            self,
-            _name: &'static str,
-            fields: &'static [&'static str],
-            _visitor: V,
-        ) -> Result<V::Value, Self::Error> {
-            self.0.set(fields);
-            Err(Self::Error::custom("asked for its names only"))
-        }
-        fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Self::Error> {
-            Err(Self::Error::custom("not a struct"))
-        }
-        serde::forward_to_deserialize_any! {
-            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
-            unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
-        }
-    }
-    let fields = Cell::new(&[][..]);
-    let _ = T::deserialize(Asked(&fields));
-    fields.get()
-}
 
 type Names = fn() -> &'static [&'static str];
 

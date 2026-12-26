@@ -7,7 +7,7 @@
 //! (`[secrets]`), the scratches' folder (`[scratches]`), how the companion updates itself (`[update]`), the local
 //! history's term and size and who records the changes made outside the page (`[history]`). Versioned. The open
 //! files themselves are kept apart, in `open-files.json` (`crate::open_files`). What a later version wrote is kept
-//! (`later`), and what this one writes by itself every supported version reads (`tests/releases`).
+//! (`later`), and what this one writes by itself every supported version reads (`compatibility/config`).
 
 mod later;
 
