@@ -147,9 +147,9 @@ fn at_start_changed_new_and_gone_files_are_while_away_in_one_group_with_a_gap_as
     );
     let known = h.sup.history.known(PROJECT);
     assert_eq!(known.gaps.len(), 1);
-    let gap = known.gaps[0];
+    let gap = &known.gaps[0];
     assert_eq!(
-        (gap.from, gap.to, gap.paths, gap.cause),
+        (gap.from, gap.to, gap.paths, gap.known_cause()),
         (seen, now(&h), 3, None)
     );
     assert_eq!(known.seen_ms, Some(now(&h)));
@@ -268,7 +268,12 @@ fn a_check_for_lost_events_records_external_changes_and_a_gap_with_its_cause() {
     let gaps = h.sup.history.known(PROJECT).gaps;
     assert_eq!(gaps.len(), 1);
     assert_eq!(
-        (gaps[0].from, gaps[0].to, gaps[0].paths, gaps[0].cause),
+        (
+            gaps[0].from,
+            gaps[0].to,
+            gaps[0].paths,
+            gaps[0].known_cause()
+        ),
         (checked, now(&h), 2, Some(ApiGapCause::LostEvents))
     );
     let report = h.sup.history_report.file();
@@ -343,7 +348,10 @@ fn too_many_waiting_paths_are_forgotten_for_a_check_that_finds_every_change() {
         assert_eq!(of(&h, rel).len(), 1, "{rel}");
     }
     let gaps = h.sup.history.known(PROJECT).gaps;
-    assert_eq!(gaps.last().unwrap().cause, Some(ApiGapCause::LostEvents));
+    assert_eq!(
+        gaps.last().unwrap().known_cause(),
+        Some(ApiGapCause::LostEvents)
+    );
 }
 
 #[test]
@@ -413,7 +421,13 @@ fn the_hourly_check_runs_by_the_clock_and_not_after_another_check() {
     assert_eq!((p.len(), p[0].method.as_str()), (1, "check"));
     // It found something no event reported: a gap of lost events.
     assert_eq!(
-        h.sup.history.known(PROJECT).gaps.last().unwrap().cause,
+        h.sup
+            .history
+            .known(PROJECT)
+            .gaps
+            .last()
+            .unwrap()
+            .known_cause(),
         Some(ApiGapCause::LostEvents)
     );
 }

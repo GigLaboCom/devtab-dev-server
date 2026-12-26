@@ -34,7 +34,6 @@ const MAX_FILE_BYTES: u64 = 64 << 20;
 
 /// What the companion last saw of one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Entry {
     /// Its size in bytes (`lstat`).
     #[serde(rename = "s")]
@@ -261,7 +260,6 @@ struct TreeOut<'a> {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TreeIn {
     version: u32,
     #[serde(rename = "savedMs", default)]
@@ -274,6 +272,8 @@ struct WatchedFile {
     version: u32,
     #[serde(flatten)]
     watched: Watched,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One project's index and watching, as loaded.
@@ -282,6 +282,8 @@ struct Loaded {
     /// When `tree.json` was last written (`savedMs`), 0 when never.
     saved_ms: u64,
     watched: Option<Watched>,
+    /// Keys of `watch.json` of a later version, kept.
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The index and watching of every project, kept in memory once read.
@@ -342,20 +344,20 @@ impl Trees {
                 _ => put_aside(&dir, TREE_FILE, project),
             }
         }
-        let watched =
-            read_file(&dir.join(WATCH_FILE)).and_then(|bytes| {
-                match serde_json::from_slice::<WatchedFile>(&bytes) {
-                    Ok(read) if read.version <= VERSION => Some(read.watched),
-                    _ => {
-                        put_aside(&dir, WATCH_FILE, project);
-                        None
-                    }
+        let (watched, other) = read_file(&dir.join(WATCH_FILE)).map_or_default(|bytes| {
+            match serde_json::from_slice::<WatchedFile>(&bytes) {
+                Ok(read) if read.version <= VERSION => (Some(read.watched), read.other),
+                _ => {
+                    put_aside(&dir, WATCH_FILE, project);
+                    (None, serde_json::Map::new())
                 }
-            });
+            }
+        });
         Ok(Loaded {
             tree,
             saved_ms,
             watched,
+            other,
         })
     }
 
@@ -378,7 +380,7 @@ impl Trees {
                 complete: false,
                 ..watched
             };
-            self.write_watched(project, &next)?;
+            self.write_watched(project, &next, &loaded.other)?;
             loaded.watched = Some(next);
         }
         Ok(out)
@@ -401,19 +403,25 @@ impl Trees {
         let mut next = loaded.watched.unwrap_or_default();
         f(&mut next);
         if loaded.watched != Some(next) {
-            self.write_watched(project, &next)?;
+            self.write_watched(project, &next, &loaded.other)?;
             loaded.watched = Some(next);
         }
         Ok(next)
     }
 
-    fn write_watched(&self, project: &str, watched: &Watched) -> io::Result<()> {
+    fn write_watched(
+        &self,
+        project: &str,
+        watched: &Watched,
+        other: &serde_json::Map<String, serde_json::Value>,
+    ) -> io::Result<()> {
         let dir = folder_of(&self.root, project)?;
         ensure_private_dir(&self.root)?;
         ensure_private_dir(&dir)?;
         let text = serde_json::to_vec(&WatchedFile {
             version: VERSION,
             watched: *watched,
+            other: other.clone(),
         })
         .map_err(io::Error::other)?;
         write_private(&dir.join(WATCH_FILE), &text)
@@ -779,6 +787,33 @@ mod tests {
         std::fs::remove_dir_all(dir.join("snapshots").join(P)).unwrap();
         trees.forget(P);
         assert!(!trees.with(P, |t, _| t.found()).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keys_of_a_later_version_are_passed_over_and_those_of_the_watching_stay() {
+        let dir = temp("later");
+        let folder = dir.join("snapshots").join(P);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(TREE_FILE),
+            r#"{"version":1,"savedMs":4,"later":1,"files":{"a":{"s":1,"m":2,"later":3}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join(WATCH_FILE),
+            r#"{"version":1,"sinceMs":5,"complete":true,"later":{"a":1}}"#,
+        )
+        .unwrap();
+        let trees = Trees::new(dir.join("snapshots"));
+        assert!(trees.with(P, |t, _| t.found()).unwrap());
+        trees.set_watched(P, |w| w.checked_ms = Some(6)).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(folder.join(WATCH_FILE)).unwrap()).unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({"version": 1, "sinceMs": 5, "checkedMs": 6, "complete": true, "later": {"a": 1}})
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

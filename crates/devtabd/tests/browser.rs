@@ -1163,6 +1163,18 @@ fn the_languages_of_scratches_are_the_last_list_a_page_named_in_hello_else_the_b
         ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None))["languages"],
         list
     );
+    // A page of a later version says more of itself: what is new is passed over, the rest is kept.
+    let _later = h.page_with(
+        6,
+        Some(origin),
+        json!({"type": "hello", "extension": "1.5.0", "api": [1], "later": {"a": 1},
+        "languages": [
+            {"id": "text", "label": "Texte brut", "extensions": ["txt", "log"], "icon": "t"},
+            {"id": "zig", "label": "Zig", "extensions": ["zig"]}
+        ]}),
+    );
+    let shown = ok(h.admin_no_tty(AdminRequest::ScratchLanguages, None));
+    assert_eq!(shown["languages"], list);
     // A list that breaks a rule is not kept, and the connection goes on (the page got its welcome).
     let _bad = h.page_with(
         4,

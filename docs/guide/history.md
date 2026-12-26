@@ -244,16 +244,17 @@ Type all to confirm, or press Enter to cancel:
 You can also edit `config.toml` while the companion is stopped (`devtab stop`, edit, `devtab start`); it then
 applies the values without asking: its copies at the first retention after the start, the server's history as the
 projects open. A running companion writes the whole file at its next change, so an edit made meanwhile is lost. A
-value out of its bounds makes the whole file unused, as any mistake in it does: the companion starts without projects
-and says why in `devtab doctor` — nothing is deleted then.
+value out of its bounds makes the whole file unused: the companion starts without projects and says why in `devtab
+doctor` — nothing is deleted then, and before the file is written again it is kept beside as `config.toml.not-read`. A
+name the companion does not know is left out, stays in the file and is named by `devtab doctor`.
 
 A project's `.openidea/settings.toml` may name `files.localHistoryDays` or `files.localHistoryMaxMb` only with the
 values the companion keeps for it: with any other value the companion does not open the project again (see
 "Refusals" below). `devtab history keep` says so when it applies to the project.
 
-**Before installing an older version of the companion over this one**, run `devtab history keep --all --reset` and
-`devtab history keep --project <id> --reset` for each project with its own term: an older companion does not read a
-`config.toml` that has `[history]`, and starts without projects.
+**Before installing 0.1.0, 0.1.1 or 0.1.2 over this version**, run `devtab history keep --all --reset` and `devtab
+history keep --project <id> --reset` for each project with its own term: those do not read a `config.toml` that has
+`[history]`, and start without projects.
 
 Removing a project (`devtab remove`) keeps its history (only the server's index of it is deleted); adding the same
 folder again brings it back with the same id.

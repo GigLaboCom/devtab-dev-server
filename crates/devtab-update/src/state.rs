@@ -45,9 +45,18 @@ pub struct UpdateState {
     pub highest_installed: Option<Version>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_versions: Vec<RefusedVersion>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// This one and `waiting` are made again by the next check: a part of a later version's shape is none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "devtab_companion_api::later::or_none"
+    )]
     pub last_check: Option<LastCheck>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "devtab_companion_api::later::or_none"
+    )]
     pub waiting: Option<Waiting>,
     /// The hand-over the supervisor made, read by the next start: running `to`, the version was installed; running
     /// `from`, it was taken back. Then it goes.
@@ -352,19 +361,23 @@ mod tests {
     #[test]
     fn a_state_that_is_not_json_is_refused() {
         let dir = TempDir::new("state-bad");
-        for text in [
-            "",
-            "{",
-            "[]",
-            r#"{"highest_installed":"two"}"#,
-            r#"{"last_check":{"at_ms":1,"source":"ftp"}}"#,
-        ] {
+        for text in ["", "{", "[]", r#"{"highest_installed":"two"}"#] {
             fs::write(UpdateState::path(dir.path()), text).unwrap();
             assert!(
                 matches!(UpdateState::read(dir.path()), Err(StateError::NotJson(_))),
                 "{text}"
             );
         }
+        // The last check and the version that waits come again with the next check: one of a later version's shape is
+        // none, and the guard stays.
+        fs::write(
+            UpdateState::path(dir.path()),
+            r#"{"highest_installed":"0.3.0","last_check":{"at_ms":1,"source":"ftp"},"waiting":{"a":1}}"#,
+        )
+        .unwrap();
+        let read = UpdateState::read(dir.path()).unwrap();
+        assert_eq!(read.highest_installed, Some("0.3.0".parse().unwrap()));
+        assert!(read.last_check.is_none() && read.waiting.is_none());
         let file = TempDir::new("state-file");
         let not_a_folder = file.path().join("x");
         fs::write(&not_a_folder, "x").unwrap();

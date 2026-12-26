@@ -2,6 +2,7 @@
 //! (0600), the last 20, newest first, a message given again moving to the front. Kept for the page's message
 //! history only: never in the journal, never in the extension's history of tools.
 
+use devtab_companion_api::later::Listed;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -32,7 +33,7 @@ impl Messages {
             .lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        read(&self.file(project))
+        read(&self.file(project)).to_vec()
     }
 
     /// Puts a message in front.
@@ -42,6 +43,7 @@ impl Messages {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let file = self.file(project);
+        // An entry of a later version stays in the file.
         let mut list = read(&file);
         list.retain(|m| m != message);
         list.insert(0, message.to_owned());
@@ -52,10 +54,10 @@ impl Messages {
     }
 }
 
-fn read(file: &Path) -> Vec<String> {
+fn read(file: &Path) -> Listed<String> {
     std::fs::read(file)
         .ok()
-        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
 

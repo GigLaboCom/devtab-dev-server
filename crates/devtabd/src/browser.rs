@@ -33,6 +33,7 @@ use devtab_companion_api::admin::{
     BrowserDetected, BrowserKind, BrowserShown, BrowserStart, Check, ChosenProfile,
     DetectedBrowser, DetectedProfile, ExtensionChannel, IntegrateShown, WhenClosed,
 };
+use devtab_companion_api::later::Listed;
 use devtab_companion_api::layout::{HostConfig, extension_origin, valid_extension_id};
 use devtab_companion_api::{EXTENSION_PAGE, OPEN_ROUTE, SCRATCH_ROUTE};
 use serde::{Deserialize, Serialize};
@@ -611,22 +612,26 @@ impl Choice {
 
 /// "This install number of this extension is in this profile."
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Remembered {
     pub origin: String,
     pub install: String,
     pub kind: BrowserKind,
     pub profile: String,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// "A page of this extension claimed an opening after the companion started this browser in this profile."
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Started {
     pub origin: String,
     pub kind: BrowserKind,
     pub profile: String,
     pub at_ms: u64,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// What a lookup goes by.
@@ -844,6 +849,7 @@ pub fn resolve(l: &Lookup) -> Resolved {
                             install: install.clone(),
                             kind: c.kind,
                             profile: c.folder.clone(),
+                            other: serde_json::Map::new(),
                         });
                         Ok(Picked::of(c, How::Install))
                     } else {
@@ -915,23 +921,27 @@ fn dev_ids(layout: &devtab_companion_api::layout::Layout, store_ids: &[String]) 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct KnownInstall {
     origin: String,
     install: String,
     seen_ms: u64,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Stored {
     version: u32,
     #[serde(default)]
-    installs: Vec<KnownInstall>,
+    installs: Listed<KnownInstall>,
     #[serde(default)]
-    profiles: Vec<Remembered>,
+    profiles: Listed<Remembered>,
     #[serde(default)]
-    started: Vec<Started>,
+    started: Listed<Started>,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `browser.json`: the install numbers pages named, and the profile each was found in; the profiles pages claimed an
@@ -985,6 +995,7 @@ impl BrowserMemory {
                 origin: origin.to_owned(),
                 install: install.to_owned(),
                 seen_ms: now,
+                other: serde_json::Map::new(),
             });
             s.installs.sort_by_key(|i| std::cmp::Reverse(i.seen_ms));
             s.installs.truncate(MAX_INSTALLS);
@@ -1013,7 +1024,7 @@ impl BrowserMemory {
     /// The install numbers named by pages of `origins`, the most recent first.
     pub fn installs(&self, origins: &[String]) -> Vec<String> {
         self.with(|s| {
-            let mut list = s.installs.clone();
+            let mut list = s.installs.to_vec();
             list.sort_by_key(|i| std::cmp::Reverse(i.seen_ms));
             list.into_iter()
                 .filter(|i| origins.contains(&i.origin))
@@ -1324,6 +1335,7 @@ impl Supervisor {
                     kind: choice.kind,
                     profile: folder.clone(),
                     at_ms: self.clock.now_ms(),
+                    other: serde_json::Map::new(),
                 });
             }
         };
@@ -1976,5 +1988,40 @@ mod tests {
             assert!(s.ends_with('.'), "{s}");
             assert!(!s.contains('\n'), "{s}");
         }
+    }
+
+    #[test]
+    fn what_a_later_version_remembered_stays_in_the_file() {
+        let dir =
+            std::env::temp_dir().join(format!("devtabd-browser-later-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("browser.json");
+        let origin = format!("chrome-extension://{ID}/");
+        let mut file = serde_json::json!({
+            "version": STORE_VERSION,
+            "later": {"a": [1]},
+            "installs": [{"origin": origin, "install": "i1", "seen_ms": 5, "later": 1}],
+            "profiles": [
+                {"origin": origin, "install": "i1", "kind": "chrome", "profile": "Default", "later": 2},
+                {"origin": origin, "install": "i2", "kind": "a-later-browser", "profile": "Default"},
+            ],
+            "started": [],
+        });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let memory = BrowserMemory::new(path.clone());
+        assert_eq!(memory.installs(std::slice::from_ref(&origin)), ["i1"]);
+        assert_eq!(memory.remembered(std::slice::from_ref(&origin)).len(), 1);
+        memory.remember_started(Started {
+            origin: origin.clone(),
+            kind: BrowserKind::Chrome,
+            profile: "Default".into(),
+            at_ms: 9,
+            other: serde_json::Map::new(),
+        });
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file["started"] = serde_json::json!([{"origin": origin, "kind": "chrome", "profile": "Default", "at_ms": 9}]);
+        assert_eq!(written, file);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

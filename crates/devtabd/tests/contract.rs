@@ -455,6 +455,7 @@ fn contract_vectors_of_every_method() {
         mode: LocationMode::Write,
         created_ms: 0,
         created_via: CreatedVia::Terminal,
+        unread: false,
     });
     let server: Arc<dyn ServerApi> = manager.clone();
     let home = layout.home.clone();

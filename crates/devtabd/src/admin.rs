@@ -1429,7 +1429,7 @@ fn files_policy(sup: &Supervisor, executes: Option<FileMode>) -> AdminResponse {
         *config = next;
     }
     ok(FilesPolicyShown {
-        executes: mode_word(after).into(),
+        executes: mode_word(config.files.in_effect()).into(),
         changed: after != before,
     })
 }
@@ -2379,7 +2379,8 @@ fn watching_facts(sup: &Supervisor) -> WatchingFacts {
                 .gaps
                 .iter()
                 .filter(|g| {
-                    g.cause == Some(GapCause::LostEvents) && g.to.saturating_add(86_400_000) >= now
+                    g.known_cause() == Some(GapCause::LostEvents)
+                        && g.to.saturating_add(86_400_000) >= now
                 })
                 .count()
         })

@@ -180,8 +180,14 @@ pub fn is_lost(location: &LocationEntry) -> bool {
     }
 }
 
-/// The innermost trusted folder (not lost) that a canonical root lies in, or is.
+/// The innermost trusted folder (not lost) that a canonical root lies in, or is. One whose entry this version does not
+/// understand trusts nothing, and hides the wider ones from what lies in it.
 pub fn containing<'a>(locations: &'a [LocationEntry], root: &Path) -> Option<&'a LocationEntry> {
+    innermost(locations, root).filter(|l| !l.unread)
+}
+
+/// The same, understood or not.
+pub fn innermost<'a>(locations: &'a [LocationEntry], root: &Path) -> Option<&'a LocationEntry> {
     locations
         .iter()
         .filter(|l| root.starts_with(&l.path))

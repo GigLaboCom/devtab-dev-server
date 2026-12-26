@@ -1,0 +1,45 @@
+# The released versions of the companion, oldest first: the one list every check of compatibility reads
+# (script/compatibility, its job in CI and before a release, the tests of config.toml). Versions of one major number read
+# each other's state: a new version everything a former one wrote, a former one (from 0.2.0 on) what a new one writes.
+#
+# A release is added here right after it is published; script/compatibility fails while a published one is missing.
+#   sums      SHA-256 of its SHA256SUMS on GitHub: its archives are checked against that file before they are run
+#   config    in compatibility/config: everything a person could have in config.toml with it
+#   reads-newer   whether it has to read what a later version wrote
+#   refuses-unknown   it refuses the whole config.toml for one unknown key or word (up to 0.3.0): what later versions
+#             write by themselves must be made of the names in its record
+
+[[release]]
+version = "0.1.0"
+sums = "b6683f029d71e3732438d51542aed75a4d9670787bcab77ec4adb02d0ed1ccba"
+config = "0.1.0.toml"
+reads-newer = false
+refuses-unknown = true
+
+[[release]]
+version = "0.1.1"
+sums = "bdd5936088b54d44accb73209e97f323a6ba291446a95bb84b1b16f8f760c766"
+config = "0.1.0.toml"
+reads-newer = false
+refuses-unknown = true
+
+[[release]]
+version = "0.1.2"
+sums = "84b11ac4ea55f1aefac8ecc69cd15a9b546807056d1be06c1c3f86bd67465e67"
+config = "0.1.0.toml"
+reads-newer = false
+refuses-unknown = true
+
+[[release]]
+version = "0.2.0"
+sums = "f4b36608f8d8e4be893f19d347d07f50c99a42fef84c646b3e71f1a506997b15"
+config = "0.2.0.toml"
+reads-newer = true
+refuses-unknown = true
+
+[[release]]
+version = "0.3.0"
+sums = "fb656d6c96fe7d432e9ae4fe172bd8b22dd7852e39e6a25c082a1420bf6a844a"
+config = "0.2.0.toml"
+reads-newer = true
+refuses-unknown = true

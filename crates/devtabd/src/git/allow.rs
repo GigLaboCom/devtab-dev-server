@@ -34,17 +34,24 @@ pub fn allowed_for(config: &Config, project: &str, remote: &str, urls: &[String]
         .is_some_and(|all| all.iter().any(|a| a.remote == remote && a.address == key))
 }
 
-/// Drops the permissions of every project that is not writable now, or no longer added.
+/// Drops the permissions of every project that is not writable now, or no longer added. A project whose settings this
+/// version does not understand is not opened, and keeps them for the version that does.
 pub fn forget_unwritable(config: &mut Config) {
     let writable: Vec<String> = config
         .projects
         .iter()
-        .filter(|p| classes::effective(p, &config.locations).class == ProjectClass::Mine)
+        .filter(|p| {
+            classes::effective(p, &config.locations).class == ProjectClass::Mine
+                || config.not_understood(p).is_some()
+        })
         .map(|p| p.id.clone())
         .collect();
     config
         .push_allowed
         .retain(|id, all| writable.contains(id) && !all.is_empty());
+    config
+        .rest
+        .forget_push(&|id, _| !writable.iter().any(|w| w == id));
 }
 
 impl Supervisor {
@@ -64,6 +71,8 @@ impl Supervisor {
         let all = next.push_allowed.entry(project.to_owned()).or_default();
         // One permission per remote: a new address replaces the old one.
         all.retain(|a| a.remote != remote);
+        next.rest
+            .forget_push(&|id, r| id == project && r == Some(remote));
         all.push(PushAllowed {
             remote: remote.to_owned(),
             address: address_key(urls),
@@ -92,7 +101,9 @@ impl Supervisor {
                 next.push_allowed.remove(project);
             }
         }
-        if gone.is_empty() {
+        next.rest
+            .forget_push(&|id, r| id == project && (remote.is_none() || remote == r));
+        if next == *config {
             return Ok(gone);
         }
         next.save(&self.layout)?;

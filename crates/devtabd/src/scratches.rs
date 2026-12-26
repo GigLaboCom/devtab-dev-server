@@ -49,7 +49,6 @@ const META_MAX: u64 = 4096;
 
 /// A scratch's record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Meta {
     name: String,
     language: String,
@@ -57,6 +56,9 @@ struct Meta {
     /// When it was deleted (only in `.deleted/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deleted: Option<u64>,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One scratch as found on disk.
@@ -605,8 +607,14 @@ impl Scratches {
 
     fn write_meta(&self, id: &str, meta: &Meta) -> io::Result<()> {
         let dir = self.sub(META)?;
-        let bytes = serde_json::to_vec(meta).map_err(io::Error::other)?;
-        write_atomic(&dir, &format!("{id}.json"), &bytes).map(|_| ())
+        let name = format!("{id}.json");
+        // What a later version wrote about the scratch stays with it.
+        let mut meta = meta.clone();
+        if let Some(before) = Self::read_meta(&dir.join(&name)) {
+            meta.other = before.other;
+        }
+        let bytes = serde_json::to_vec(&meta).map_err(io::Error::other)?;
+        write_atomic(&dir, &name, &bytes).map(|_| ())
     }
 
     /// The scratch a file of the folder `dir` is, with what the system says of it.
@@ -749,6 +757,7 @@ impl Scratches {
                 language: language.to_owned(),
                 created: now,
                 deleted: None,
+                other: serde_json::Map::new(),
             },
         )?;
         self.find(&id)
@@ -823,6 +832,7 @@ impl Scratches {
                     language: language_now.to_owned(),
                     created: entry.summary.created,
                     deleted: None,
+                    other: serde_json::Map::new(),
                 },
             )?;
         }
@@ -848,6 +858,7 @@ impl Scratches {
                 language: language_now.to_owned(),
                 created: entry.summary.created,
                 deleted: None,
+                other: serde_json::Map::new(),
             },
         )?;
         self.find(id)
@@ -865,6 +876,8 @@ impl Scratches {
             language: entry.summary.language.clone(),
             created: entry.summary.created,
             deleted: Some(now),
+            other: Self::read_meta(&self.dir().join(META).join(format!("{id}.json")))
+                .map_or_default(|m| m.other),
         };
         let bytes = serde_json::to_vec(&meta).map_err(io::Error::other)?;
         write_atomic(&deleted, &format!("{id}{DELETED_RECORD}"), &bytes)?;
@@ -1450,5 +1463,27 @@ mod tests {
             names,
             ["a.py", "scratch.txt", "Scratch_2.txt", "scratch_10.txt"]
         );
+    }
+
+    #[test]
+    fn what_a_later_version_says_of_a_scratch_stays_with_it() {
+        let d = dir("later");
+        let s = Scratches::new(d.0.join("scratches"));
+        let made = s.create("one", "text", b"1", 100, 4).unwrap();
+        let id = made.summary.id;
+        let record = s.dir().join(META).join(format!("{id}.json"));
+        let read = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let mut meta = read(&record);
+        meta["later"] = serde_json::json!({"a": 1});
+        std::fs::write(&record, meta.to_string()).unwrap();
+        assert_eq!(s.find(&id).unwrap().summary.name, "one");
+        s.rename(&id, "two", None).unwrap();
+        assert_eq!(read(&record)["name"], "two");
+        assert_eq!(read(&record)["later"], meta["later"]);
+        s.delete(&id, 200).unwrap();
+        let gone = s.dir().join(DELETED).join(format!("{id}{DELETED_RECORD}"));
+        assert_eq!(read(&gone)["later"], meta["later"]);
     }
 }

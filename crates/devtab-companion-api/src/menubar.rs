@@ -41,6 +41,7 @@
 
 mod taken;
 
+use crate::later::names;
 use serde::Deserialize;
 use std::fmt;
 use std::path::Path;
@@ -645,7 +646,7 @@ impl Shortcut {
 }
 
 /// The menu bar program's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct MenuBarSettings {
     /// "Open a file in DevTab.Dev": the system's window to choose a file, then the file on the page as
     /// `devtab open` opens it.
@@ -658,6 +659,8 @@ pub struct MenuBarSettings {
     pub recent_languages: Vec<String>,
     /// The tray icon's look (`[tray] icon`): Automatic unless the person chose another ([`TrayIconStyle`]).
     pub tray_icon: TrayIconStyle,
+    /// What a later version wrote in the file, by section: written back as it was.
+    pub later: toml::Table,
 }
 
 /// The tray icon's look, as the person chose it in the settings window (`[tray] icon` in the file) — the setting of
@@ -825,6 +828,30 @@ impl MenuBarSettings {
     pub fn parse_on(system: System, text: &str) -> Result<Self, Unreadable> {
         let shape: FileShape =
             toml::from_str(text).map_err(|e| Unreadable(e.message().to_owned()))?;
+        let tray_icon = shape
+            .tray
+            .icon
+            .as_ref()
+            .and_then(toml::Value::as_str)
+            .and_then(TrayIconStyle::parse);
+        let mut later = toml::from_str::<toml::Table>(text).unwrap_or_default();
+        for (section, known) in [
+            ("shortcuts", names::<ShortcutsShape>()),
+            ("new-scratch", names::<NewScratchShape>()),
+            ("tray", names::<TrayShape>()),
+        ] {
+            let Some(table) = later.get_mut(section).and_then(toml::Value::as_table_mut) else {
+                continue;
+            };
+            table.retain(|key, value| {
+                // An icon's name this version does not know, until the person chooses another.
+                !known.contains(&key)
+                    || (section == "tray" && tray_icon.is_none() && value.is_str())
+            });
+            if table.is_empty() {
+                later.remove(section);
+            }
+        }
         let mut recent = Vec::new();
         if let Some(toml::Value::Array(values)) = shape.new_scratch.recent {
             for language in values.iter().filter_map(toml::Value::as_str) {
@@ -835,13 +862,8 @@ impl MenuBarSettings {
             open_file: Shortcut::from_value(system, shape.shortcuts.open_file.as_deref()),
             new_scratch: Shortcut::from_value(system, shape.shortcuts.new_scratch.as_deref()),
             recent_languages: recent,
-            tray_icon: shape
-                .tray
-                .icon
-                .as_ref()
-                .and_then(toml::Value::as_str)
-                .and_then(TrayIconStyle::parse)
-                .unwrap_or_default(),
+            tray_icon: tray_icon.unwrap_or_default(),
+            later,
         })
     }
 
@@ -942,7 +964,38 @@ impl MenuBarSettings {
             text.push_str(self.tray_icon.key());
             text.push_str("\"\n");
         }
-        text
+        self.with_later(text)
+    }
+
+    /// The file's contents with what a later version wrote: the first lines, then every section without its comments.
+    fn with_later(&self, text: String) -> String {
+        if self.later.is_empty() {
+            return text;
+        }
+        let Ok(mut all) = toml::from_str::<toml::Table>(&text) else {
+            return text;
+        };
+        for (section, value) in &self.later {
+            match (all.get_mut(section), value) {
+                (Some(toml::Value::Table(ours)), toml::Value::Table(later)) => {
+                    for (key, value) in later {
+                        ours.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                (Some(_), _) => {}
+                (None, value) => {
+                    all.insert(section.clone(), value.clone());
+                }
+            }
+        }
+        let head: String = text
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with('#'))
+            .collect();
+        match toml::to_string(&all) {
+            Ok(all) => format!("{head}\n{all}"),
+            Err(_) => text,
+        }
     }
 
     /// Writes the file at `path` (0600), through a temporary file in the same folder and a rename.
@@ -1389,6 +1442,7 @@ mod tests {
                     new_scratch: new_scratch.clone(),
                     recent_languages: Vec::new(),
                     tray_icon: TrayIconStyle::Auto,
+                    later: toml::Table::new(),
                 };
                 assert_eq!(
                     MenuBarSettings::parse_on(system, &settings.to_text_on(system)),
@@ -1439,6 +1493,7 @@ mod tests {
                 new_scratch: new_scratch.clone(),
                 recent_languages: vec!["python".into(), "text".into()],
                 tray_icon: TrayIconStyle::Auto,
+                later: toml::Table::new(),
             };
             settings.write(&path).unwrap();
             assert_eq!(MenuBarSettings::read(&path).unwrap(), settings);
@@ -1512,6 +1567,30 @@ mod tests {
                 assert_eq!(style.on(system), style);
             }
         }
+    }
+
+    #[test]
+    fn what_a_later_version_wrote_stays_in_the_file() {
+        let file = "top = 1\n\n[shortcuts]\nopen-file = \"\"\nfind = \"Ctrl+F\"\n\n[tray]\nicon = \"pink\"\n\n\
+                    [windows.open]\nwidth = 3\n";
+        let mut s = MenuBarSettings::parse_on(LINUX, file).unwrap();
+        assert_eq!(
+            (&s.open_file, s.tray_icon),
+            (&Shortcut::Off, TrayIconStyle::Auto)
+        );
+        s.remember_language("go");
+        let text = s.to_text_on(LINUX);
+        assert!(text.starts_with("# The DevTab.Dev menu bar"), "{text}");
+        let written: toml::Table = toml::from_str(&text).unwrap();
+        let mut want: toml::Table = toml::from_str(file).unwrap();
+        want.insert("new-scratch".into(), toml::toml! { recent = ["go"] }.into());
+        assert_eq!(written, want);
+        assert_eq!(MenuBarSettings::parse_on(LINUX, &text).unwrap(), s);
+        // The person chose an icon this version has.
+        s.tray_icon = TrayIconStyle::White;
+        let read = MenuBarSettings::parse_on(LINUX, &s.to_text_on(LINUX)).unwrap();
+        assert_eq!(read.tray_icon, TrayIconStyle::White);
+        assert!(!read.later.contains_key("tray"));
     }
 
     #[test]

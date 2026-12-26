@@ -49,7 +49,7 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// `history-report.json`. Zeros and empty parts are not written; keys it does not know are read as absent.
+/// `history-report.json`. Zeros and empty parts are not written; keys it does not know are kept as they are.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportFile {
@@ -66,6 +66,9 @@ pub struct ReportFile {
     /// Project id → day → counts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, BTreeMap<String, DayCounts>>,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A run of the companion: when it started and, once it ended through `devtab stop` or a failed server, how.
@@ -138,6 +141,9 @@ pub struct DayCounts {
     /// Points of the companion's own watching or its checks that could not be written.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub failed: u64,
+    /// Keys of a later version, kept.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, serde_json::Value>,
 }
 
 impl DayCounts {
@@ -1171,14 +1177,18 @@ mod tests {
             })
         );
         assert_eq!(crate::dirs::mode(&path), Some(0o600));
-        // Read again, with a key of a newer version: the same counts; the key is lost at the next write.
+        // Read again, with keys of a later version: the same counts, and the keys stay.
         let mut newer = written.clone();
         newer["projects"][A]["2026-12-20"]["later"] = serde_json::json!(7);
+        newer["ofLater"] = serde_json::json!({"a": 1});
         std::fs::write(&path, newer.to_string()).unwrap();
         let again = Report::load(path.clone(), DAY0 + DAY_MS);
-        assert_eq!(again.file(), r.file());
+        assert_eq!(again.file().projects[A]["2026-12-20"].batches, 1);
         again.write(DAY0 + 61_000, &remembered(&[A]), true);
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("later"));
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(kept["ofLater"], newer["ofLater"]);
+        assert_eq!(kept["projects"][A]["2026-12-20"]["later"], 7);
         // Broken, and of version 2: put aside as .bad (the earlier one replaced), counting starts again now.
         let bad = dir.join("history-report.json.bad");
         for (contents, label) in [

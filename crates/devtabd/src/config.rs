@@ -6,7 +6,10 @@
 //! (`[push_allowed]`), the setting of open files (`[files]`), the person's own secret names and exceptions
 //! (`[secrets]`), the scratches' folder (`[scratches]`), how the companion updates itself (`[update]`), the local
 //! history's term and size and who records the changes made outside the page (`[history]`). Versioned. The open
-//! files themselves are kept apart, in `open-files.json` (`crate::open_files`).
+//! files themselves are kept apart, in `open-files.json` (`crate::open_files`). What a later version wrote is kept
+//! (`later`), and what this one writes by itself every supported version reads (`tests/releases`).
+
+mod later;
 
 use devtab_companion_api::admin::{
     BrowserKind, ExtensionChannel, HistoryWatch, LineSeparator, LinkOutside, ServerGit, WhenClosed,
@@ -20,26 +23,29 @@ use std::path::{Path, PathBuf};
 
 pub const CONFIG_VERSION: u32 = 1;
 
-/// Limits newer than the last released version, by their names in the file: it refuses the whole file for a limit it
-/// does not know, and it must read the file after a rollback. So such a limit is written only when the person set it.
-const LIMITS_SINCE_THE_LAST_VERSION: [&str; 1] = ["maxProfileNameChars"];
-
-fn limits_known_before<S: serde::Serializer>(limits: &Limits, to: S) -> Result<S::Ok, S::Error> {
+/// `[limits]`: only the limits somebody set to something else than the default. A version refuses the whole file for a
+/// limit it does not know (up to 0.3.0) or keeps it for later, so a new one stays out of the file until it is set; and a
+/// default raised in a later version reaches everybody who never set it.
+fn limits_that_were_set<S: serde::Serializer>(limits: &Limits, to: S) -> Result<S::Ok, S::Error> {
     use serde::ser::Error as _;
     // Through the text of the file itself: it keeps the order the limits are declared in.
     let written = toml::to_string(limits).map_err(S::Error::custom)?;
     let defaults = toml::to_string(&Limits::default()).map_err(S::Error::custom)?;
-    let mut kept = Vec::new();
+    let mut set = Vec::new();
     for line in written.lines() {
+        if defaults.lines().any(|d| d == line) {
+            continue;
+        }
         let (name, value) = line
             .split_once(" = ")
             .ok_or_else(|| S::Error::custom("a limit without a value"))?;
-        if LIMITS_SINCE_THE_LAST_VERSION.contains(&name) && defaults.lines().any(|d| d == line) {
-            continue;
-        }
-        kept.push((name, value.parse::<u64>().map_err(S::Error::custom)?));
+        set.push((name, value.parse::<u64>().map_err(S::Error::custom)?));
     }
-    to.collect_map(kept)
+    to.collect_map(set)
+}
+
+fn are_default(limits: &Limits) -> bool {
+    *limits == Limits::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +58,11 @@ pub struct Config {
     #[serde(default)]
     pub server: ServerSection,
     /// Overrides of the API limits (the defaults are documented in docs/api.md).
-    #[serde(default, serialize_with = "limits_known_before")]
+    #[serde(
+        default,
+        serialize_with = "limits_that_were_set",
+        skip_serializing_if = "are_default"
+    )]
     pub limits: Limits,
     /// The environment captured from the person's login shell (`devtab init`, `devtab env capture`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +113,9 @@ pub struct Config {
     /// How long and how much local history is kept, for every project and per project (`devtab history keep`).
     #[serde(default, skip_serializing_if = "HistorySection::is_default")]
     pub history: HistorySection,
+    /// What a later version wrote and this one does not know, written back with every change.
+    #[serde(skip)]
+    pub rest: later::Rest,
 }
 
 /// `[history]`: the local history's term and size per project, for every project and per project
@@ -320,11 +333,23 @@ impl IntegrationSection {
 pub struct FilesSection {
     #[serde(default)]
     pub executes: FileMode,
+    /// The section has something this version does not know (`later`): read-only, whatever `executes` says.
+    #[serde(skip)]
+    read_only: bool,
 }
 
 impl FilesSection {
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.executes == FileMode::default()
+    }
+
+    /// How open files that run by themselves open.
+    pub fn in_effect(self) -> FileMode {
+        if self.read_only {
+            FileMode::Read
+        } else {
+            self.executes
+        }
     }
 }
 
@@ -339,6 +364,11 @@ pub struct SecretsSection {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub except: Vec<String>,
+    /// The names under keys this version does not know (`later`): secrets too, and then nothing is excepted.
+    #[serde(skip)]
+    more: Vec<String>,
+    #[serde(skip)]
+    nothing_excepted: bool,
 }
 
 impl SecretsSection {
@@ -348,7 +378,13 @@ impl SecretsSection {
 
     /// The effective list: built-in, plus these, less the exceptions.
     pub fn effective(&self) -> crate::policy::secrets::SecretNames {
-        crate::policy::secrets::SecretNames::new(&self.names, &self.except)
+        let names = [self.names.as_slice(), &self.more].concat();
+        let except: &[String] = if self.nothing_excepted {
+            &[]
+        } else {
+            &self.except
+        };
+        crate::policy::secrets::SecretNames::new(&names, except)
     }
 }
 
@@ -458,6 +494,9 @@ pub struct LocationEntry {
     pub mode: LocationMode,
     pub created_ms: u64,
     pub created_via: CreatedVia,
+    /// The entry has something this version does not know (`later`): nothing is trusted because of it.
+    #[serde(skip)]
+    pub unread: bool,
 }
 
 /// What was taken from the login shell: only `PATH` (cleaned) and the named variables.
@@ -501,6 +540,7 @@ impl Default for Config {
             scratches: ScratchesSection::default(),
             update: devtab_update::settings::Section::default(),
             history: HistorySection::default(),
+            rest: later::Rest::default(),
         }
     }
 }
@@ -518,21 +558,39 @@ impl std::fmt::Display for ConfigError {
 impl Config {
     /// Parses and checks a configuration.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Config = toml::from_str(text)
-            .map_err(|e| ConfigError(format!("config.toml does not parse: {}", e.message())))?;
-        if config.version != CONFIG_VERSION {
+        let failed = |e: &toml::de::Error| {
+            ConfigError(format!("config.toml does not parse: {}", e.message()))
+        };
+        let mut file: toml::Table = text.parse().map_err(|e| failed(&e))?;
+        if let Some(version) = file.get("version").and_then(toml::Value::as_integer)
+            && version != i64::from(CONFIG_VERSION)
+        {
             return Err(ConfigError(format!(
-                "config.toml has version {}, this companion reads {CONFIG_VERSION}",
-                config.version
+                "config.toml has version {version}, this companion reads {CONFIG_VERSION}"
             )));
         }
-        if config.delete != "trash" {
-            return Err(ConfigError(format!(
-                "config.toml: delete = \"{}\": only \"trash\" is supported in this version",
-                config.delete
-            )));
+        // What a later version wrote is taken out first; anything else out of place is refused, as it always was.
+        let (rest, aside) = later::Rest::take(&mut file);
+        let mut config: Config = file.try_into().map_err(|e| failed(&e))?;
+        config.files.read_only = aside.files_read_only;
+        config.secrets.more = aside.secret_names;
+        config.secrets.nothing_excepted = aside.nothing_excepted;
+        for l in &mut config.locations {
+            l.unread = rest.holds_location(&l.id);
         }
-        for p in &config.projects {
+        config.check()?;
+        if !rest.is_empty() {
+            let mut own = toml::Table::try_from(&config)
+                .map_err(|e| ConfigError(format!("config.toml cannot be read back: {e}")))?;
+            config.rest = rest;
+            config.rest.settle(&mut own);
+        }
+        Ok(config)
+    }
+
+    /// What the types do not say: which values go together, and the bounds.
+    fn check(&self) -> Result<(), ConfigError> {
+        for p in &self.projects {
             // Writable through a trusted folder is never stored (it follows from the folders).
             if p.class == ProjectClass::Mine && !matches!(p.via, Via::Terminal | Via::Dialog) {
                 return Err(ConfigError(format!(
@@ -541,19 +599,19 @@ impl Config {
                 )));
             }
         }
-        let mut names: Vec<String> = config
+        let mut names: Vec<String> = self
             .locations
             .iter()
             .map(|l| crate::policy::fold::fold(&l.name))
             .collect();
         names.sort();
         names.dedup();
-        if names.len() != config.locations.len() {
+        if names.len() != self.locations.len() {
             return Err(ConfigError(
                 "config.toml: two trusted folders have the same name".into(),
             ));
         }
-        let b = &config.browser;
+        let b = &self.browser;
         if b.kind.is_none() && (b.path.is_some() || b.profile.is_some()) {
             return Err(ConfigError(
                 "config.toml: [browser] path and profile need kind".into(),
@@ -578,7 +636,7 @@ impl Config {
                 "config.toml: [browser] profile is not a profile folder's name".into(),
             ));
         }
-        if let Some(types) = &config.integration.open_with.types
+        if let Some(types) = &self.integration.open_with.types
             && (types.is_empty()
                 || types.len() > 200
                 || !types.iter().all(|t| crate::integration::valid_type(t)))
@@ -589,8 +647,8 @@ impl Config {
             ));
         }
         for (key, list) in [
-            ("names", &config.secrets.names),
-            ("except", &config.secrets.except),
+            ("names", &self.secrets.names),
+            ("except", &self.secrets.except),
         ] {
             if list.len() > crate::policy::secrets::MAX_PATTERNS {
                 return Err(ConfigError(format!(
@@ -612,8 +670,34 @@ impl Config {
                 }
             }
         }
-        config.history.check()?;
-        Ok(config)
+        self.history.check()
+    }
+
+    /// The text of the file: what this version knows, and everything a later one wrote where it was.
+    pub fn text(&self) -> Result<String, toml::ser::Error> {
+        if self.rest.is_empty() {
+            return toml::to_string_pretty(self);
+        }
+        let mut own = toml::Table::try_from(self)?;
+        self.rest.put_back(&mut own, self);
+        toml::to_string_pretty(&own)
+    }
+
+    /// Why the project is not opened: its entry, the trusted folder it lies in or `[secrets]` has something this
+    /// version does not know, which may be a restriction.
+    pub fn not_understood(&self, entry: &ProjectEntry) -> Option<String> {
+        self.rest
+            .why_not(entry, later::unread_folder(&self.locations, &entry.root))
+    }
+
+    /// Forgets what is kept of entries that are gone: a project removed and added again, or a folder trusted anew, is
+    /// the person's own decision, of this version.
+    pub fn forget_unread(&mut self) {
+        let (projects, locations) = (&self.projects, &self.locations);
+        self.rest
+            .forget_entries(&|id| projects.iter().any(|p| p.id == id), &|id| {
+                locations.iter().any(|l| l.id == id)
+            });
     }
 
     /// Forgets the history's values of ids that are neither added nor remembered as removed (a hand edit).
@@ -636,8 +720,9 @@ impl Config {
         }
     }
 
+    /// Writes the file.
     pub fn save(&self, layout: &Layout) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let text = self.text().map_err(std::io::Error::other)?;
         let header = "# The companion's configuration. `devtab` changes it; see `devtab help`.\n";
         crate::dirs::write_private(&layout.config(), format!("{header}{text}").as_bytes())
     }
@@ -657,6 +742,17 @@ impl Config {
             .find(|r| r.root == root)
             .map(|r| r.id.clone())
     }
+}
+
+/// The copy of a `config.toml` that was not used: the first change after that writes a new file over it, and what it
+/// held would be gone.
+const UNREAD_COPY: &str = "config.toml.not-read";
+
+/// Keeps a `config.toml` that cannot be used beside it; the copy's name.
+pub fn keep_unread(layout: &Layout) -> std::io::Result<&'static str> {
+    let bytes = std::fs::read(layout.config())?;
+    crate::dirs::write_private(&layout.config().with_file_name(UNREAD_COPY), &bytes)?;
+    Ok(UNREAD_COPY)
 }
 
 /// A new project id: `p_` and 10 base32 characters from the system's random source.
@@ -751,16 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_other_than_trash_stops_with_a_named_reason() {
-        let err = Config::parse("version = 1\ndelete = \"permanent\"\n").unwrap_err();
-        assert!(
-            err.0
-                .contains("only \"trash\" is supported in this version"),
-            "{err}"
-        );
-    }
-
-    #[test]
     fn a_full_configuration_round_trips_and_a_stage_two_one_still_parses() {
         let mut c = Config::default();
         c.projects.push(ProjectEntry {
@@ -785,6 +871,7 @@ mod tests {
             mode: LocationMode::ReadOnly,
             created_ms: 2,
             created_via: CreatedVia::Init,
+            unread: false,
         });
         c.env = Some(CapturedEnv {
             captured_ms: 3,
@@ -810,122 +897,24 @@ mod tests {
         assert!(Config::parse(twice).is_err());
     }
 
-    /// Every limit 0.2.0 knows, by its name in the file. Not to be added to: it refuses the whole file for another one.
-    const LIMITS_OF_0_2_0: [&str; 88] = [
-        "maxRequestBytes",
-        "maxTextBytes",
-        "maxFrameBytes",
-        "relayMaxOutBytes",
-        "relayMaxInBytes",
-        "binarySniffBytes",
-        "maxPathBytes",
-        "maxSegmentBytes",
-        "maxTreeEntries",
-        "maxFindResults",
-        "maxSearchMatches",
-        "maxSearchBytes",
-        "maxHistoryPage",
-        "maxMarks",
-        "maxMarkNameChars",
-        "maxRenameHops",
-        "maxChangedPaths",
-        "maxBrowserConnections",
-        "readsPerSecond",
-        "completionsPerSecond",
-        "maxCompletionItems",
-        "maxCompletionPrefixChars",
-        "maxSymbolItems",
-        "maxSymbolNameChars",
-        "maxOutlineItems",
-        "maxLogPage",
-        "maxGitFiles",
-        "maxGitRefs",
-        "maxBlameLines",
-        "maxBlockRevisions",
-        "graphLongEdgeRows",
-        "maxGraphRows",
-        "maxGraphWindow",
-        "maxGraphSnapshots",
-        "maxGraphRowRefs",
-        "maxGraphCompareRows",
-        "maxGraphContaining",
-        "maxGraphListRuns",
-        "searchesPerConnection",
-        "writesPerSecond",
-        "minSaveIntervalMs",
-        "editSessionMs",
-        "maxFolderFiles",
-        "snapshotBudgetBytes",
-        "diskFloorBytes",
-        "commitTimeoutMs",
-        "maxHookOutputBytes",
-        "maxHookStreamBytes",
-        "pushTimeoutMs",
-        "minPushIntervalMs",
-        "fetchTimeoutMs",
-        "minFetchIntervalMs",
-        "minUpdateCheckIntervalMs",
-        "maxGitPaths",
-        "maxBranchCounts",
-        "maxOpenFiles",
-        "openFileIdleMs",
-        "openTokenMs",
-        "maxPendingOpens",
-        "opensPerTenSeconds",
-        "maxScratches",
-        "maxScratchBytes",
-        "maxScratchNameChars",
-        "maxScratchLanguages",
-        "maxScratchLanguageLabelChars",
-        "maxScratchLanguageExtensions",
-        "maxTerminalSessions",
-        "terminalRingBytes",
-        "terminalFrameBytes",
-        "terminalCreditBytes",
-        "maxTerminalInputBytes",
-        "maxTerminalColumns",
-        "maxTerminalRows",
-        "maxTerminalViewers",
-        "terminalCallsPerSecond",
-        "maxTerminalPathChars",
-        "terminalResolvesPerSecond",
-        "maxTerminalPathStarts",
-        "maxTerminalPathBases",
-        "terminalPathReaddirs",
-        "terminalPathDirEntries",
-        "terminalPathStats",
-        "terminalPathMs",
-        "maxTerminalAddressChars",
-        "maxTerminalImageBytes",
-        "maxTerminalNoticeTitleChars",
-        "maxTerminalNoticeBodyChars",
-        "terminalNoticesPerMinute",
-    ];
-
-    /// The names in `[limits]` of a written configuration.
-    fn written_limits(text: &str) -> Vec<String> {
-        let file: toml::Table = text.parse().unwrap();
-        file["limits"].as_table().unwrap().keys().cloned().collect()
-    }
-
     #[test]
-    fn a_limit_the_last_version_does_not_know_is_written_only_when_it_was_set() {
+    fn a_limit_is_written_only_when_it_was_set() {
         let mut c = Config::default();
-        let text = toml::to_string_pretty(&c).unwrap();
-        let mut known = LIMITS_OF_0_2_0.map(str::to_owned).to_vec();
-        known.sort();
-        // A limit added since goes into `LIMITS_SINCE_THE_LAST_VERSION`, not into the list above.
-        assert_eq!(written_limits(&text), known);
-        assert_eq!(Config::parse(&text).unwrap(), c);
-        // Every other limit is written as before, whatever its value.
+        assert!(!c.text().unwrap().contains("limits"));
         c.limits.max_mark_name_chars = 7;
         c.limits.max_profile_name_chars = 40;
-        let text = toml::to_string_pretty(&c).unwrap();
+        let text = c.text().unwrap();
         assert!(
-            text.contains("maxMarkNameChars = 7") && text.contains("maxProfileNameChars = 40"),
+            text.contains("[limits]\nmaxMarkNameChars = 7\nmaxProfileNameChars = 40\n"),
             "{text}"
         );
         assert_eq!(Config::parse(&text).unwrap(), c);
+        // Up to 0.3.0 every limit was written: one at its default leaves the file with the next change of it.
+        let old = format!(
+            "version = 1\n[limits]\n{}",
+            toml::to_string(&Limits::default()).unwrap()
+        );
+        assert_eq!(Config::parse(&old).unwrap(), Config::default());
     }
 
     #[test]
@@ -970,9 +959,9 @@ mod tests {
             "version = 1\n[browser]\nprofile = \"Default\"\n",
             "version = 1\n[browser]\nkind = \"chrome\"\npath = \"relative/chrome\"\n",
             "version = 1\n[browser]\nkind = \"chrome\"\nprofile = \"../Default\"\n",
-            "version = 1\n[browser]\nkind = \"arc\"\n",
             "version = 1\n[browser]\nkind = \"firefox\"\n",
-            "version = 1\n[integration]\nwhen_closed = \"later\"\n",
+            "version = 1\n[browser]\nkind = 7\n",
+            "version = 1\n[integration]\nwhen_closed = true\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
@@ -1025,7 +1014,6 @@ mod tests {
             "version = 1\n[integration.open_with]\ntypes = []\n",
             "version = 1\n[integration.open_with]\ntypes = [\"a/b\"]\n",
             "version = 1\n[integration.open_with]\non = \"yes\"\n",
-            "version = 1\n[integration.open_with]\nscheme = \"devtab\"\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
@@ -1058,13 +1046,16 @@ mod tests {
                 .unwrap()
                 .contains("url")
         );
-        for bad in [
-            "version = 1\n[integration.url]\noutside = \"open\"\n",
-            "version = 1\n[integration.url]\non = 1\n",
-            "version = 1\n[integration.url]\nscheme = \"devtab\"\n",
-            "version = 1\n[integration.url]\nmode = \"edit\"\n",
+        assert!(Config::parse("version = 1\n[integration.url]\non = 1\n").is_err());
+        // Nothing this version does not know makes a link open more.
+        for odd in [
+            "outside = \"open\"",
+            "scheme = \"devtab\"",
+            "mode = \"edit\"",
         ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
+            let c = Config::parse(&format!("version = 1\n[integration.url]\n{odd}\n")).unwrap();
+            assert_eq!(c.integration.url, UrlSection::default(), "{odd}");
+            assert!(!c.rest.problems().is_empty(), "{odd}");
         }
     }
 
@@ -1091,12 +1082,10 @@ mod tests {
                 .git,
             ServerGit::DevtabGit
         );
-        for bad in [
-            "version = 1\n[server]\ngit = \"/usr/bin/git\"\n",
-            "version = 1\n[server]\ngit = true\n",
-        ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
-        }
+        assert!(Config::parse("version = 1\n[server]\ngit = true\n").is_err());
+        // Never a program of the file's choice.
+        let c = Config::parse("version = 1\n[server]\ngit = \"/usr/bin/git\"\n").unwrap();
+        assert_eq!(c.server.git, ServerGit::DevtabGit);
     }
 
     #[test]
@@ -1141,14 +1130,16 @@ mod tests {
             (both.server.git, both.server.line_separator),
             (ServerGit::Direct, LineSeparator::Crlf)
         );
-        for bad in [
-            "version = 1\n[server]\nline_separator = \"cr\"\n",
-            "version = 1\n[server]\nline_separator = \"CRLF\"\n",
-            "version = 1\n[server]\nline_separator = \"\\r\\n\"\n",
-            "version = 1\n[server]\nline_separator = true\n",
-            "version = 1\n[server]\nlineSeparator = \"crlf\"\n",
+        assert!(Config::parse("version = 1\n[server]\nline_separator = true\n").is_err());
+        for odd in [
+            "line_separator = \"cr\"",
+            "line_separator = \"CRLF\"",
+            "line_separator = \"\\r\\n\"",
+            "lineSeparator = \"crlf\"",
         ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
+            let c = Config::parse(&format!("version = 1\n[server]\n{odd}\n")).unwrap();
+            assert_eq!(c.server.line_separator, LineSeparator::Lf, "{odd}");
+            assert_eq!(c.rest.problems().len(), 1, "{odd}");
         }
     }
 
@@ -1190,7 +1181,6 @@ mod tests {
             "version = 1\n[secrets]\nnames = [\" x \"]\n",
             "version = 1\n[secrets]\nnames = [\"a\\u0001\"]\n",
             "version = 1\n[secrets]\nnames = \"*.vault\"\n",
-            "version = 1\n[secrets]\nadd = [\"*.vault\"]\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
@@ -1258,11 +1248,6 @@ mod tests {
                 "[history.projects] app is not a project id",
             ),
             ("version = 1\n[history]\ndays = -1\n", "does not parse"),
-            ("version = 1\n[history]\nmax_mb = 100\n", "does not parse"),
-            (
-                "version = 1\n[history.projects.p_abcdefgh23]\nterm = 3\n",
-                "does not parse",
-            ),
         ] {
             let e = Config::parse(bad).unwrap_err();
             assert!(e.0.contains(says), "{bad}: {e}");
@@ -1314,22 +1299,44 @@ mod tests {
             "{text}"
         );
         assert_eq!(Config::parse(&text).unwrap(), c);
-        // Any other word, or a project's own value, does not parse.
-        for bad in [
+        let e = Config::parse("version = 1\n[history]\nwatch = true\n").unwrap_err();
+        assert!(e.0.contains("does not parse"), "{e}");
+        // Any other word, or a project's own value, is left out.
+        for odd in [
             "version = 1\n[history]\nwatch = \"off\"\n",
-            "version = 1\n[history]\nwatch = true\n",
             "version = 1\n[history.projects.p_abcdefgh23]\nwatch = \"own\"\n",
         ] {
-            let e = Config::parse(bad).unwrap_err();
-            assert!(e.0.contains("does not parse"), "{bad}: {e}");
+            let c = Config::parse(odd).unwrap();
+            assert_eq!(c.history.watch, HistoryWatch::Own, "{odd}");
+            assert_eq!(c.rest.problems().len(), 1, "{odd}");
         }
     }
 
     #[test]
-    fn unknown_keys_and_versions_are_refused() {
-        assert!(Config::parse("version = 1\nsurprise = true\n").is_err());
-        assert!(Config::parse("version = 2\n").is_err());
+    fn another_major_version_and_what_is_not_toml_are_refused() {
+        // Said by its version, whatever else is in it.
+        let e = Config::parse("version = 2\nsurprise = true\nprojects = 7\n").unwrap_err();
+        assert!(e.0.contains("has version 2"), "{e}");
         assert!(Config::parse("not toml at all [").is_err());
+        assert!(Config::parse("surprise = true\n").is_err(), "no version");
+    }
+
+    #[test]
+    fn a_file_that_was_not_used_is_kept_beside_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("dt-config-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let layout = Layout::for_home(&dir);
+        std::fs::create_dir_all(&layout.root).unwrap();
+        std::fs::write(layout.config(), "version = 2\n").unwrap();
+        assert!(Config::load(&layout).is_err());
+        let name = keep_unread(&layout).unwrap();
+        Config::default().save(&layout).unwrap();
+        assert!(Config::load(&layout).is_ok());
+        let copy = layout.root.join(name);
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "version = 2\n");
+        #[cfg(unix)]
+        assert_eq!(crate::dirs::mode(&copy), Some(0o600));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

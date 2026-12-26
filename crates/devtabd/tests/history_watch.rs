@@ -489,7 +489,7 @@ fn changes_made_while_the_companion_was_stopped_are_found_by_the_index() {
     assert_eq!(away("new-while-stopped.txt"), ["Changed while away"]);
     let gaps = live.sup.history.known(PROJECT).gaps;
     assert_eq!(gaps.len(), 1, "{gaps:?}");
-    assert_eq!((gaps[0].paths, gaps[0].cause), (3, None));
+    assert_eq!((gaps[0].paths, gaps[0].known_cause()), (3, None));
 }
 
 #[test]

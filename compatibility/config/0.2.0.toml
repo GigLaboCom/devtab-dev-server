@@ -1,0 +1,124 @@
+# Everything a person could have in config.toml with 0.2.0 and 0.3.0. Each of them is started on it
+# (script/compatibility), so it is what they read; not to be changed.
+version = 1
+delete = "trash"
+
+[server]
+binary = "/opt/devtab/openidea-server"
+git = "direct"
+line_separator = "crlf"
+
+[limits]
+maxTextBytes = 6000000
+commitTimeoutMs = 600000
+
+[env]
+captured_ms = 1780000000000
+path = ["/opt/tools/bin", "/usr/bin", "/bin"]
+git = "/usr/bin/git"
+
+[env.vars]
+LANG = "en_US.UTF-8"
+JAVA_HOME = "/opt/java"
+
+[env_add]
+path_add = ["/opt/shared/bin"]
+keep = ["JAVA_HOME"]
+
+[[projects]]
+id = "p_aaaaaaaaaa"
+root = "/work/written"
+class = "mine"
+via = "terminal"
+added_ms = 1780000000001
+
+[projects.env]
+path_add = ["/opt/node/bin"]
+
+[projects.env.keep]
+NODE_ENV = "test"
+
+[[projects]]
+id = "p_bbbbbbbbbb"
+root = "/work/read"
+class = "view"
+via = "person"
+added_ms = 1780000000002
+
+[[projects]]
+id = "p_cccccccccc"
+root = "/trusted/inside"
+class = "view"
+via = "location"
+added_ms = 1780000000003
+
+[[removed]]
+id = "p_dddddddddd"
+root = "/work/gone"
+
+[[locations]]
+id = "l_aaaaaaaaaa"
+path = "/trusted"
+name = "Trusted"
+mode = "write"
+created_ms = 1780000000004
+created_via = "terminal"
+
+[[locations]]
+id = "l_bbbbbbbbbb"
+path = "/reading"
+name = "Reading"
+mode = "read-only"
+created_ms = 1780000000005
+created_via = "init"
+
+[history_exclude]
+p_aaaaaaaaaa = ["fixtures/**"]
+
+[[push_allowed.p_aaaaaaaaaa]]
+remote = "origin"
+address = "0000000000000000000000000000000000000000000000000000000000000000"
+via = "terminal"
+allowed_ms = 1780000000006
+
+[files]
+executes = "read"
+
+[secrets]
+names = ["*.vault"]
+except = ["public.vault"]
+
+[browser]
+kind = "brave"
+path = "/opt/brave/Brave Browser"
+profile = "Profile 3"
+extension = "store"
+
+[integration]
+when_closed = "notify"
+
+[integration.open_with]
+on = true
+types = ["md", "txt"]
+no_extension = false
+
+[integration.url]
+on = true
+outside = "confirm"
+
+[scratches]
+dir = "/work/scratches"
+
+[update]
+mode = "off"
+channel = "beta"
+source = "github"
+
+[history]
+days = 20
+max_mib = 1024
+watch = "server"
+
+[history.projects.p_aaaaaaaaaa]
+days = 30
+max_mib = 256

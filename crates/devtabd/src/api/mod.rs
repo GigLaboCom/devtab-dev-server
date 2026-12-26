@@ -321,7 +321,7 @@ pub fn handle_frame(sup: &Arc<Supervisor>, conn: &Arc<Conn>, bytes: &[u8]) -> Fl
         conn.set_origin(origin);
         return Flow::Continue;
     }
-    let Ok(frame) = serde_json::from_slice::<ClientFrame>(bytes) else {
+    let Some(frame) = ClientFrame::read(bytes) else {
         let greeted = conn.greeted.load(Ordering::SeqCst);
         send_error(
             conn,

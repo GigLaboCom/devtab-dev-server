@@ -12,6 +12,7 @@
 pub use devtab_companion_api::admin::LostAfter;
 
 use super::switch::SetBy;
+use devtab_companion_api::later::write_keeping;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -109,14 +110,15 @@ impl LostPolicy for WallAndAwake {
     }
 }
 
-/// The setting as kept in `terminal-lost.json`. Fields it does not know are passed over, so that a later companion's
-/// file still reads.
+/// The setting as kept in `terminal-lost.json`. Fields it does not know are passed over and stay in the file, so that
+/// a later companion's file still reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LostChosen {
     pub lost_after: LostAfter,
     /// Milliseconds since the epoch; 0 for the default.
     pub since_ms: u64,
+    #[serde(deserialize_with = "super::switch::set_by")]
     pub by: SetBy,
 }
 
@@ -185,7 +187,8 @@ impl LostSetting {
             by,
         };
         *chosen = next;
-        let warning = serde_json::to_vec(&next)
+        let before_it = std::fs::read(&self.path).ok();
+        let warning = write_keeping(&next, before_it.as_deref())
             .ok()
             .and_then(|bytes| crate::dirs::write_private(&self.path, &bytes).ok())
             .is_none()
@@ -353,5 +356,25 @@ mod tests {
         let (setting, problem) = LostSetting::load(dir.file());
         assert_eq!(problem, None);
         assert_eq!(setting.current().lost_after, LostAfter::Week1);
+    }
+
+    #[test]
+    fn a_later_version_s_words_stay_in_the_file() {
+        let dir = Dir::new("later");
+        std::fs::write(
+            dir.file(),
+            r#"{"lostAfter":"1w","sinceMs":1,"by":"a-later-one","later":true}"#,
+        )
+        .unwrap();
+        let (setting, problem) = LostSetting::load(dir.file());
+        assert_eq!(problem, None);
+        assert_eq!(setting.current().lost_after, LostAfter::Week1);
+        assert!(setting.set(LostAfter::Hour1, SetBy::Page, 5).changed);
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.file()).unwrap()).unwrap();
+        assert_eq!(
+            kept,
+            serde_json::json!({"lostAfter": "1h", "sinceMs": 5, "by": "page", "later": true})
+        );
     }
 }
