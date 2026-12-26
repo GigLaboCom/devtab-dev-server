@@ -11,6 +11,7 @@ Standard library only; Python 3.9.
 import json
 import os
 import platform
+import select
 import shutil
 import struct
 import subprocess
@@ -193,11 +194,23 @@ class Page:
         self.relay.stdin.write(struct.pack("<I", len(data)) + data)
         self.relay.stdin.flush()
 
+    def read(self, count):
+        """So many bytes of the relay's, fewer when it closed; past the buffer, which a wait does not see."""
+        got, out, until = b"", self.relay.stdout.fileno(), time.monotonic() + CALL_S
+        while len(got) < count:
+            if not select.select([out], [], [], max(0, until - time.monotonic()))[0]:
+                raise Failed(f"the companion said nothing for {CALL_S} s")
+            piece = os.read(out, count - len(got))
+            if not piece:
+                break
+            got += piece
+        return got
+
     def one(self):
-        head = self.relay.stdout.read(4)
+        head = self.read(4)
         if len(head) < 4:
             return {"type": "closed"}
-        return json.loads(self.relay.stdout.read(struct.unpack("<I", head)[0]))
+        return json.loads(self.read(struct.unpack("<I", head)[0]))
 
     def receive(self):
         frame = self.one()

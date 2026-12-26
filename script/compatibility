@@ -109,6 +109,8 @@ if [[ -z "$new" ]]; then
   find_cargo script/compatibility || exit 2
   "$cargo" build --locked -p devtabd -p devtab-cli -p devtab-host --bins
   new="${CARGO_TARGET_DIR:-$root/target}/debug"
+  # As the install puts it there: the server runs its git through it, and is not started without.
+  ln -sf devtab "$new/devtab-git"
 fi
 # In the tree, not in the system's temporary folder: a project there cannot be added.
 python3 "$tools/run.py" --root "$root" --releases "$work/releases" --new "$new" \
