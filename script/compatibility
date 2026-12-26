@@ -10,15 +10,16 @@
 #
 # The versions are in compatibility/releases.toml, and a published release that is not there fails the check. Archives
 # come from the repository's releases, checked against the SHA256SUMS whose own sum is in that list, and are kept in
-# target/compatibility/. Needs git with the release tags (fetched when missing), curl and Python 3.9 or later; macOS or
-# Linux. A token in GH_TOKEN is used for the list of releases, and is not needed.
+# .state/compatibility-releases/, not in target/: CI's cache brings target/ back with its folders and not with every
+# file. Needs git with the release tags (fetched when missing), curl and Python 3.9 or later; macOS or Linux. A token in
+# GH_TOKEN is used for the list of releases, and is not needed.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=script/lib.sh
 source "$root/script/lib.sh"
 repository=GigLaboCom/devtab-dev-server
-work="$root/target/compatibility"
+work="$root/.state/compatibility-releases"
 tools="$root/scripts/compatibility"
 new="" only=() api=""
 export PYTHONDONTWRITEBYTECODE=1
@@ -75,11 +76,11 @@ PY
 depth=()
 [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
 while read -r version _; do
-  [[ -d "$work/contracts/$version/contract" ]] && continue
   git -C "$root" rev-parse -q --verify "refs/tags/v$version" >/dev/null ||
     git -C "$root" fetch -q ${depth[@]+"${depth[@]}"} "https://github.com/$repository" \
       "refs/tags/v$version:refs/tags/v$version" ||
     die "the tag v$version did not come"
+  rm -rf "$work/contracts/$version"
   mkdir -p "$work/contracts/$version"
   git -C "$root" archive "v$version" contract/companion-api-v1 | tar -xf - -C "$work/contracts/$version"
 done <<<"$releases"
