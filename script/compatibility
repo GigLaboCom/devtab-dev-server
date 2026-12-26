@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Whether this version of the companion and every released one understand each other (docs/development.md,
+# "Compatibility"): the released programs and this tree's on one state, there and back, and the page's API of each
+# release against this one's. Every home folder is a throwaway one; nothing of the companion in use is read or asked.
+#
+#   script/compatibility                  builds this tree's programs (debug) and runs everything
+#   script/compatibility --new <folder>   with the programs in <folder> (a release's bin/) instead
+#   script/compatibility --only <version> the state with one release only
+#   script/compatibility --api            the page's API only: no program is run
+#
+# The versions are in compatibility/releases.toml, and a published release that is not there fails the check. Archives
+# come from the repository's releases, checked against the SHA256SUMS whose own sum is in that list, and are kept in
+# target/compatibility/. Needs git with the release tags (fetched when missing), curl and Python 3.9 or later; macOS or
+# Linux. A token in GH_TOKEN is used for the list of releases, and is not needed.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=script/lib.sh
+source "$root/script/lib.sh"
+repository=GigLaboCom/devtab-dev-server
+work="$root/target/compatibility"
+tools="$root/scripts/compatibility"
+new="" only=() api=""
+export PYTHONDONTWRITEBYTECODE=1
+
+die() {
+  echo "script/compatibility: $*" >&2
+  exit 1
+}
+
+while (($#)); do
+  case "$1" in
+    --new) new="$(cd "${2:?--new needs a folder}" && pwd)"; shift 2 ;;
+    --only) only=(--only "${2:?--only needs a version}"); shift 2 ;;
+    --api) api=1; shift ;;
+    -h | --help) sed -n '2,/^set /p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) platform=macos-arm64 ;;
+  Darwin-x86_64) platform=macos-x86_64 ;;
+  Linux-x86_64) platform=linux-x86_64 ;;
+  Linux-aarch64) platform=linux-arm64 ;;
+  *) die "no released companion runs here" ;;
+esac
+
+sum_of() { (command -v sha256sum >/dev/null && sha256sum "$1" || shasum -a 256 "$1") | cut -d' ' -f1; }
+get() { curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$2"; }
+
+releases="$(python3 -I "$tools/releases.py" "$root")"
+mkdir -p "$work"
+
+# Every published release is in the list.
+auth=()
+[[ -n "${GH_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer $GH_TOKEN")
+curl --proto '=https' --tlsv1.2 -fsSL --retry 3 ${auth[@]+"${auth[@]}"} -o "$work/published.json" \
+  "https://api.github.com/repos/$repository/releases?per_page=100" || die "the list of releases did not come"
+python3 -I - "$work/published.json" "$releases" <<'PY'
+import json
+import re
+import sys
+
+listed = {line.split()[0] for line in sys.argv[2].splitlines()}
+with open(sys.argv[1], encoding="utf-8") as f:
+    published = {r["tag_name"][1:] for r in json.load(f)
+                 if not r["draft"] and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])}
+if published != listed:
+    sys.exit("script/compatibility: compatibility/releases.toml lists " + ", ".join(sorted(listed))
+             + "; published are " + ", ".join(sorted(published)))
+PY
+
+# The page's API of each release, from its tag. A checkout without the history (CI) stays without it.
+depth=()
+[[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
+while read -r version _; do
+  [[ -d "$work/contracts/$version/contract" ]] && continue
+  git -C "$root" rev-parse -q --verify "refs/tags/v$version" >/dev/null ||
+    git -C "$root" fetch -q ${depth[@]+"${depth[@]}"} "https://github.com/$repository" \
+      "refs/tags/v$version:refs/tags/v$version" ||
+    die "the tag v$version did not come"
+  mkdir -p "$work/contracts/$version"
+  git -C "$root" archive "v$version" contract/companion-api-v1 | tar -xf - -C "$work/contracts/$version"
+done <<<"$releases"
+python3 -I "$tools/pairs.py" "$root" "$work/contracts"
+[[ -z "$api" ]] || exit 0
+
+# The released programs.
+while read -r version sums; do
+  unpacked="$work/releases/$version"
+  [[ -x "$unpacked/bin/devtabd" ]] && continue
+  archive="devtab-$version-$platform.tar.gz"
+  from="https://github.com/$repository/releases/download/v$version"
+  got="$work/downloads/$version"
+  rm -rf "$got" "$unpacked"
+  mkdir -p "$got" "$unpacked"
+  get "$got/SHA256SUMS" "$from/SHA256SUMS"
+  [[ "$(sum_of "$got/SHA256SUMS")" == "$sums" ]] || die "v$version: SHA256SUMS is not the one in releases.toml"
+  get "$got/$archive" "$from/$archive"
+  wanted="$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$got/SHA256SUMS")"
+  [[ -n "$wanted" && "$(sum_of "$got/$archive")" == "$wanted" ]] || die "v$version: $archive is not what SHA256SUMS says"
+  tar -xzf "$got/$archive" -C "$unpacked" --strip-components 1
+  rm -rf "$got"
+  echo "$archive: checked and unpacked"
+done <<<"$releases"
+
+if [[ -z "$new" ]]; then
+  find_cargo script/compatibility || exit 2
+  "$cargo" build --locked -p devtabd -p devtab-cli -p devtab-host --bins
+  new="${CARGO_TARGET_DIR:-$root/target}/debug"
+fi
+# In the tree, not in the system's temporary folder: a project there cannot be added.
+python3 "$tools/run.py" --root "$root" --releases "$work/releases" --new "$new" \
+  --work "$root/.state/compatibility" ${only[@]+"${only[@]}"}

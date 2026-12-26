@@ -1,0 +1,14 @@
+# What is new in the page's API beside whole methods and events, and what the older side does with it. A page and a
+# companion are updated apart from each other, so script/compatibility fails for a finding that is not here, and for a
+# line that is no longer one. One finding a line, as the script prints it, then " — " and the answer:
+#
+#   an older page:       a word it does not know in an answer or an event
+#   an older companion:  a field or a word it does not take from a newer page. The page sends such a thing only when
+#                        `welcome` says that the companion takes it (its methods, events and limits), or greets again
+
+an older page: companion's frame.error.code "profile-chosen" — reads any code it does not know as `internal` and shows the message
+an older page: companion's frame.error.code "profile-not-chosen" — the same; it is answered only to a page that said its profile, which an older page does not
+an older page: companion's frame.error.code "too-many-marks" — the same; it is answered only to a method an older page does not call
+an older page: companion's frame.error.code "update-unavailable" — the same; it is answered only to a method an older page does not call
+an older companion: page's frame.profile: is not taken — refuses the greeting (`invalid-params`), and the page greets again without it
+an older companion: page's frame.address: is not taken — only Firefox's page sends it, and Firefox cannot reach a companion before 0.3.0
