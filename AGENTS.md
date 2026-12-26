@@ -72,14 +72,35 @@ this repository. A `spikes` folder or link is refused by `.gitignore` and the pr
   installation needs of the system (the exchange of two folders, links, the helper started apart, `codesign`):
   `crates/devtab-update/src/install/sys/` (`unix.rs` through `rustix`, no `unsafe`). Nothing outside them names a system's paths or calls. Linux and Windows come later
   as new implementation files (D41).
-- **An update can be taken back, so the state stays readable by the version before.** The small files the
-  supervisor and the menu bar program rewrite at their start (`FILES` of `crates/devtab-update/src/install/state_before.rs`)
-  are kept before an update's swap and put back on a rollback; a new such file goes into that list. The large stores
-  — the history's copies, the scratches, the journal, the logs, the server's folders, `update-state.json` — change
-  their format only by adding, so that the previous released version still reads them. So does `profiles.json`, which is
-  not in that list: a rollback would delete it, and what it holds must be there after the next update.
-- **A new limit is not written to `config.toml` at its default** (`LIMITS_SINCE_THE_LAST_VERSION` in
-  `crates/devtabd/src/config.rs`): the previous version refuses the whole file for a name it does not know.
+- **Versions of one major number understand each other, both ways** (0.x counts as one major;
+  `docs/development.md`, "Compatibility"). A new version reads everything a former one wrote and loses nothing. A former
+  one reads what a newer one wrote: what it does not know it leaves out, names in the log and in `devtab doctor`, and
+  **writes back as it was**, so that after going back and updating again everything is in place; one unknown word never
+  refuses a whole file. `script/compatibility` proves it with the released programs themselves, in CI and before every
+  release; without it nothing is released. What this asks of a change:
+  - *State files.* A struct of a state file has no `deny_unknown_fields`; it keeps what it does not know with the pieces
+    of `crates/devtab-companion-api/src/later.rs` (`other`, `Word`, `Listed`, `write_keeping`), `config.toml` with
+    `crates/devtabd/src/config/later.rs`. A file's `version` number is not raised; a key's name, type, words, bounds and
+    meaning stay; a key may be added, never removed or used for something else.
+  - *A new restriction closes in a former version.* It goes into the entry of what it restricts: a project's
+    `[[projects]]`, a trusted folder's `[[locations]]`, `[secrets]`, `[files]`. An entry with a word this version does
+    not know is not opened (a project), not trusted (a folder), or read at its strictest. Anywhere else an unknown word
+    is only left out, so a restriction never goes there. A fact that restricts nothing gets a section or a file of its
+    own by the project's id: a word in a project's entry closes that project in a former version.
+  - *Versions 0.2.0 and 0.3.0 refuse a whole file for one unknown word* (no project is there, and the next change
+    writes the file anew without them), and are with people. While `compatibility/releases.toml` has them, the
+    companion writes nothing by itself that they do not know: a limit at its default is not written, and a test holds
+    `config.toml` to the names in their record. Nothing is added to `host.toml` (no page would connect), `terminal.json`
+    or `pause.json`.
+  - *A new key of `config.toml`* goes into `compatibility/config/next.toml`; a test fails until it does.
+  - *The page's API* only grows: a method, an event, a field of an answer, an error code. What a page sends that an older
+    companion does not take, and a new word an older page may meet, has its line in `compatibility/additions.txt`.
+    `hello` is read whatever is new in it; the parameters of a method stay strict.
+- **An update can be taken back.** The small files the supervisor and the menu bar program rewrite at their start
+  (`FILES` of `crates/devtab-update/src/install/state_before.rs`) are kept before an update's swap and put back on a
+  rollback; a new such file goes into that list. The large stores — the history's copies, the scratches, the journal, the
+  logs, the server's folders, `update-state.json` — and `profiles.json` are not in it: the previous version reads them as
+  the new one left them.
 - **Which browser profile holds what is only in `profiles.json`** (`crates/devtabd/src/profiles.rs`), never a field of
   `config.toml` or of a scratch's record. One check before every handler (`api::profiles::refused`, the methods of
   `allowlist::of_a_profile`) answers what another profile holds as what does not exist; a new method that names a project,
