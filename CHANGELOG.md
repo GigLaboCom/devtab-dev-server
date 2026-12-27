@@ -1,11 +1,18 @@
 # Changes
 
-## Unreleased
+## 0.3.1
+
+The companion knows which browser each profile is in, and two versions with the same major number understand each other.
 
 - New: the companion knows which browser each profile is in, as its page says it: `devtab profile list` shows it, and the
   page that asks what a new browser is to be can tell the profiles there are apart. A profile known before gets its
   browser when it next connects. A profile nobody named is now called as its browser (`Chrome`, `Chrome-3f2a` when there
   is one already) instead of `DevTabDev-3f2a`; names there are stay ([docs/guide/profiles.md](docs/guide/profiles.md)).
+- Changed: what a later version wrote into the companion's files, or a later page says when it connects, no longer stops
+  this one. It leaves out what it does not know, says so in its log and in `devtab doctor`, and keeps it in the file. What
+  such a word stands in is taken as the stricter: a project with one is listed and not opened, a trusted folder with one
+  is not trusted. Before, one unknown word in `config.toml` started the companion with no projects.
+- Security: `serde_json`, `url`, `curve25519-dalek` and `p521` at the versions that fix their published advisories.
 - API (additive, announced in `welcome.methods`): `profile.setBrowser`; `browsers` in `profiles.list`.
 
 ## 0.3.0

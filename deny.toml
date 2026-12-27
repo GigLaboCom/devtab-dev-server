@@ -15,6 +15,12 @@ ignore = [
   # rsa 0.10.0-rc.18 through the server's SSH code (russh, ssh-key: ide-ssh) and its MySQL client (ide-db). The fixed
   # rsa 0.10.0 cannot be taken: ide-db asks rsa for a feature `sha2` that 0.10.0 does not have.
   { id = "RUSTSEC-2023-0071", reason = "rsa 0.10.0-rc.18 of the server's SSH code and MySQL client; the fixed 0.10.0 lacks the feature `sha2` the server asks for" },
+  # zbus 5.19.0 and 6.3.0, D-Bus, so on Linux only: the menu bar program (its icon, accessibility and windows) and the
+  # server's keyring. A message from another program on the same bus can cut the program off from it; nothing is read or
+  # written by that. The fix, 6.9.0, was published on 2026-12-26 and is taken once it is two weeks old, from 2027-01-09,
+  # for what asks for zbus 6; the 5 line has no fix, and accesskit_unix, atspi, ksni and secret-service ask for it at the
+  # versions GPUI, tray-icon and the server have. This entry goes when they have moved to 6.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.0 and 6.3.0, Linux only; the fixed 6.9.0 (published 2026-12-26) is taken from 2027-01-09, 5.x has no fix; another program on the bus can cut the companion off from it, no data is read" },
   # wasmtime and wasmtime-wasi 49.0.7, the server's plugin runtime (ide-plugin asks for `^49.0.4`). The 49 line gets
   # no fix: the fixes are in other majors (crates.io: 48.0.11, 50.0.4 and 51.0.1, published 2026-12-04), so taking
   # them needs wasmtime raised in OpenIDEA itself; upstream moved to 51.0.1 at 32fa8b6 (2026-12-05), and a raise of
