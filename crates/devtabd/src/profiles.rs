@@ -21,15 +21,17 @@ use crate::changes::ChangeError;
 use crate::state::{Supervisor, lock};
 use devtab_companion_api::admin::MenuBarProfile;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
+use devtab_companion_api::later::Word;
 use devtab_companion_api::profile::{
-    DEFAULT_NAME, HelloProfile, OwnProfile, ProfileChoice, ProfileCleared, ProfileLine,
-    ProfileProject, ProfileSummary, ProfilesList, WelcomeProfile, check_name,
+    DEFAULT_NAME, HelloProfile, OwnProfile, PageBrowser, ProfileChoice, ProfileCleared,
+    ProfileLine, ProfileProject, ProfileSummary, ProfilesList, WelcomeProfile, check_name,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 /// The version of `profiles.json` this companion writes. A field added later keeps it: what a version does not know
 /// it keeps as it found it (`other`).
@@ -58,6 +60,9 @@ struct Profile {
     /// When a page of it was last connected.
     #[serde(default)]
     seen_ms: u64,
+    /// The browser of each install number whose page said it, or whose origin told it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    browsers: BTreeMap<String, Word<PageBrowser>>,
     /// What a later version added.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -86,6 +91,26 @@ impl Profile {
 
     fn holds(&self, thing: Thing, what: &str) -> bool {
         thing.of(self).iter().any(|id| id == what)
+    }
+
+    /// The browsers of its pages, each once, in the order the numbers joined.
+    fn browsers(&self) -> Vec<PageBrowser> {
+        let mut found = Vec::new();
+        for install in &self.installs {
+            if let Some(Word::Known(browser)) = self.browsers.get(install)
+                && !found.contains(browser)
+            {
+                found.push(*browser);
+            }
+        }
+        found
+    }
+
+    /// Notes the browser of one of its numbers. Whether it is new.
+    fn runs_in(&mut self, install: &str, browser: PageBrowser) -> bool {
+        self.browsers
+            .insert(install.to_owned(), Word::Known(browser))
+            != Some(Word::Known(browser))
     }
 }
 
@@ -128,28 +153,49 @@ impl Stored {
             .find(|p| p.installs.iter().any(|i| i == install))
     }
 
-    /// The name of a profile whose person gave none: `DevTabDev-` and 4 characters of the number's hash, 6 when a
-    /// profile has that name.
-    fn default_name(&self, install: &str) -> String {
+    /// The name of a profile whose person gave none: its browser's, with 4 characters of the number's hash when
+    /// another profile has that name, 6 when that one is taken too; `DevTabDev-` and the characters while the browser is
+    /// not known. The page offers a name by the same rule (the extension's `profileName.ts`).
+    fn default_name(&self, install: &str, browser: Option<PageBrowser>) -> String {
+        let taken = |name: &str| {
+            self.profiles
+                .iter()
+                .any(|p| p.name.to_lowercase() == name.to_lowercase())
+        };
         let hash = crate::api::text_hash(install);
-        let short = format!("{DEFAULT_NAME}{}", &hash[..4]);
-        if self.profiles.iter().any(|p| p.name == short) {
-            format!("{DEFAULT_NAME}{}", &hash[..6])
+        let start = match browser.map(PageBrowser::display_name) {
+            Some(name) if !taken(name) => return name.to_owned(),
+            Some(name) => format!("{name}-"),
+            None => DEFAULT_NAME.to_owned(),
+        };
+        let short = format!("{start}{}", &hash[..4]);
+        if taken(&short) {
+            format!("{start}{}", &hash[..6])
         } else {
             short
         }
     }
 
     /// A new profile of `install`, holding what `holds` names. Its id.
-    fn add(&mut self, install: &str, holds: Holds, now: u64) -> std::io::Result<String> {
+    fn add(
+        &mut self,
+        install: &str,
+        browser: Option<PageBrowser>,
+        holds: Holds,
+        now: u64,
+    ) -> std::io::Result<String> {
         let id = crate::config::new_profile_id(&|id| self.get(id).is_some())?;
         self.profiles.push(Profile {
             id: id.clone(),
-            name: self.default_name(install),
+            name: self.default_name(install, browser),
             installs: vec![install.to_owned()],
             projects: holds.projects,
             scratches: holds.scratches,
             seen_ms: now,
+            browsers: browser
+                .map(|b| (install.to_owned(), Word::Known(b)))
+                .into_iter()
+                .collect(),
             ..Profile::default()
         });
         Ok(id)
@@ -192,6 +238,15 @@ impl Thing {
             Thing::Scratch => &mut p.scratches,
         }
     }
+}
+
+/// What `profile.setBrowser` changed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserLearned {
+    /// The browser of the number was not known, or another.
+    pub changed: bool,
+    /// The profile took the browser's name.
+    pub renamed: bool,
 }
 
 struct State {
@@ -354,7 +409,7 @@ impl Profiles {
         let mut next = Stored::default();
         for (install, seen) in installs {
             if next.of_install(install).is_none()
-                && let Err(e) = next.add(install, all.clone(), *seen)
+                && let Err(e) = next.add(install, None, all.clone(), *seen)
             {
                 tracing::warn!("no id for a browser profile: {e}");
             }
@@ -609,6 +664,13 @@ impl Supervisor {
     ) -> WelcomeProfile {
         let can_ask = said.is_some();
         conn.set_install(install.to_owned(), self.hello_name(said));
+        // A page says its browser after the `welcome`; one that does not is known by its origin, where that tells it.
+        let browser = conn
+            .origin()
+            .and_then(|origin| PageBrowser::of_origin(&origin));
+        if let Some(browser) = browser {
+            conn.set_browser(browser);
+        }
         let now = self.clock.now_ms();
         let Ok((known, alone)) = self
             .profiles
@@ -625,9 +687,10 @@ impl Supervisor {
                     // Another connection may have come first: of this number, or of another that is now a profile.
                     s.of_install(install).is_none()
                         && (!can_ask || s.profiles.is_empty())
-                        && s.add(install, all, now).is_ok()
+                        && s.add(install, browser, all, now).is_ok()
                 })
                 .unwrap_or(false);
+            conn.made_profile.store(new, Ordering::SeqCst);
         }
         let Holder::Of(id) = self.holder(conn) else {
             return WelcomeProfile::Choose {
@@ -635,6 +698,10 @@ impl Supervisor {
             };
         };
         self.profile_seen(&id, now, true);
+        if let Some(browser) = browser {
+            self.profiles
+                .note(|s| s.get_mut(&id).map(|p| p.runs_in(install, browser)));
+        }
         let renamed = self.take_hello_name(conn, &id);
         if new || renamed {
             self.tell_profiles();
@@ -780,7 +847,8 @@ impl Supervisor {
         };
         let profiles = all
             .into_iter()
-            .map(|p| ProfileSummary {
+            .map(|p| (p.browsers(), p))
+            .map(|(browsers, p)| ProfileSummary {
                 projects: p.projects.iter().filter_map(project).collect(),
                 scratches: count(&p.scratches),
                 id: p.id,
@@ -788,6 +856,7 @@ impl Supervisor {
                 named: p.named,
                 named_ms: p.named_ms,
                 seen_ms: p.seen_ms,
+                browsers,
             })
             .collect();
         Ok(ProfilesList { profile, profiles })
@@ -800,6 +869,7 @@ impl Supervisor {
         chosen: Option<&str>,
     ) -> Result<OwnProfile, ErrorBody> {
         let install = conn.install().ok_or_else(no_install)?;
+        let browser = conn.browser();
         let now = self.clock.now_ms();
         let id = self
             .profiles
@@ -817,7 +887,7 @@ impl Supervisor {
                     };
                 }
                 let Some(id) = chosen else {
-                    return s.add(install, Holds::default(), now).map_err(|e| {
+                    return s.add(install, browser, Holds::default(), now).map_err(|e| {
                         ChangeError::Failed(format!("no id for a browser profile: {e}"))
                     });
                 };
@@ -825,6 +895,9 @@ impl Supervisor {
                     ErrorBody::new(ErrorCode::NotFound, "no such browser profile")
                 })?;
                 p.installs.push(install.to_owned());
+                if let Some(browser) = browser {
+                    p.runs_in(install, browser);
+                }
                 p.seen_ms = p.seen_ms.max(now);
                 Ok(p.id.clone())
             })
@@ -849,6 +922,36 @@ impl Supervisor {
     pub fn profile_set_name(&self, conn: &Conn, name: &str) -> Result<OwnProfile, ErrorBody> {
         let id = self.own_id(conn)?;
         self.name_profile(&id, name).map_err(ChangeError::for_page)
+    }
+
+    /// `profile.setBrowser`: kept with the page's install number, and with the connection until its profile is chosen. A
+    /// profile the page's own `hello` made, whose name is still the one made without the browser, is named by it: nobody
+    /// has seen that name. No other name changes.
+    pub fn profile_set_browser(
+        &self,
+        conn: &Conn,
+        browser: PageBrowser,
+    ) -> Result<BrowserLearned, ErrorBody> {
+        let install = conn.install().ok_or_else(no_install)?;
+        conn.set_browser(browser);
+        let made = conn.made_profile.swap(false, Ordering::SeqCst);
+        self.profiles
+            .change(|s| {
+                let known = s.default_name(install, Some(browser));
+                let mut learned = BrowserLearned::default();
+                let Some(id) = s.of_install(install).map(|p| p.id.clone()) else {
+                    return Ok(learned);
+                };
+                if let Some(p) = s.get_mut(&id) {
+                    learned.changed = p.runs_in(install, browser);
+                    if made && !p.named && p.name.starts_with(DEFAULT_NAME) {
+                        p.name = known;
+                        learned.renamed = true;
+                    }
+                }
+                Ok(learned)
+            })
+            .map_err(ChangeError::for_page)
     }
 
     /// The id of the page's profile, or why it has none.
@@ -979,6 +1082,7 @@ impl Supervisor {
                 connected: connected.contains(&p.id),
                 target: target.as_ref() == Some(&p.id),
                 used: used.as_ref() == Some(&p.id),
+                browsers: p.browsers(),
                 id: p.id,
                 name: p.name,
                 seen_ms: p.seen_ms,

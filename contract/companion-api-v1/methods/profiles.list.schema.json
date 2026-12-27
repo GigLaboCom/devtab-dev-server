@@ -9,6 +9,19 @@
   },
   "result": {
     "$defs": {
+      "PageBrowser": {
+        "description": "The browser a page runs in, as the page says it (`profile.setBrowser`); a Chromium browser without a word of its\nown here is `chromium`. Not [`crate::admin::BrowserKind`], the browsers the companion can start.",
+        "enum": [
+          "chrome",
+          "edge",
+          "brave",
+          "vivaldi",
+          "opera",
+          "chromium",
+          "firefox"
+        ],
+        "type": "string"
+      },
       "ProfileProject": {
         "additionalProperties": false,
         "description": "A project of a profile, as `profiles.list` gives it: enough to offer it for `profile.addProject`.",
@@ -36,6 +49,13 @@
         "additionalProperties": false,
         "description": "One profile of `profiles.list`.",
         "properties": {
+          "browsers": {
+            "description": "The browsers its pages run in, each once, as the pages said (`profile.setBrowser`): more than one when a browser\ncontinues as the profile of another. Absent while none is known: no page of it said one since the companion\nkeeps them. A word the page does not know is a later companion's: it is passed over.",
+            "items": {
+              "$ref": "#/$defs/PageBrowser"
+            },
+            "type": "array"
+          },
           "id": {
             "pattern": "^b_[a-z2-7]{10}$",
             "type": "string"
@@ -111,5 +131,5 @@
     "type": "object"
   },
   "scope": "companion",
-  "summary": "The browser profiles the companion knows, each with its name, its projects and how many scratches it holds, and which one is the page's. Answers before a profile is chosen too."
+  "summary": "The browser profiles the companion knows, each with its name, its browsers, its projects and how many scratches it holds, and which one is the page's. Answers before a profile is chosen too."
 }

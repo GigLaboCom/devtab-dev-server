@@ -11,9 +11,9 @@ that has it: read-only or writable, the permission to push, the [trusted folder]
 
 ## How a profile is known
 
-When a page connects it names a number of its own installation, made by the extension. The companion keeps which
-numbers are which profile, and never looks into the browser for it: it knows neither the browser's name of the profile
-nor your account.
+When a page connects it names a number of its own installation, made by the extension, and the browser it runs in
+(Chrome, Edge, Firefox and so on). The companion keeps which numbers are which profile, and never looks into the browser
+for it: it knows neither the browser's name of the profile nor your account.
 
 - **The first profile** gets everything there is, and nothing is asked.
 - **After an update from a version without profiles** every profile the companion had seen keeps everything it showed.
@@ -22,7 +22,9 @@ nor your account.
   them (it shows the same, for example after the extension was installed again). Until you answer it lists nothing. An
   extension older than this cannot ask: its profile gets everything, as before.
 
-A profile is named `DevTabDev-` and four characters until you name it, in the page's settings or in the terminal:
+A profile is named as its browser until you name it, `Chrome`, or `Chrome-3f2a` when there is a `Chrome` already. One
+made before the companion knew browsers is `DevTabDev-` and four characters, and keeps that name until you change it, in
+the page's settings or in the terminal:
 
 ```sh
 devtab profile list
@@ -30,10 +32,13 @@ devtab profile rename DevTabDev-3f2a Work
 ```
 
 ```text
-b_k3m9x2a7qp  Work                    3 projects     5 scratches  connected
-b_2c5p7r9tvx  Home                    1 projects     0 scratches  4 h ago
+b_k3m9x2a7qp  Work                  Chrome        3 projects     5 scratches  connected
+b_2c5p7r9tvx  Home                  Firefox       1 projects     0 scratches  4 h ago
 (a folder added without --profile goes to Work: active last; `devtab profile use` chooses one)
 ```
+
+The third column is the browser: two when one browser continues as the profile of another, `-` until the page has said
+it (an extension that cannot say it yet is known only in Firefox and, from Edge's store, in Edge).
 
 A name given in the terminal reaches an open page at once and a closed one when it connects next; of two names the
 later counts. Two profiles may have the same name; a command then needs the id.
@@ -101,11 +106,12 @@ the companion's, for all profiles together.
 
 ## Where it is kept
 
-In `profiles.json` in the companion's state folder (0600): the profiles with their ids, names, installation numbers, the
-ids of their projects and scratches and when a page of each was last connected; never a path, and nothing leaves your
-machine. Projects and scratches themselves are kept as before, so a version of the companion without profiles still reads
-them: after going back to one, everything is shown everywhere again, and nothing is lost. When you update again, each
-profile has what it had; what was added meanwhile goes to the profile of `devtab profile use`, or to every one.
+In `profiles.json` in the companion's state folder (0600): the profiles with their ids, names, installation numbers and
+the browser of each, the ids of their projects and scratches and when a page of each was last connected; never a path,
+and nothing leaves your machine. Projects and scratches themselves are kept as before, so a version of the companion
+without profiles still reads them: after going back to one, everything is shown everywhere again, and nothing is lost.
+When you update again, each profile has what it had; what was added meanwhile goes to the profile of `devtab profile
+use`, or to every one.
 
 If `profiles.json` cannot be read, or a newer version of the companion wrote it, the pages list nothing and show an
 error instead — a short list could be taken for deleted scratches — and the file is left as it is. `devtab doctor` says

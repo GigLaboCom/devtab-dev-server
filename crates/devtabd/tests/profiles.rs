@@ -1306,6 +1306,194 @@ fn the_list_says_what_each_profile_has_and_where_the_next_folder_goes() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Which browser a profile is in
+
+fn says(page: &Page, browser: &str) {
+    page.result("profile.setBrowser", json!({ "browser": browser }));
+}
+
+/// `profiles.list`: each profile's name and browsers.
+fn browsers(page: &Page) -> Vec<(String, Value)> {
+    page.result("profiles.list", json!({}))["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_owned(),
+                p.get("browsers").cloned().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_says_its_browser_on_each_connection_and_the_others_see_it() {
+    let mut h = Harness::new("profiles-browser");
+    // Both were there before the companion knew browsers.
+    let (one, second) = two(&h);
+    one.result("profile.setName", json!({"name": "Work"}));
+    second.result("profile.setName", json!({"name": "Home"}));
+    let known =
+        |work: Value, home: Value| vec![("Work".to_owned(), work), ("Home".to_owned(), home)];
+    assert_eq!(browsers(&one), known(Value::Null, Value::Null));
+    says(&one, "chrome");
+    assert_eq!(browsers(&second), known(json!(["chrome"]), Value::Null));
+    says(&second, "firefox");
+    assert_eq!(browsers(&one), known(json!(["chrome"]), json!(["firefox"])));
+    let list = ok(admin(&h, AdminRequest::ProfileList));
+    assert_eq!(
+        (&list[0]["browsers"], &list[1]["browsers"]),
+        (&json!(["chrome"]), &json!(["firefox"]))
+    );
+    // Said again on every connection: nothing is written, and the journal has one line for each that was new.
+    let file = stored(&h);
+    let lines = |h: &Harness| {
+        h.journal()
+            .iter()
+            .filter(|l| l.contains("profile.setBrowser"))
+            .count()
+    };
+    assert_eq!(lines(&h), 2);
+    let (again, _) = new_page(&h, 13, ONE);
+    says(&again, "chrome");
+    assert_eq!((stored(&h), lines(&h)), (file, 2));
+    drop((one, second, again));
+    // Kept over a restart; the number is what it is kept with, so the last word counts.
+    h.restart(true);
+    let (again, _) = new_page(&h, 14, ONE);
+    assert_eq!(
+        browsers(&again),
+        known(json!(["chrome"]), json!(["firefox"]))
+    );
+    says(&again, "chromium");
+    assert_eq!(
+        browsers(&again),
+        known(json!(["chromium"]), json!(["firefox"]))
+    );
+}
+
+#[test]
+fn a_browser_said_before_the_choice_goes_with_it() {
+    let h = Harness::new("profiles-browser-choice");
+    let (one, _) = new_page(&h, 11, ONE);
+    one.result("profile.setName", json!({"name": "Work"}));
+    says(&one, "chrome");
+    let (second, said) = new_page(&h, 12, TWO);
+    assert_eq!(said["state"], "choose");
+    says(&second, "firefox");
+    let asked = stored(&h);
+    assert_eq!(asked["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(asked["profiles"][0]["browsers"], json!({ONE: "chrome"}));
+    // Continued as the first: two browsers are one profile, in the order they came.
+    second.result("profile.choose", json!({"profile": own(&one)}));
+    assert_eq!(
+        browsers(&one),
+        [("Work".to_owned(), json!(["chrome", "firefox"]))]
+    );
+    // A second Firefox of it is no third browser; a new profile has its own.
+    let (third, _) = new_page(&h, 13, THREE);
+    says(&third, "firefox");
+    third.result("profile.choose", json!({}));
+    assert_eq!(
+        browsers(&one),
+        [
+            ("Work".to_owned(), json!(["chrome", "firefox"])),
+            ("Firefox".to_owned(), json!(["firefox"]))
+        ]
+    );
+}
+
+#[test]
+fn a_name_nobody_gave_is_the_browsers_and_no_name_changes_later() {
+    let h = Harness::new("profiles-browser-name");
+    // The first profile is made by `hello`, before the page can say its browser: it is named with it.
+    let (one, said) = new_page(&h, 11, ONE);
+    assert!(said["name"].as_str().unwrap().starts_with("DevTabDev-"));
+    says(&one, "chrome");
+    let told = drain(&one);
+    assert_eq!(names(&told), ["profiles.changed"]);
+    assert_eq!(
+        (
+            &told[0].1["profile"]["name"],
+            &told[0].1["profile"]["named"]
+        ),
+        (&json!("Chrome"), &json!(false))
+    );
+    // Another word on the same connection, and a later connection: the name stays.
+    says(&one, "edge");
+    let (again, said) = new_page(&h, 12, ONE);
+    says(&again, "brave");
+    assert_eq!(said["name"], "Chrome");
+    assert_eq!(browsers(&one), [("Chrome".to_owned(), json!(["brave"]))]);
+    // The second of a browser has 4 characters of its number after the name, whatever the case of the other.
+    ok(rename(&h, "Chrome", "chrome"));
+    let hash = devtabd::api::text_hash(TWO);
+    let (second, _) = new_page(&h, 13, TWO);
+    says(&second, "chrome");
+    let chosen = second.result("profile.choose", json!({}));
+    assert_eq!(chosen["name"], json!(format!("Chrome-{}", &hash[..4])));
+
+    // A profile there was before the companion knew browsers keeps the name it has.
+    let h = Harness::new("profiles-browser-name-before");
+    let (before, said) = new_page(&h, 11, ONE);
+    drop(before);
+    let (page, _) = new_page(&h, 12, ONE);
+    says(&page, "chrome");
+    assert_eq!(
+        browsers(&page),
+        [(said["name"].as_str().unwrap().to_owned(), json!(["chrome"]))]
+    );
+}
+
+#[test]
+fn an_older_extension_is_known_by_its_origin_where_that_tells_the_browser() {
+    let h = Harness::new("profiles-browser-origin");
+    let edge = format!(
+        "chrome-extension://{}/",
+        devtab_companion_api::EDGE_STORE_EXTENSION_ID
+    );
+    let from = |id: u64, origin: &str, install: &str| {
+        h.page_welcomed(id, Some(origin), hello(install, Some(json!({}))))
+            .0
+    };
+    let one = from(11, devtab_companion_api::firefox::EXTENSION_ID, ONE);
+    assert_eq!(browsers(&one), [("Firefox".to_owned(), json!(["firefox"]))]);
+    let second = from(12, &edge, TWO);
+    second.result("profile.choose", json!({}));
+    let third = from(13, EXT, THREE);
+    third.result("profile.choose", json!({}));
+    let hash = devtabd::api::text_hash(THREE);
+    assert_eq!(
+        browsers(&one),
+        [
+            ("Firefox".to_owned(), json!(["firefox"])),
+            ("Edge".to_owned(), json!(["edge"])),
+            (format!("DevTabDev-{}", &hash[..4]), Value::Null)
+        ]
+    );
+}
+
+#[test]
+fn a_browser_of_a_later_version_is_kept_and_not_said() {
+    let mut h = Harness::new("profiles-browser-later");
+    let (one, _) = new_page(&h, 11, ONE);
+    one.result("profile.setName", json!({"name": "Work"}));
+    let mut file = stored(&h);
+    file["profiles"][0]["browsers"] = json!({ONE: "ladybird", TWO: {"name": "servo"}});
+    std::fs::write(h.sup.layout.profiles(), file.to_string()).unwrap();
+    drop(one);
+    h.restart(true);
+    let (one, _) = new_page(&h, 12, ONE);
+    assert_eq!(browsers(&one), [("Work".to_owned(), Value::Null)]);
+    one.result("profile.setName", json!({"name": "Office"}));
+    assert_eq!(
+        stored(&h)["profiles"][0]["browsers"],
+        file["profiles"][0]["browsers"]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The folder the person chooses in the companion's window (its refusals are in `tests/policy.rs`)
 
 fn asked(page: &Page) -> String {

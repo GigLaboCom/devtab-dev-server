@@ -11,6 +11,9 @@
       "result": {
         "profiles": [
           {
+            "browsers": [
+              "chrome"
+            ],
             "id": "b_<ID>",
             "name": "Work",
             "named": true,
@@ -32,17 +35,20 @@
   },
   {
     "request": {
-      "id": 11,
+      "id": 13,
       "method": "profiles.list",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 11,
+      "id": 13,
       "result": {
         "profile": "b_<ID>",
         "profiles": [
           {
+            "browsers": [
+              "chrome"
+            ],
             "id": "b_<ID>",
             "name": "Work",
             "named": true,
@@ -58,6 +64,9 @@
             "seenMs": 1000000
           },
           {
+            "browsers": [
+              "firefox"
+            ],
             "id": "b_<ID>",
             "name": "Home",
             "named": true,

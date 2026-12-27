@@ -31,7 +31,7 @@
         "type": "string"
       },
       "named": {
-        "description": "The person gave the name; false: the companion made it from the install number.",
+        "description": "The person gave the name; false: the companion made it.",
         "type": "boolean"
       },
       "namedMs": {

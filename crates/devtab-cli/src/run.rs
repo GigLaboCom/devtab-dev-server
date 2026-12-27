@@ -400,8 +400,12 @@ fn profile(layout: &Layout, a: &ProfileArgs) -> Done {
                     ago(p.seen_ms)
                 };
                 println!(
-                    "{}  {:<20}  {:>3} projects  {:>4} scratches  {seen}",
-                    p.id, p.name, p.projects, p.scratches
+                    "{}  {:<20}  {:<10}  {:>3} projects  {:>4} scratches  {seen}",
+                    p.id,
+                    p.name,
+                    browsers(&p.browsers),
+                    p.projects,
+                    p.scratches
                 );
             }
             if let Some(p) = list.iter().find(|p| p.target) {
@@ -459,6 +463,15 @@ fn profile(layout: &Layout, a: &ProfileArgs) -> Done {
         }
     }
     Ok(())
+}
+
+/// The browsers of a profile in one column: `-` while no page of it has said one.
+fn browsers(of: &[devtab_companion_api::profile::PageBrowser]) -> String {
+    if of.is_empty() {
+        return "-".to_owned();
+    }
+    let names: Vec<_> = of.iter().map(|b| b.display_name()).collect();
+    names.join(", ")
 }
 
 /// What `devtab profile clear` prints: what left the profile, and what stayed because no other has it.

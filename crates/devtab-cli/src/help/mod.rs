@@ -264,7 +264,7 @@ It keeps things apart for you, it does not guard them: every profile is yours, o
 (read-only or writable), its permissions to push, the trusted folders and the local history belong to the folder and \
 are the same in every profile that has it.
 
-  devtab profile list     the profiles: how many projects and scratches each has, when its page was seen
+  devtab profile list     the profiles: in which browser, how many projects and scratches, when last seen
   devtab profile rename   give one a name (the page's settings do the same)
   devtab profile use      choose where `devtab add`, `devtab scratch new` and the menu bar put things
   devtab profile clear    take out of one what another profile has too
@@ -287,9 +287,10 @@ not running.";
 
 pub const PROFILE_LIST_ABOUT: &str = "List the browser profiles and what each has";
 pub const PROFILE_LIST_LONG: &str = "\
-Prints each browser profile the companion knows: its id, its name (DevTabDev- and 4 characters until you name it), how \
-many projects and scratches it has, and whether its page is connected or when it last was. The last line says where a \
-folder added without --profile goes. `devtab list` names the profiles of each project.
+Prints each browser profile the companion knows: its id, its name (its browser's, or DevTabDev- and 4 characters, until \
+you name it), its browser (Chrome, Firefox and so on; two when one browser continues as the profile of another; - until \
+its page has said it), how many projects and scratches it has, and whether its page is connected or when it last was. \
+The last line says where a folder added without --profile goes. `devtab list` names the profiles of each project.
 
 Changes nothing.";
 pub const PROFILE_LIST_AFTER: &str = "\

@@ -235,6 +235,7 @@ fn check_type(method: &str, frame: &Value) {
         "profile.choose" | "profile.setName" => {
             serde_json::from_value::<OwnProfile>(result).is_ok()
         }
+        "profile.setBrowser" => serde_json::from_value::<Empty>(result).is_ok(),
         "profile.addProject" => serde_json::from_value::<RequestAdded>(result).is_ok(),
         "env.requestCapture" => serde_json::from_value::<EnvCaptured>(result).is_ok(),
         "file.save" => serde_json::from_value::<Saved>(result).is_ok(),
@@ -3180,8 +3181,8 @@ fn contract_vectors_of_sessions_without_a_view() {
 }
 
 /// The vectors of the browser profiles, on a harness of their own: `welcome.profile` of the first page, of a second one
-/// that is asked (`choose`) and of one that comes with a name (`hello.profile.json`), each method with its refusals, a
-/// choice made, and `profiles.changed` as the page of a renamed profile hears it.
+/// that is asked (`choose`) and of one that comes with a name (`hello.profile.json`), each method with its refusals, the
+/// browser each says (before the choice and after it), a choice made, and `profiles.changed` as the page of a renamed profile hears it.
 #[test]
 fn contract_vectors_of_the_browser_profiles() {
     const EXTENSION: &str = "chrome-extension://abcdefghijklmnopabcdefghijklmnop/";
@@ -3203,6 +3204,7 @@ fn contract_vectors_of_the_browser_profiles() {
         json!({"name": "Work", "namedMs": 900_000}),
     );
     assert_eq!(chosen["state"], "chosen", "{chosen}");
+    first.result("profile.setBrowser", json!({"browser": "chrome"}));
     let (second, choose) = greet(3, "0b9f3a52-6a1d-4c1e-9b7a-3f1f0f6a2c11", json!({}));
     assert_eq!(choose["state"], "choose", "{choose}");
     let work = chosen["id"].as_str().unwrap().to_owned();
@@ -3234,6 +3236,12 @@ fn contract_vectors_of_the_browser_profiles() {
     for (method, params, expected) in [
         // Before the choice.
         ("profiles.list", json!({}), "ok"),
+        ("profile.setBrowser", json!({"browser": "firefox"}), "ok"),
+        (
+            "profile.setBrowser",
+            json!({"browser": "netscape"}),
+            "invalid-params",
+        ),
         (
             "profile.setName",
             json!({"name": "Home"}),

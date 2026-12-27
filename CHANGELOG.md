@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- New: the companion knows which browser each profile is in, as its page says it: `devtab profile list` shows it, and the
+  page that asks what a new browser is to be can tell the profiles there are apart. A profile known before gets its
+  browser when it next connects. A profile nobody named is now called as its browser (`Chrome`, `Chrome-3f2a` when there
+  is one already) instead of `DevTabDev-3f2a`; names there are stay ([docs/guide/profiles.md](docs/guide/profiles.md)).
+- API (additive, announced in `welcome.methods`): `profile.setBrowser`; `browsers` in `profiles.list`.
+
 ## 0.3.0
 
 One companion for all your browser profiles, each with its own projects and scratches; Firefox; and a project added

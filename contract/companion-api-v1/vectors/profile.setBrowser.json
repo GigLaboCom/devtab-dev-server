@@ -1,0 +1,38 @@
+[
+  {
+    "request": {
+      "id": 2,
+      "method": "profile.setBrowser",
+      "params": {
+        "browser": "firefox"
+      },
+      "type": "call"
+    },
+    "response": {
+      "id": 2,
+      "result": {},
+      "type": "result"
+    }
+  },
+  {
+    "request": {
+      "id": 3,
+      "method": "profile.setBrowser",
+      "params": {
+        "browser": "netscape"
+      },
+      "type": "call"
+    },
+    "response": {
+      "error": {
+        "code": "invalid-params",
+        "data": {
+          "field": "netscape"
+        },
+        "message": "the parameters do not match the method's schema"
+      },
+      "id": 3,
+      "type": "error"
+    }
+  }
+]

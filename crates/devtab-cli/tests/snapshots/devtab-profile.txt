@@ -8,7 +8,7 @@ It keeps things apart for you, it does not guard them: every profile is yours, o
 project's class (read-only or writable), its permissions to push, the trusted folders and the local
 history belong to the folder and are the same in every profile that has it.
 
-  devtab profile list     the profiles: how many projects and scratches each has, when its page was
+  devtab profile list     the profiles: in which browser, how many projects and scratches, when last
   seen
   devtab profile rename   give one a name (the page's settings do the same)
   devtab profile use      choose where `devtab add`, `devtab scratch new` and the menu bar put

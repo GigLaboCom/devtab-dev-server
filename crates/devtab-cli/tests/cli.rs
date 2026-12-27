@@ -1952,7 +1952,8 @@ fn browser_profiles_from_the_command_line() {
         h.state().join("profiles.json"),
         r#"{"version":1,"profiles":[
             {"id":"b_aaaaaaaaaa","name":"Work","named":true,"namedMs":1,"installs":["11111111-aaaa-4aaa-8aaa-111111111111"],"projects":[],"scratches":[],"seenMs":2},
-            {"id":"b_bbbbbbbbbb","name":"DevTabDev-3f2a","named":false,"namedMs":0,"installs":["22222222-bbbb-4bbb-8bbb-222222222222"],"projects":[],"scratches":[],"seenMs":1}]}"#,
+            {"id":"b_bbbbbbbbbb","name":"DevTabDev-3f2a","named":false,"namedMs":0,"installs":["22222222-bbbb-4bbb-8bbb-222222222222","33333333-cccc-4ccc-8ccc-333333333333"],"projects":[],"scratches":[],"seenMs":1,
+             "browsers":{"22222222-bbbb-4bbb-8bbb-222222222222":"chrome","33333333-cccc-4ccc-8ccc-333333333333":"firefox"}}]}"#,
     )
     .unwrap();
     assert_eq!(run(&["profile", "list"], &h.home()).0, Some(4));
@@ -1960,7 +1961,9 @@ fn browser_profiles_from_the_command_line() {
     let (code, list) = run(&["profile", "list"], &h.home());
     assert_eq!(code, Some(0), "{list}");
     assert!(
-        list.contains("b_aaaaaaaaaa  Work                    0 projects     0 scratches  ")
+        list.contains(
+            "b_aaaaaaaaaa  Work                  -             0 projects     0 scratches  "
+        ) && list.contains("b_bbbbbbbbbb  DevTabDev-3f2a        Chrome, Firefox    0 projects ")
             && list.contains("(a folder added without --profile goes to Work: active last;"),
         "{list}"
     );

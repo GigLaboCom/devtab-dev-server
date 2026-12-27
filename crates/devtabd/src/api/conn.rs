@@ -4,6 +4,7 @@
 use crate::peer;
 use devtab_companion_api::chunk::split;
 use devtab_companion_api::envelope::ServerFrame;
+use devtab_companion_api::profile::PageBrowser;
 use devtab_server_client::Window;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -33,6 +34,10 @@ pub struct Conn {
     /// The page's install number, from a page of an origin the relay named, and the name of `hello.profile` with its
     /// time: which browser profile this connection is (`crate::profiles`).
     install: OnceLock<(String, Option<(String, u64)>)>,
+    /// The browser the page runs in: its own word (`profile.setBrowser`), or what its origin tells.
+    browser: Mutex<Option<PageBrowser>>,
+    /// The page's `hello` made its profile, so no person has seen the name the companion gave it.
+    pub made_profile: AtomicBool,
     /// What the page last said with `page.activity`.
     pub activity: Mutex<Option<Activity>>,
     /// Whether the relay on the other end of `browser.sock` is sandboxed, as `peer::check` found it (`None`: the
@@ -92,6 +97,8 @@ impl Conn {
             started: AtomicBool::new(false),
             origin: OnceLock::new(),
             install: OnceLock::new(),
+            browser: Mutex::new(None),
+            made_profile: AtomicBool::new(false),
             activity: Mutex::new(None),
             peer_sandboxed,
             relay: 0,
@@ -147,6 +154,14 @@ impl Conn {
     /// Notes the page's install number and the name it said with it (once).
     pub fn set_install(&self, install: String, name: Option<(String, u64)>) {
         let _ = self.install.set((install, name));
+    }
+
+    pub fn browser(&self) -> Option<PageBrowser> {
+        *lock(&self.browser)
+    }
+
+    pub fn set_browser(&self, browser: PageBrowser) {
+        *lock(&self.browser) = Some(browser);
     }
 
     fn pieces(&self, frame: &ServerFrame) -> Vec<String> {
