@@ -14527,8 +14527,8 @@ mod update {
     }
 }
 
-/// Browser profiles (`profiles.list`, `profile.choose`, `profile.setName`, `profile.addProject`, and the check every
-/// method about a project, a scratch or a session goes through): each refusal, answered before the server hears
+/// Browser profiles (`profiles.list`, `profile.choose`, `profile.setName`, `profile.setBrowser`, `profile.addProject`, and
+/// the check every method about a project, a scratch or a session goes through): each refusal, answered before the server hears
 /// anything. What the profiles do is in `tests/profiles.rs`.
 mod profiles {
     use super::*;
@@ -14593,6 +14593,17 @@ mod profiles {
                 "profile.setName",
                 json!({"name": "x".repeat(101)}),
                 json!({"field": "name"}),
+            ),
+            ("profile.setBrowser", json!({}), Value::Null),
+            (
+                "profile.setBrowser",
+                json!({"browser": "/Applications/Firefox.app"}),
+                Value::Null,
+            ),
+            (
+                "profile.setBrowser",
+                json!({"browser": "firefox", "profile": "b_aaaaaaaaaa"}),
+                Value::Null,
             ),
             ("profile.addProject", json!({}), Value::Null),
             (
@@ -14722,9 +14733,15 @@ mod profiles {
             call(&second, "profile.choose", json!({})),
             ("profile-chosen".into(), json!({"profile": own}))
         );
-        for method in ["profile.choose", "profile.setName", "profile.addProject"] {
+        for method in [
+            "profile.choose",
+            "profile.setName",
+            "profile.setBrowser",
+            "profile.addProject",
+        ] {
             let params = match method {
                 "profile.setName" => json!({"name": "Work"}),
+                "profile.setBrowser" => json!({"browser": "chrome"}),
                 "profile.addProject" => json!({"project": PROJECT}),
                 _ => json!({}),
             };
@@ -14743,7 +14760,7 @@ mod profiles {
 
     /// The methods of the companion's own that answer before a profile is chosen: a new method belongs here, or to a
     /// profile (`allowlist::of_a_profile`).
-    const BEFORE_THE_CHOICE: [&str; 21] = [
+    const BEFORE_THE_CHOICE: [&str; 22] = [
         "companion.pause",
         "companion.state",
         "env.requestCapture",
@@ -14761,6 +14778,7 @@ mod profiles {
         "page.activity",
         "page.bringForward",
         "profile.choose",
+        "profile.setBrowser",
         "profiles.list",
         "update.check",
         "update.restart",

@@ -481,6 +481,12 @@ pub const METHODS: &[MethodRule] = &[
     row("profile.choose", Scope::Companion, &[], profiles::choose),
     row("profile.setName", Scope::Companion, &[], profiles::set_name),
     row(
+        "profile.setBrowser",
+        Scope::Companion,
+        &[],
+        profiles::set_browser,
+    ),
+    row(
         "profile.addProject",
         Scope::Companion,
         &[],

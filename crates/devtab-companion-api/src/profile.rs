@@ -5,16 +5,61 @@
 //! the local history belong to a folder or to the companion, whichever profile holds the folder.
 //!
 //! A profile has a name: the person's (the extension's settings, `devtab profile rename`) or one the companion made
-//! from the install number (`DevTabDev-3f2a`). The page and the companion both keep it with the time it was given,
-//! and of two the later counts.
+//! from the browser (`Chrome`) or the install number (`DevTabDev-3f2a`). The page and the companion both keep it with
+//! the time it was given, and of two the later counts.
+//!
+//! Which browser a profile is in is the page's word too ([`PageBrowser`]), kept for each install number: two browsers
+//! may be one profile. It only tells a person which is which.
 
 use crate::scratch::{BadName, judge_name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// What the names the companion makes start with; 4 characters of the install number's hash follow (6 when another
-/// profile has that name).
+/// What the names the companion makes start with while it does not know the browser; 4 characters of the install
+/// number's hash follow (6 when another profile has that name).
 pub const DEFAULT_NAME: &str = "DevTabDev-";
+
+/// The browser a page runs in, as the page says it (`profile.setBrowser`); a Chromium browser without a word of its
+/// own here is `chromium`. Not [`crate::admin::BrowserKind`], the browsers the companion can start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PageBrowser {
+    Chrome,
+    Edge,
+    Brave,
+    Vivaldi,
+    Opera,
+    Chromium,
+    Firefox,
+}
+
+impl PageBrowser {
+    /// The name people know it by; the names the companion makes of it start with it.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            PageBrowser::Chrome => "Chrome",
+            PageBrowser::Edge => "Edge",
+            PageBrowser::Brave => "Brave",
+            PageBrowser::Vivaldi => "Vivaldi",
+            PageBrowser::Opera => "Opera",
+            PageBrowser::Chromium => "Chromium",
+            PageBrowser::Firefox => "Firefox",
+        }
+    }
+
+    /// The browser an extension's origin alone tells, for a page that does not say it: Firefox's id is Firefox's, and
+    /// only Edge installs from Edge's store. The extension of the Chrome Web Store runs in every Chromium browser, and
+    /// a development build in any.
+    pub fn of_origin(origin: &str) -> Option<Self> {
+        if origin == crate::firefox::EXTENSION_ID {
+            Some(PageBrowser::Firefox)
+        } else if origin == crate::layout::extension_origin(crate::EDGE_STORE_EXTENSION_ID) {
+            Some(PageBrowser::Edge)
+        } else {
+            None
+        }
+    }
+}
 
 /// Whether `id` has the shape of a profile's id: `b_` and 10 base32 characters.
 pub fn valid_id(id: &str) -> bool {
@@ -62,7 +107,7 @@ pub struct OwnProfile {
     pub id: String,
     /// The name in effect. When `named` is true and `namedMs` is later than the page's, the page keeps this one.
     pub name: String,
-    /// The person gave the name; false: the companion made it from the install number.
+    /// The person gave the name; false: the companion made it.
     pub named: bool,
     /// When the person gave it (ms since the epoch); 0 when `named` is false.
     pub named_ms: u64,
@@ -124,6 +169,11 @@ pub struct ProfileSummary {
     pub projects: Vec<ProfileProject>,
     /// How many scratches it holds.
     pub scratches: u32,
+    /// The browsers its pages run in, each once, as the pages said (`profile.setBrowser`): more than one when a browser
+    /// continues as the profile of another. Absent while none is known: no page of it said one since the companion
+    /// keeps them. A word the page does not know is a later companion's: it is passed over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub browsers: Vec<PageBrowser>,
 }
 
 /// `profiles.list`: the profiles the companion knows.
@@ -154,6 +204,14 @@ pub struct ProfileSetNameParams {
     pub name: String,
 }
 
+/// `profile.setBrowser` parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileSetBrowserParams {
+    /// The browser the page runs in.
+    pub browser: PageBrowser,
+}
+
 /// One profile as `devtab profile list` shows it, and as the other commands of `devtab profile` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,6 +227,9 @@ pub struct ProfileLine {
     pub target: bool,
     /// It is so because the person chose it with `devtab profile use`.
     pub used: bool,
+    /// The browsers its pages run in, as far as they are known.
+    #[serde(default)]
+    pub browsers: Vec<PageBrowser>,
 }
 
 /// What `devtab profile clear` did: what only this profile held stays in it.
@@ -210,6 +271,41 @@ mod tests {
         ] {
             assert!(!valid_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_origin_tells_only_the_browser_it_can_be_in() {
+        let of = |id: &str| PageBrowser::of_origin(&crate::layout::extension_origin(id));
+        assert_eq!(
+            PageBrowser::of_origin(crate::firefox::EXTENSION_ID),
+            Some(PageBrowser::Firefox)
+        );
+        assert_eq!(of(crate::EDGE_STORE_EXTENSION_ID), Some(PageBrowser::Edge));
+        assert_eq!(of(crate::STORE_EXTENSION_IDS[0]), None);
+        assert_eq!(of("abcdefghijklmnopabcdefghijklmnop"), None);
+        assert_eq!(PageBrowser::of_origin(""), None);
+    }
+
+    #[test]
+    fn a_profile_with_no_browser_known_says_nothing_of_it() {
+        let mut one = ProfileSummary {
+            id: "b_abcdefgh23".into(),
+            name: "Work".into(),
+            named: true,
+            named_ms: 5,
+            seen_ms: 6,
+            projects: vec![],
+            scratches: 0,
+            browsers: vec![],
+        };
+        let said = serde_json::to_value(&one).unwrap();
+        assert_eq!(said.get("browsers"), None);
+        assert_eq!(serde_json::from_value::<ProfileSummary>(said).unwrap(), one);
+        one.browsers = vec![PageBrowser::Chrome, PageBrowser::Firefox];
+        assert_eq!(
+            serde_json::to_value(&one).unwrap()["browsers"],
+            serde_json::json!(["chrome", "firefox"])
+        );
     }
 
     #[test]

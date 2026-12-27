@@ -1,0 +1,43 @@
+{
+  "method": "profile.setBrowser",
+  "params": {
+    "$defs": {
+      "PageBrowser": {
+        "description": "The browser a page runs in, as the page says it (`profile.setBrowser`); a Chromium browser without a word of its\nown here is `chromium`. Not [`crate::admin::BrowserKind`], the browsers the companion can start.",
+        "enum": [
+          "chrome",
+          "edge",
+          "brave",
+          "vivaldi",
+          "opera",
+          "chromium",
+          "firefox"
+        ],
+        "type": "string"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "`profile.setBrowser` parameters.",
+    "properties": {
+      "browser": {
+        "$ref": "#/$defs/PageBrowser",
+        "description": "The browser the page runs in."
+      }
+    },
+    "required": [
+      "browser"
+    ],
+    "title": "ProfileSetBrowserParams",
+    "type": "object"
+  },
+  "result": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "An empty result.",
+    "title": "Empty",
+    "type": "object"
+  },
+  "scope": "companion",
+  "summary": "Says which browser the page runs in: kept with its install number and given by `profiles.list`. Called after each `welcome` that offers it, before a profile is chosen too."
+}

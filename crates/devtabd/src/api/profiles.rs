@@ -1,6 +1,6 @@
-//! Browser profiles for the page: `profiles.list`, `profile.choose`, `profile.setName`, `profile.addProject`, and the
-//! one check every other call goes through before its handler ([`refused`]): what another profile holds is answered
-//! as what the companion does not know. The rules are `crate::profiles`.
+//! Browser profiles for the page: `profiles.list`, `profile.choose`, `profile.setName`, `profile.setBrowser`,
+//! `profile.addProject`, and the one check every other call goes through before its handler ([`refused`]): what another
+//! profile holds is answered as what the companion does not know. The rules are `crate::profiles`.
 
 use super::{Call, invalid_field, params, to_value};
 
@@ -8,9 +8,9 @@ use crate::policy::allowlist::{self, MethodRule};
 use crate::profiles::{Holder, Thing, not_chosen};
 use crate::state::Supervisor;
 use devtab_companion_api::errors::{ErrorBody, ErrorCode};
-use devtab_companion_api::methods::{NoParams, ProjectParams, RequestAdded};
+use devtab_companion_api::methods::{Empty, NoParams, ProjectParams, RequestAdded};
 use devtab_companion_api::profile::{
-    ProfileChooseParams, ProfileSetNameParams, check_name, valid_id,
+    ProfileChooseParams, ProfileSetBrowserParams, ProfileSetNameParams, check_name, valid_id,
 };
 use serde_json::Value;
 
@@ -105,6 +105,20 @@ pub fn set_name(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
     let sup = call.sup.clone();
     call.after_reply(move || sup.tell_profiles());
     to_value(&own)
+}
+
+/// `profile.setBrowser`: the page says it on every connection, so the journal has a line only when something changed.
+pub fn set_browser(call: &Call, raw: Value) -> Result<Value, ErrorBody> {
+    let p: ProfileSetBrowserParams = params(raw)?;
+    let learned = call.sup.profile_set_browser(&call.conn, p.browser)?;
+    if !learned.changed {
+        call.journal_skip();
+    }
+    if learned.renamed {
+        let sup = call.sup.clone();
+        call.after_reply(move || sup.tell_profiles());
+    }
+    to_value(&Empty {})
 }
 
 /// `profile.addProject`: a project the companion knows, by its id, into the page's profile. Nothing is asked: the

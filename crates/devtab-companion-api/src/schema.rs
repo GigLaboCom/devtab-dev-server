@@ -38,7 +38,9 @@ use crate::methods::{
     TerminalOpenPathParams, TerminalPathFoundIn, TerminalPathOpened, TerminalPathResolved,
     TerminalReadImageParams, TerminalResolvePathParams,
 };
-use crate::profile::{OwnProfile, ProfileChooseParams, ProfileSetNameParams, ProfilesList};
+use crate::profile::{
+    OwnProfile, ProfileChooseParams, ProfileSetBrowserParams, ProfileSetNameParams, ProfilesList,
+};
 use crate::scratch::{
     ScratchParams, ScratchRenameParams, ScratchSummary, ScratchText, ScratchWriteParams,
 };
@@ -531,8 +533,8 @@ pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "profiles.list",
         scope: Scope::Companion,
-        summary: "The browser profiles the companion knows, each with its name, its projects and how many scratches it \
-                  holds, and which one is the page's. Answers before a profile is chosen too.",
+        summary: "The browser profiles the companion knows, each with its name, its browsers, its projects and how many \
+                  scratches it holds, and which one is the page's. Answers before a profile is chosen too.",
         params: || schema_for!(NoParams),
         result: || schema_for!(ProfilesList),
         stream: None,
@@ -553,6 +555,15 @@ pub const METHODS: &[MethodInfo] = &[
                   with it.",
         params: || schema_for!(ProfileSetNameParams),
         result: || schema_for!(OwnProfile),
+        stream: None,
+    },
+    MethodInfo {
+        name: "profile.setBrowser",
+        scope: Scope::Companion,
+        summary: "Says which browser the page runs in: kept with its install number and given by `profiles.list`. \
+                  Called after each `welcome` that offers it, before a profile is chosen too.",
+        params: || schema_for!(ProfileSetBrowserParams),
+        result: || schema_for!(Empty),
         stream: None,
     },
     MethodInfo {
@@ -2092,8 +2103,17 @@ fn profile_section(s: &mut String) {
          A new number of a page that sends no `profile` in `hello` (an older extension) gets a profile that holds \
          everything there is, as before. A page that names no install number has no `welcome.profile` and sees every \
          project, scratch and session.\n\n\
-         **The name.** A profile the person did not name is `DevTabDev-` and 4 characters of the hash of its number (6 \
-         when another profile has that name). A name follows the rules of a scratch's (at most \
+         **The browser.** A person tells their profiles apart by the browser first, so the page says which one it runs \
+         in with `profile.setBrowser` after each `welcome` that offers the method, also before the choice. The \
+         companion keeps it for each install number, and `browsers` of `profiles.list` has every browser of a profile: \
+         two when a browser continues as the profile of another. Of a page that does not say it the companion knows \
+         Firefox and Edge by the extension's id, and nothing of the others. It is a word for people: nothing is allowed \
+         or refused by it.\n\n\
+         **The name.** A profile the person did not name is called as its browser (`Chrome`), and with 4 characters of \
+         the hash of its number after it when another profile has that name (`Chrome-3f2a`; 6 when that is taken too). \
+         While the companion does not know the browser, it is `DevTabDev-` and those characters. A profile made before \
+         its browser was said takes the browser's name with the `profile.setBrowser` of the same connection; no name \
+         changes by itself later. A name follows the rules of a scratch's (at most \
          `limits.maxProfileNameChars` characters). The page keeps the person's name with its time and sends both in \
          every `hello`; `devtab profile rename` changes it in the companion. Of the two the later counts: when `named` \
          is true and `namedMs` is later than the page's own, the page takes the companion's name. An open page hears of \

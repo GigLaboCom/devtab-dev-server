@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 3,
+      "id": 5,
       "method": "profile.addProject",
       "params": {
         "project": "p_abcdefgh23"
@@ -16,13 +16,13 @@
         },
         "message": "which browser profile this page is has not been chosen yet: call profile.choose first"
       },
-      "id": 3,
+      "id": 5,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 9,
+      "id": 11,
       "method": "profile.addProject",
       "params": {
         "project": "p_zzzzzzzzzz"
@@ -34,13 +34,13 @@
         "code": "not-found",
         "message": "no such project"
       },
-      "id": 9,
+      "id": 11,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 10,
+      "id": 12,
       "method": "profile.addProject",
       "params": {
         "project": "p_abcdefgh23"
@@ -48,7 +48,7 @@
       "type": "call"
     },
     "response": {
-      "id": 10,
+      "id": 12,
       "result": {
         "class": "view",
         "id": "p_abcdefgh23",

@@ -1,7 +1,7 @@
 [
   {
     "request": {
-      "id": 4,
+      "id": 6,
       "method": "profile.choose",
       "params": {
         "profile": "b_zzzzzzzzzz"
@@ -13,22 +13,22 @@
         "code": "not-found",
         "message": "no such browser profile"
       },
-      "id": 4,
+      "id": 6,
       "type": "error"
     }
   },
   {
     "request": {
-      "id": 5,
+      "id": 7,
       "method": "profile.choose",
       "params": {},
       "type": "call"
     },
     "response": {
-      "id": 5,
+      "id": 7,
       "result": {
         "id": "b_<ID>",
-        "name": "DevTabDev-765d",
+        "name": "Firefox",
         "named": false,
         "namedMs": 0
       },
@@ -37,7 +37,7 @@
   },
   {
     "request": {
-      "id": 6,
+      "id": 8,
       "method": "profile.choose",
       "params": {
         "profile": "b_<ID>"
@@ -52,7 +52,7 @@
         },
         "message": "this page has a browser profile already; nothing changed"
       },
-      "id": 6,
+      "id": 8,
       "type": "error"
     }
   }

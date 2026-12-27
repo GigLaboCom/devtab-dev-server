@@ -63,10 +63,11 @@ pub const MENU_BAR_LAUNCHD_LABEL: &str = "dev.devtab.menubar";
 /// init` and `devtab install-host` register the browsers for it without `--extension-id`, and an opening finds the
 /// extension by it. Read through [`store::ids`]. The first is the Chrome Web Store's, the second Microsoft Edge
 /// Add-ons'. Firefox's id has another shape and stands in [`firefox::EXTENSION_ID`].
-pub const STORE_EXTENSION_IDS: &[&str] = &[
-    "mnfcfkpleneokhfpkimoogljdhighhfn",
-    "lkegjfaeaokdejijbkjlmmmifkmopcll",
-];
+pub const STORE_EXTENSION_IDS: &[&str] =
+    &["mnfcfkpleneokhfpkimoogljdhighhfn", EDGE_STORE_EXTENSION_ID];
+
+/// The extension's id in Microsoft Edge Add-ons.
+pub const EDGE_STORE_EXTENSION_ID: &str = "lkegjfaeaokdejijbkjlmmmifkmopcll";
 
 /// The extension's main page, relative to its root.
 pub const EXTENSION_PAGE: &str = "src/app/index.html";
