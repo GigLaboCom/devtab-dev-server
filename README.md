@@ -16,7 +16,7 @@
   &nbsp;·&nbsp;
   <a href="https://devtab.dev/docs/companion/">Docs</a>
   &nbsp;·&nbsp;
-  <a href="https://chromewebstore.google.com/detail/devtabdev/mnfcfkpleneokhfpkimoogljdhighhfn">Add DevTab.Dev to Chrome</a>
+  Add DevTab.Dev to <a href="https://chromewebstore.google.com/detail/devtabdev/mnfcfkpleneokhfpkimoogljdhighhfn">Chrome</a>, <a href="https://microsoftedge.microsoft.com/addons/detail/lkegjfaeaokdejijbkjlmmmifkmopcll">Edge</a> or <a href="https://addons.mozilla.org/firefox/addon/devtab-dev/">Firefox</a>
   &nbsp;·&nbsp;
   <a href="https://devtab.dev">Website</a>
 </p>
@@ -27,8 +27,8 @@
 
 ## What it gives you
 
-[DevTab.Dev](https://devtab.dev) is a Chrome extension with 40+ offline developer tools in every new tab. The
-companion gives it what a browser cannot reach on its own:
+[DevTab.Dev](https://devtab.dev) is an extension for Chrome, Edge and Firefox with 40+ offline developer tools
+in every new tab. The companion gives it what a browser cannot reach on its own:
 
 - **Review before you commit.** The [Projects](https://devtab.dev/docs/projects/) page shows your git repositories:
   the files in a real editor, what changed, side-by-side diffs, commits, branches, the git log, blame and a local
@@ -68,7 +68,7 @@ or one from Flatpak.
 
 | Repository                                                                 | What it is                                                                                    |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| [devtab-dev-extension](https://github.com/GigLaboCom/devtab-dev-extension) | The Chrome extension: the start page, the tools, Compare code, Projects and Terminal          |
+| [devtab-dev-extension](https://github.com/GigLaboCom/devtab-dev-extension) | The extension: the start page, the tools, Compare code, Projects and Terminal                 |
 | **devtab-dev-server** (this one)                                           | The companion: `devtabd` and the `devtab` command, the browser's relay and the menu bar icon |
 | [devtab-dev-web](https://github.com/GigLaboCom/devtab-dev-web)             | The website, [devtab.dev](https://devtab.dev), and its backend for accounts, licences and plans |
 
